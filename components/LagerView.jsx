@@ -122,7 +122,13 @@ export function useInvData(org) {
 }
 // gemeinsamer Kontext für alle Ansichten
 export function makeCtx(org, d, tree, load) {
-  const mainId = (it) => (it && it.main_location_id) || (d.settings && d.settings.main_location_id) || null;
+  // Hauptlager der Untereinheit (Skript 71): erste aktive Untereinheit des Artikels (Reihenfolge wie in den Einstellungen), die eins hat
+  const unitMain = (itemId, unitIds) => {
+    const ids = unitIds || (d.itemUnits || []).filter((x) => x.item_id === itemId).map((x) => x.unit_id);
+    const u = (d.units || []).filter((x) => x.active && x.main_location_id && ids.includes(x.id)).sort((a, b) => a.sort - b.sort)[0];
+    return u ? { id: u.main_location_id, unit: u } : null;
+  };
+  const mainId = (it) => (it && it.main_location_id) || (it && unitMain(it.id) && unitMain(it.id).id) || (d.settings && d.settings.main_location_id) || null;
   // alle Hauptlagerplätze eines Artikels: der erste + weitere (is_main), mit Mindest-/Zielmenge
   const mainPlaces = (it) => {
     if (!it) return [];
@@ -131,7 +137,7 @@ export function makeCtx(org, d, tree, load) {
     for (const p of d.places.filter((x) => x.item_id === it.id && x.is_main && x.location_id !== first)) out.push({ location_id: p.location_id, min_qty: Number(p.min_qty) || 0, target_qty: Number(p.target_qty) || 0 });
     return out;
   };
-  return { org, sb: org.supabase, d, tree, load, canManage: ["owner", "supervisor", "office"].includes(org.role), mainId, mainPlaces, warnDays: (d.settings && d.settings.expiry_warn_days) || 30,
+  return { org, sb: org.supabase, d, tree, load, canManage: ["owner", "supervisor", "office"].includes(org.role), mainId, mainPlaces, unitMain, warnDays: (d.settings && d.settings.expiry_warn_days) || 30,
     units: (d.units || []).filter((u) => u.active), unitById: (id) => (d.units || []).find((u) => u.id === id) || null,
     unitsOf: (itemId) => (d.itemUnits || []).filter((x) => x.item_id === itemId).map((x) => (d.units || []).find((u) => u.id === x.unit_id)).filter(Boolean).sort((a, b) => a.sort - b.sort),
     inUnit: (itemId, unitId) => !unitId || (unitId === "none" ? !(d.itemUnits || []).some((x) => x.item_id === itemId) : (d.itemUnits || []).some((x) => x.item_id === itemId && x.unit_id === unitId)),
@@ -869,7 +875,8 @@ export function ItemDialog({ ctx, item, onClose, preset, onSaved, onCopy }) {
   const src = item || copyOf;
   const [minIn, setMinIn] = useState(() => (src ? r2(src.min_qty / (src.unit_mode === "both" ? src.pack_size : 1)) : 0));
   const [tgtIn, setTgtIn] = useState(() => (src ? r2(src.target_qty / (src.unit_mode === "both" ? src.pack_size : 1)) : 0));
-  const mainDefault = d.settings && d.settings.main_location_id;
+  const uMain = ctx.unitMain ? ctx.unitMain(null, uSel) : null; // Hauptlager der gewählten Untereinheit
+  const mainDefault = (uMain && uMain.id) || (d.settings && d.settings.main_location_id);
   const effMain = f.main_location_id || mainDefault;
   const coldWarn = f.cold && effMain && !tree.cold(effMain);
 
@@ -989,7 +996,7 @@ export function ItemDialog({ ctx, item, onClose, preset, onSaved, onCopy }) {
             <div className="grid gap-3 sm:grid-cols-3">
               <div className="sm:col-span-3 text-xs text-slate-500">{tx("Wareneingang geht immer an die Hauptlagerplätze. Mindest- und Zielmenge gelten dort. Bei mehreren wird jeder bis zur Zielmenge aufgefüllt (in Laufweg-Reihenfolge), der Rest geht an den ersten.")}</div>
               <label className="block"><span className={lbl}>{tx("Hauptlagerplatz 1")}</span>
-                <LocSelect tree={tree} value={f.main_location_id} onChange={(v) => set("main_location_id", v)} empty={mainDefault ? tx("Hauptlager der Firma: {0}", tree.path(mainDefault)) : tx("– Hauptlager der Firma (in den Einstellungen festlegen) –")} /></label>
+                <LocSelect tree={tree} value={f.main_location_id} onChange={(v) => set("main_location_id", v)} empty={uMain ? tx("Hauptlager von {0}: {1}", uMain.unit.name, tree.path(uMain.id)) : mainDefault ? tx("Hauptlager der Firma: {0}", tree.path(mainDefault)) : tx("– Hauptlager der Firma (in den Einstellungen festlegen) –")} /></label>
               <label className="block"><span className={lbl}>{tx("Mindestmenge ({0})", unitTxt)}</span><input type="number" min="0" step="any" className={inp} value={minIn} onChange={(e) => setMinIn(e.target.value)} /></label>
               <label className="block"><span className={lbl}>{tx("Zielmenge ({0})", unitTxt)}</span><input type="number" min="0" step="any" className={inp} value={tgtIn} onChange={(e) => setTgtIn(e.target.value)} /></label>
               {places.map((p, i) => p.is_main && (
@@ -1367,6 +1374,7 @@ function UnitsCard({ ctx }) {
       <div>
         <h3 className="text-base font-semibold text-slate-900">{tx("Untereinheiten der Organisation")}</h3>
         <p className="mt-1 text-sm text-slate-600">{tx("Selbst festlegen, z. B. Biochemie, Hämatologie, Station 3. Artikel (und auf Wunsch Orte) werden zugeordnet – danach können Sie danach filtern, Listen drucken und je Untereinheit bestellen.")}</p>
+        <p className="mt-1 text-xs text-slate-500">{tx("Wareneingang geht an: 1. Hauptlagerplatz des Artikels, sonst 2. Hauptlager seiner Untereinheit, sonst 3. Hauptlager der Firma.")}</p>
       </div>
       {all.length > 0 && (
         <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
@@ -1384,6 +1392,13 @@ function UnitsCard({ ctx }) {
               ) : (
                 <>
                   <span className="min-w-0 flex-1"><UnitChip u={u} /><span className="ml-2 text-xs text-slate-500">{tx("{0} Artikel", (d.itemUnits || []).filter((x) => x.unit_id === u.id).length)}</span></span>
+                  <span className="basis-full sm:order-last" data-unit-main>
+                    <label className="flex items-center gap-2 text-xs text-slate-600"><span className="shrink-0">{tx("Hauptlager")}:</span>
+                      <select className={`${inpBase} min-w-0 flex-1 py-1 text-xs`} value={u.main_location_id || ""} disabled={busy} onChange={(e) => upd(u, { main_location_id: e.target.value || null })}>
+                        <option value="">{tx("– wie Firma: {0} –", d.settings && d.settings.main_location_id ? ctx.tree.path(d.settings.main_location_id) : tx("keins"))}</option>
+                        {ctx.tree.order.filter((l) => l.active || l.id === u.main_location_id).map((l) => <option key={l.id} value={l.id}>{"  ".repeat(l.depth)}{l.name}{COLD.includes(l.kind) ? " ❄" : ""}</option>)}
+                      </select></label>
+                  </span>
                   <button type="button" className="px-1 text-slate-500 disabled:opacity-30" aria-label={tx("nach oben")} disabled={busy || i === 0} onClick={() => swap(i, i - 1)}>▲</button>
                   <button type="button" className="px-1 text-slate-500 disabled:opacity-30" aria-label={tx("nach unten")} disabled={busy || i === all.length - 1} onClick={() => swap(i, i + 1)}>▼</button>
                   <button type="button" className="text-xs text-teal-700 underline" onClick={() => setEdit({ id: u.id, name: u.name })}>{tx("Umbenennen")}</button>
