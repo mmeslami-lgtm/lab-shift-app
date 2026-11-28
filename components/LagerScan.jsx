@@ -10,6 +10,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { tx, dmy } from "../lib/i18n";
 import { parseScan, sameGtin } from "../lib/gs1";
+import CameraScan from "./CameraScan";
 import { fmtQty, errText, ItemDialog, LocSelect, UnitChips } from "./LagerView";
 import { ScanLine, Camera, X, Minus, Plus, Snowflake, Printer, Check } from "lucide-react";
 
@@ -44,58 +45,6 @@ function resolve(d, raw) {
 }
 
 // ---------- Kamera ----------
-function CameraScan({ onCode, onClose }) {
-  const video = useRef(null);
-  const [err, setErr] = useState(null);
-  const [hint, setHint] = useState(null);
-  useEffect(() => {
-    let alive = true, stream = null, timer = null, detector = null, jsQR = null, canvas = null;
-    (async () => {
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
-        if (!alive) return;
-        video.current.srcObject = stream; await video.current.play();
-        if ("BarcodeDetector" in window) {
-          try {
-            const want = ["qr_code", "data_matrix", "ean_13", "ean_8", "code_128", "upc_a", "upc_e", "code_39", "itf"];
-            const have = window.BarcodeDetector.getSupportedFormats ? await window.BarcodeDetector.getSupportedFormats() : want;
-            detector = new window.BarcodeDetector({ formats: want.filter((f) => have.includes(f)) });
-          } catch (e) { detector = null; }
-        }
-        if (!detector) { jsQR = (await import("jsqr")).default; canvas = document.createElement("canvas"); setHint(tx("Dieser Browser liest mit der Kamera nur QR-Codes. Für Barcodes einen Handscanner oder Chrome/Android nutzen.")); }
-        const tick = async () => {
-          if (!alive || !video.current) return;
-          try {
-            if (detector) {
-              const r = await detector.detect(video.current);
-              if (r && r[0] && r[0].rawValue) { onCode(r[0].rawValue); return; }
-            } else if (jsQR && video.current.videoWidth) {
-              const w = video.current.videoWidth, h = video.current.videoHeight; canvas.width = w; canvas.height = h;
-              const ctx = canvas.getContext("2d"); ctx.drawImage(video.current, 0, 0, w, h);
-              const r = jsQR(ctx.getImageData(0, 0, w, h).data, w, h, { inversionAttempts: "dontInvert" });
-              if (r && r.data) { onCode(r.data); return; }
-            }
-          } catch (e) { /* weiter versuchen */ }
-          timer = setTimeout(tick, 180);
-        };
-        tick();
-      } catch (e) { setErr(tx("Kamera nicht verfügbar. Bitte den Zugriff auf die Kamera erlauben.")); }
-    })();
-    return () => { alive = false; clearTimeout(timer); if (stream) stream.getTracks().forEach((t) => t.stop()); };
-  }, [onCode]);
-  return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-black/90 p-4" role="dialog" aria-modal="true" aria-label={tx("Kamera")}>
-      <div className="mb-2 flex items-center justify-between text-white"><span className="font-semibold">{tx("Code in den Rahmen halten")}</span>
-        <button type="button" onClick={onClose} aria-label={tx("Schließen")} className="rounded-lg p-2 hover:bg-white/10"><X size={22} /></button></div>
-      <div className="relative mx-auto w-full max-w-md overflow-hidden rounded-xl">
-        <video ref={video} playsInline muted className="block w-full" />
-        <div className="pointer-events-none absolute inset-[18%] rounded-xl border-4 border-teal-400/80" />
-      </div>
-      {err && <p className="mt-3 text-center text-sm text-rose-300">{err}</p>}
-      {hint && <p className="mt-3 text-center text-xs text-slate-300">{hint}</p>}
-    </div>
-  );
-}
 
 // =====================================================================================
 export default function LagerScan({ ctx }) {
