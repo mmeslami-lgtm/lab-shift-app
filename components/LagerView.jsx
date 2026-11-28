@@ -95,22 +95,23 @@ export function useTree(locs) {
 // Daten laden (auch für die Scan-Seite)
 export function useInvData(org) {
   const sb = org.supabase;
-  const [d, setD] = useState({ locs: [], items: [], codes: [], places: [], stock: [], settings: null });
+  const [d, setD] = useState({ locs: [], items: [], codes: [], places: [], stock: [], settings: null, orders: [] });
   const [loaded, setLoaded] = useState(false);
   const [loadErr, setLoadErr] = useState(null);
   const load = useCallback(async () => {
     const o = org.orgId;
-    const [l, i, c, p, s, st] = await Promise.all([
+    const [l, i, c, p, s, st, oo] = await Promise.all([
       sb.from("inv_locations").select("*").eq("org_id", o),
       sb.from("inv_items").select("*").eq("org_id", o).order("name"),
       sb.from("inv_codes").select("*").eq("org_id", o),
       sb.from("inv_item_places").select("*").eq("org_id", o),
       sb.from("inv_stock").select("*").eq("org_id", o),
       sb.from("inv_settings").select("*").eq("org_id", o).maybeSingle(),
+      sb.from("inv_orders").select("*").eq("org_id", o).is("closed_at", null), // Skript 69; fehlt die Tabelle: keine Bestellungen
     ]);
     const err = [l, i, c, p, s, st].find((x) => x.error);
     if (err) { setLoadErr(errText(err.error)); setLoaded(true); return; }
-    setD({ locs: l.data || [], items: i.data || [], codes: c.data || [], places: p.data || [], stock: s.data || [], settings: st.data || null });
+    setD({ locs: l.data || [], items: i.data || [], codes: c.data || [], places: p.data || [], stock: s.data || [], settings: st.data || null, orders: (oo.error ? [] : oo.data) || [] });
     setLoadErr(null); setLoaded(true);
   }, [sb, org.orgId]);
   useEffect(() => { load(); }, [load]);
@@ -127,7 +128,8 @@ export function makeCtx(org, d, tree, load) {
     for (const p of d.places.filter((x) => x.item_id === it.id && x.is_main && x.location_id !== first)) out.push({ location_id: p.location_id, min_qty: Number(p.min_qty) || 0, target_qty: Number(p.target_qty) || 0 });
     return out;
   };
-  return { org, sb: org.supabase, d, tree, load, canManage: ["owner", "supervisor", "office"].includes(org.role), mainId, mainPlaces, warnDays: (d.settings && d.settings.expiry_warn_days) || 30 };
+  return { org, sb: org.supabase, d, tree, load, canManage: ["owner", "supervisor", "office"].includes(org.role), mainId, mainPlaces, warnDays: (d.settings && d.settings.expiry_warn_days) || 30,
+    orderOf: (itemId) => (d.orders || []).find((o) => o.item_id === itemId) || null, overdueDays: (d.settings && d.settings.order_overdue_days) || 7 };
 }
 
 export function Modal({ title, onClose, children, wide }) {
@@ -260,7 +262,8 @@ export default function LagerView() {
       <div className="dg-group">
         <div className="dg-group-label">{tx("Lagerverwaltung")}</div>
         {item(ScanLine, "Scannen", "scan")}
-        {item(Boxes, "Bestand", "stock", alerts.length || null)}
+        {item(Boxes, "Bestand", "stock")}
+        {item(AlertTriangle, "Warnhinweise", "alerts", alerts.length || null)}
         {item(ArrowLeftRight, "Buchen", "book")}
         {item(Package, "Artikel", "items")}
         {item(MapPin, "Orte", "locs")}
@@ -272,7 +275,7 @@ export default function LagerView() {
       </div>
     </nav>
   );
-  const HEAD = { scan: ["Scannen", "Mit Handscanner oder Kamera: Ausgang, Wareneingang mit Einlagerliste, Umlagern, Info."], stock: ["Bestand", "Was liegt wo – mit Hinweisen zu Mindestmenge und Verfall."], book: ["Buchen", "Eingang, Ausgang, Umlagern oder Korrektur."], items: ["Artikel", "Verbrauchsmaterial und Geräte – mit Zählweise, Lot und Verfall."], locs: ["Orte", "Gebäude, Räume, Schränke und Kühlschränke – jeder Ort mit QR-Etikett."], moves: ["Verlauf", "Alle Buchungen, neueste zuerst."], settings: ["Einstellungen", "Hauptlager und Warnung vor Verfall."] };
+  const HEAD = { scan: ["Scannen", "Mit Handscanner oder Kamera: Ausgang, Wareneingang mit Einlagerliste, Umlagern, Info."], stock: ["Bestand", "Was liegt wo – mit Hinweisen zu Mindestmenge und Verfall."], alerts: ["Warnhinweise", "Mindestmenge, Verfall und Kühlung – mit „Zu bestellen“ und „Bestellt“."], book: ["Buchen", "Eingang, Ausgang, Umlagern oder Korrektur."], items: ["Artikel", "Verbrauchsmaterial und Geräte – mit Zählweise, Lot und Verfall."], locs: ["Orte", "Gebäude, Räume, Schränke und Kühlschränke – jeder Ort mit QR-Etikett."], moves: ["Verlauf", "Alle Buchungen, neueste zuerst."], settings: ["Einstellungen", "Hauptlager, Warnung vor Verfall, Bestellungen und Scanner-App."] };
   const [h1, sub] = HEAD[tab];
   const book = (preset) => { setBookPreset({ ...preset, t: Date.now() }); setTab("book"); window.scrollTo(0, 0); };
 
@@ -289,7 +292,8 @@ export default function LagerView() {
         {loadErr && <div role="alert" className="rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-800">{loadErr}</div>}
         {!loadErr && !loaded && <p className="text-sm text-slate-500">{tx("Lädt …")}</p>}
         {!loadErr && loaded && tab === "scan" && <LagerScan ctx={ctx} />}
-        {!loadErr && loaded && tab === "stock" && <StockView ctx={ctx} alerts={alerts} onBook={book} goItems={() => setTab("items")} goLocs={() => setTab("locs")} />}
+        {!loadErr && loaded && tab === "stock" && <StockView ctx={ctx} alerts={alerts} onBook={book} goItems={() => setTab("items")} goLocs={() => setTab("locs")} goAlerts={() => { setTab("alerts"); window.scrollTo(0, 0); }} />}
+        {!loadErr && loaded && tab === "alerts" && <AlertsView ctx={ctx} alerts={alerts} goStock={() => setTab("stock")} />}
         {!loadErr && loaded && tab === "book" && <BookView ctx={ctx} preset={bookPreset} />}
         {!loadErr && loaded && tab === "items" && <ItemsView ctx={ctx} onBook={book} />}
         {!loadErr && loaded && tab === "locs" && <LocsView ctx={ctx} />}
@@ -313,7 +317,7 @@ function buildAlerts({ d, tree, mainId, warnDays }) {
     const main = mainId(it);
     if (it.min_qty > 0) {
       const atMain = rows.filter((s) => !main || s.location_id === main).reduce((a, s) => a + Number(s.qty), 0);
-      if (atMain < it.min_qty) out.push({ kind: "low", item: it, text: tx("Mindestmenge unterschritten: {0} von mindestens {1}", fmtQty(it, atMain), fmtQty(it, it.min_qty)), where: main ? tree.path(main) : "" });
+      if (atMain < it.min_qty) out.push({ kind: "low", main: true, item: it, text: tx("Mindestmenge unterschritten: {0} von mindestens {1}", fmtQty(it, atMain), fmtQty(it, it.min_qty)), where: main ? tree.path(main) : "" });
     }
     for (const p of d.places.filter((x) => x.item_id === it.id && x.min_qty > 0)) {
       const q = rows.filter((s) => s.location_id === p.location_id).reduce((a, s) => a + Number(s.qty), 0);
@@ -331,13 +335,16 @@ function buildAlerts({ d, tree, mainId, warnDays }) {
 }
 
 // ---------- Bestand ----------
-function StockView({ ctx, alerts, onBook, goItems, goLocs }) {
-  const { d, tree, mainId } = ctx;
+function StockView({ ctx, alerts, onBook, goItems, goLocs, goAlerts }) {
+  const { d, tree, mainId, orderOf } = ctx;
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(null);
   const [rep, setRep] = useState(null);
+  const [ordDlg, setOrdDlg] = useState(null); // Artikel für „Bestellt“
+  const [onlyOrders, setOnlyOrders] = useState(false);
   const codesOf = (id) => d.codes.filter((c) => c.item_id === id).map((c) => c.code);
-  const list = d.items.filter((it) => it.active && (!q || `${it.name} ${it.code} ${codesOf(it.id).join(" ")}`.toLowerCase().includes(q.toLowerCase())));
+  const openOrders = (d.orders || []).length;
+  const list = d.items.filter((it) => it.active && (!onlyOrders || orderOf(it.id)) && (!q || `${it.name} ${it.code} ${codesOf(it.id).join(" ")}`.toLowerCase().includes(q.toLowerCase())));
   if (!d.locs.length || !d.items.length) {
     return (
       <div className={card}>
@@ -350,22 +357,26 @@ function StockView({ ctx, alerts, onBook, goItems, goLocs }) {
       </div>
     );
   }
-  const tone = { expired: "border-rose-200 bg-rose-50 text-rose-800", cold: "border-sky-200 bg-sky-50 text-sky-800", low: "border-rose-200 bg-rose-50 text-rose-800", soon: "border-amber-200 bg-amber-50 text-amber-800" };
   return (
     <div className="space-y-4">
-      {alerts.length > 0 && (
-        <section className="rounded-xl border border-rose-200 bg-white p-3" aria-label={tx("Hinweise")}>
-          <div className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-800"><AlertTriangle size={16} className="text-rose-600" aria-hidden="true" />{tx("Hinweise ({0})", alerts.length)}</div>
-          <ul className="space-y-1.5">
-            {alerts.slice(0, 30).map((a, i) => (
-              <li key={i} className={`rounded-lg border px-3 py-1.5 text-sm ${tone[a.kind]}`}><b>{a.item.name}</b> · {a.text}{a.where ? <span className="text-xs opacity-80"> · {a.where}</span> : null}</li>
-            ))}
-          </ul>
-        </section>
-      )}
+      {alerts.length > 0 && (() => {
+        const toOrder = alerts.filter((a) => a.kind === "low" && a.main && !orderOf(a.item.id)).length;
+        const ordered = alerts.filter((a) => a.kind === "low" && a.main && orderOf(a.item.id)).length;
+        return (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-rose-200 bg-white px-3 py-2.5" data-alert-bar>
+            <AlertTriangle size={20} className="shrink-0 text-rose-600" aria-hidden="true" />
+            <button type="button" className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-rose-700" onClick={goAlerts} data-open-alerts>{tx("Hinweise ({0})", alerts.length)} <span aria-hidden="true">›</span></button>
+            <span className="text-sm text-slate-600">
+              {toOrder > 0 && <span className="mr-3 text-rose-700">🛒 {tx("{0} zu bestellen", toOrder)}</span>}
+              {ordered > 0 && <span className="text-amber-800">🟡 {tx("{0} bestellt", ordered)}</span>}
+            </span>
+          </div>
+        );
+      })()}
       <div className="flex flex-wrap items-center gap-2">
       <div className="flex min-w-[240px] max-w-md flex-1 items-center gap-2 rounded-lg border border-slate-300 bg-white px-2.5 focus-within:ring-2 focus-within:ring-teal-500"><Search size={16} className="shrink-0 text-slate-400" aria-hidden="true" /><input className="w-full border-0 bg-transparent py-1.5 text-sm focus:outline-none" placeholder={tx("Artikel, Code oder Barcode suchen")} value={q} onChange={(e) => setQ(e.target.value)} aria-label={tx("Suchen")} /></div>
       <button type="button" className={btnLight} onClick={() => setRep({})}><Printer size={15} />{tx("Bestandsliste")}</button>
+      {openOrders > 0 && <label className="flex items-center gap-1.5 text-sm text-slate-700"><input type="checkbox" checked={onlyOrders} onChange={(e) => setOnlyOrders(e.target.checked)} />{tx("Offene Bestellungen ({0})", openOrders)}</label>}
       </div>
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
         {list.map((it) => {
@@ -376,7 +387,8 @@ function StockView({ ctx, alerts, onBook, goItems, goLocs }) {
             <div key={it.id} className="border-b border-slate-100 last:border-0">
               <button type="button" className="flex w-full flex-wrap items-center gap-2 px-4 py-2.5 text-left hover:bg-slate-50" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : it.id)}>
                 <span className="min-w-0 flex-1"><span className="font-medium text-slate-800">{it.name}</span>{it.cold && <Snowflake size={13} className="ml-1 inline-block align-[-2px] text-sky-600" aria-label="2–8 °C" />}<span className="ml-2 font-mono text-xs text-slate-400">{it.code}</span></span>
-                <span className={`text-sm font-semibold ${total < it.min_qty ? "text-rose-700" : "text-slate-700"}`}>{fmtQty(it, total)}</span>
+                {orderOf(it.id) && <span className={`${chip} border-amber-300 bg-amber-50 text-amber-800`} data-order-chip>🛒 {tx("bestellt {0}", dmyIso(orderOf(it.id).ordered_on))}</span>}
+                <span className={`text-sm font-semibold ${total < it.min_qty ? (orderOf(it.id) ? "text-amber-700" : "text-rose-700") : "text-slate-700"}`}>{fmtQty(it, total)}</span>
               </button>
               {isOpen && (
                 <div className="bg-slate-50 px-4 pb-3 pt-1 text-sm">
@@ -391,7 +403,9 @@ function StockView({ ctx, alerts, onBook, goItems, goLocs }) {
                       <button type="button" className="text-xs text-teal-700 underline" onClick={() => onBook({ kind: "move", itemId: it.id, stockId: s.id })}>{tx("Umlagern")}</button>
                     </div>
                   ))}
+                  {orderOf(it.id) && <div className="mt-1 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-amber-900"><OrderLine ctx={ctx} o={orderOf(it.id)} it={it} />{ctx.canManage && <button type="button" className="ml-2 text-xs underline" onClick={() => setOrdDlg({ it, o: orderOf(it.id) })}>{tx("Ändern")}</button>}</div>}
                   <div className="mt-2 flex flex-wrap gap-2"><button type="button" className={btnLight} onClick={() => onBook({ kind: "in", itemId: it.id })}><Plus size={14} />{tx("Eingang")}</button>
+                    {ctx.canManage && !orderOf(it.id) && <button type="button" className={btnLight} onClick={() => setOrdDlg({ it })}>🛒 {tx("Zu bestellen")}</button>}
                     <button type="button" className={btnLight} onClick={() => setRep({ itemId: it.id })}><Printer size={14} />{tx("Bestandsliste")}</button></div>
                 </div>
               )}
@@ -401,7 +415,110 @@ function StockView({ ctx, alerts, onBook, goItems, goLocs }) {
         {!list.length && <p className="px-4 py-3 text-sm text-slate-500">{tx("Nichts gefunden.")}</p>}
       </div>
       {rep && <StockReport ctx={ctx} locId={rep.locId} itemId={rep.itemId} onClose={() => setRep(null)} />}
+      {ordDlg && <OrderDialog ctx={ctx} it={ordDlg.it} o={ordDlg.o} onClose={() => setOrdDlg(null)} />}
     </div>
+  );
+}
+
+
+// ---------- Hinweise (eigene Seite, 28.11.2026): „Zu bestellen“ → nach dem Speichern gelb „Bestellt“ ----------
+function AlertsView({ ctx, alerts, goStock }) {
+  const { orderOf } = ctx;
+  const [ordDlg, setOrdDlg] = useState(null);
+  const [only, setOnly] = useState("all");
+  const tone = { expired: "border-rose-200 bg-rose-50 text-rose-800", cold: "border-sky-200 bg-sky-50 text-sky-800", low: "border-rose-200 bg-rose-50 text-rose-800", soon: "border-amber-200 bg-amber-50 text-amber-800" };
+  const isOrd = (a) => a.kind === "low" && a.main && orderOf(a.item.id);
+  const isTo = (a) => a.kind === "low" && a.main && !orderOf(a.item.id);
+  const FILTERS = [["all", tx("Alle ({0})", alerts.length)], ["to", tx("Zu bestellen ({0})", alerts.filter(isTo).length)], ["ord", tx("Bestellt ({0})", alerts.filter(isOrd).length)], ["exp", tx("Verfall ({0})", alerts.filter((a) => a.kind === "expired" || a.kind === "soon").length)]];
+  const shown = alerts.filter((a) => only === "all" || (only === "to" && isTo(a)) || (only === "ord" && isOrd(a)) || (only === "exp" && (a.kind === "expired" || a.kind === "soon")));
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" className={btnLight} onClick={goStock}>‹ {tx("Bestand")}</button>
+        {FILTERS.map(([k, l]) => <button key={k} type="button" aria-pressed={only === k} onClick={() => setOnly(k)} className={`rounded-full border px-3 py-1 text-sm ${only === k ? "border-slate-800 bg-slate-800 text-white" : "border-slate-300 bg-white text-slate-700"}`}>{l}</button>)}
+      </div>
+      {!alerts.length && <div className={`${card} text-sm text-emerald-800`}>✓ {tx("Keine Hinweise – alles in Ordnung.")}</div>}
+      <ul className="space-y-1.5" aria-label={tx("Warnhinweise")}>
+        {shown.map((a, i) => {
+          const o = a.kind === "low" && a.main ? orderOf(a.item.id) : null;
+          return (
+            <li key={i} data-alert={a.kind} data-ordered={o ? "1" : undefined} className={`flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border px-3 py-2 text-sm ${o ? "border-amber-400 border-l-4 bg-amber-100 text-amber-900" : tone[a.kind]}`}>
+              <span className="min-w-0 flex-1"><b>{a.item.name}</b> · {a.text}{a.where ? <span className="text-xs opacity-80"> · {a.where}</span> : null}
+                {o && <OrderLine ctx={ctx} o={o} it={a.item} />}</span>
+              {a.kind === "low" && a.main && (o
+                ? <span className="flex items-center gap-2"><span className={`${chip} border-amber-500 bg-amber-200 font-semibold text-amber-900`}>🛒 {tx("Bestellt")}</span>{ctx.canManage && <button type="button" className="text-xs underline" onClick={() => setOrdDlg({ it: a.item, o })}>{tx("Ändern")}</button>}</span>
+                : ctx.canManage
+                  ? <button type="button" data-order-btn className="inline-flex items-center gap-1 rounded-lg border border-rose-400 bg-white px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-50" onClick={() => setOrdDlg({ it: a.item })}>🛒 {tx("Zu bestellen")}</button>
+                  : <span className={`${chip} border-rose-300 text-rose-700`}>🛒 {tx("Zu bestellen")}</span>)}
+            </li>
+          );
+        })}
+      </ul>
+      {ordDlg && <OrderDialog ctx={ctx} it={ordDlg.it} o={ordDlg.o} onClose={() => setOrdDlg(null)} />}
+    </div>
+  );
+}
+
+// ---------- Bestellt (Skript 69, 28.11.2026): offene Bestellung je Artikel; Wareneingang schließt sie automatisch ----------
+const orderUnit = (it) => tx(it.unit_mode === "content" ? it.content_name : it.pack_name);
+function OrderLine({ ctx, o, it }) {
+  const ago = -daysTo(o.ordered_on);
+  const late = ago >= ctx.overdueDays;
+  return (
+    <span className="block text-xs" data-order-line>
+      🛒 {tx("Bestellt am {0}", dmyIso(o.ordered_on))}
+      {o.qty ? ` · ${String(r2(Number(o.qty))).replace(".", ",")} ${orderUnit(it)}` : ""}
+      {o.supplier ? ` · ${o.supplier}` : ""}
+      {o.created_by_name ? ` · ${tx("von {0}", o.created_by_name)}` : ""}
+      {o.note ? <span className="italic"> · {o.note}</span> : null}
+      {late && <b className="ml-1 text-orange-700" data-order-late>⏰ {tx("seit {0} Tagen bestellt – bitte nachfragen", ago)}</b>}
+    </span>
+  );
+}
+function OrderDialog({ ctx, it, o, onClose }) {
+  const { org, sb, load } = ctx;
+  const [f, setF] = useState({ ordered_on: (o && o.ordered_on) || today(), qty: o && o.qty ? String(r2(Number(o.qty))).replace(".", ",") : "", supplier: (o && o.supplier) || "", note: (o && o.note) || "" });
+  const [msg, setMsg] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const set = (k, v) => setF((p) => ({ ...p, [k]: v }));
+  async function save() {
+    setMsg(null);
+    const qn = f.qty.trim() ? num(f.qty) : null;
+    if (qn !== null && !(qn > 0)) return setMsg({ kind: "err", text: tx("Bitte eine Menge größer als 0 eintragen.") });
+    if (!f.ordered_on || f.ordered_on > today()) return setMsg({ kind: "err", text: tx("Das Bestelldatum darf nicht in der Zukunft liegen.") });
+    setBusy(true);
+    const row = { ordered_on: f.ordered_on, qty: qn, supplier: f.supplier.trim() || null, note: f.note.trim() || null };
+    const r = o ? await sb.from("inv_orders").update(row).eq("id", o.id) : await sb.from("inv_orders").insert({ ...row, org_id: org.orgId, item_id: it.id });
+    setBusy(false);
+    if (r.error) return setMsg({ kind: "err", text: errText(r.error) });
+    await load(); onClose();
+  }
+  async function undo() {
+    if (!window.confirm(tx("Bestellung zurücknehmen? Der Hinweis wird wieder rot."))) return;
+    setBusy(true);
+    const r = await sb.from("inv_orders").update({ closed_at: new Date().toISOString(), closed_reason: "cancelled" }).eq("id", o.id);
+    setBusy(false);
+    if (r.error) return setMsg({ kind: "err", text: errText(r.error) });
+    await load(); onClose();
+  }
+  return (
+    <Modal title={tx("Bestellt: {0}", it.name)} onClose={onClose}>
+      <div className="space-y-3" data-order-dialog>
+        <p className="text-sm text-slate-600">{tx("Der Hinweis wird gelb, damit alle sehen: ist bestellt. Beim Wareneingang dieses Artikels wird die Bestellung automatisch erledigt.")}</p>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="block"><span className={lbl}>{tx("Bestellt am")}</span><input type="date" className={inp} value={f.ordered_on} max={today()} onChange={(e) => set("ordered_on", e.target.value)} /></label>
+          <label className="block"><span className={lbl}>{tx("Menge ({0}) – optional", orderUnit(it))}</span><input inputMode="decimal" className={inp} value={f.qty} onChange={(e) => set("qty", e.target.value)} /></label>
+          <label className="block"><span className={lbl}>{tx("Lieferant – optional")}</span><input className={inp} maxLength={120} value={f.supplier} onChange={(e) => set("supplier", e.target.value)} /></label>
+          <label className="block"><span className={lbl}>{tx("Notiz – optional")}</span><input className={inp} maxLength={300} value={f.note} onChange={(e) => set("note", e.target.value)} placeholder={tx("z. B. Bestell-Nr. oder Liefertermin")} /></label>
+        </div>
+        <Msg msg={msg} />
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+          {o && <button type="button" className="mr-auto text-sm text-rose-700 underline" disabled={busy} onClick={undo}>{tx("Bestellung zurücknehmen")}</button>}
+          <button type="button" className={btnLight} onClick={onClose}>{tx("Abbrechen")}</button>
+          <button type="button" className={btnPrimary} disabled={busy} onClick={save}>{tx("Speichern")}</button>
+        </div>
+      </div>
+    </Modal>
   );
 }
 
@@ -981,12 +1098,15 @@ function SettingsView({ ctx }) {
   const { org, sb, d, tree, load } = ctx;
   const [main, setMain] = useState((d.settings && d.settings.main_location_id) || null);
   const [days, setDays] = useState((d.settings && d.settings.expiry_warn_days) || 30);
+  const [late, setLate] = useState((d.settings && d.settings.order_overdue_days) || 7);
   const [msg, setMsg] = useState(null);
   async function save() {
     setMsg(null);
     const n = Math.round(num(days));
     if (!(n >= 1 && n <= 365)) return setMsg({ kind: "err", text: tx("Bitte 1 bis 365 Tage eintragen.") });
-    const r = await sb.from("inv_settings").upsert({ org_id: org.orgId, main_location_id: main || null, expiry_warn_days: n, updated_at: new Date().toISOString() }, { onConflict: "org_id" });
+    const lt = Math.round(num(late));
+    if (!(lt >= 1 && lt <= 90)) return setMsg({ kind: "err", text: tx("Bitte 1 bis 90 Tage eintragen.") });
+    const r = await sb.from("inv_settings").upsert({ org_id: org.orgId, main_location_id: main || null, expiry_warn_days: n, order_overdue_days: lt, updated_at: new Date().toISOString() }, { onConflict: "org_id" });
     if (r.error) return setMsg({ kind: "err", text: errText(r.error) });
     await load(); setMsg({ kind: "ok", text: tx("Gespeichert ✓") });
   }
@@ -996,6 +1116,8 @@ function SettingsView({ ctx }) {
       <label className="block"><span className={lbl}>{tx("Hauptlager der Firma")}</span><LocSelect tree={tree} value={main} onChange={setMain} empty={tx("– keins –")} />
         <span className="mt-1 block text-xs text-slate-500">{tx("Wareneingang geht hierhin, wenn beim Artikel kein eigener Hauptlagerplatz steht (z. B. Kontrollen immer in den Labor-Kühlschrank).")}</span></label>
       <label className="block"><span className={lbl}>{tx("Warnung vor Verfall (Tage vorher)")}</span><input type="number" min="1" max="365" className={`${inpBase} w-28`} value={days} onChange={(e) => setDays(e.target.value)} /></label>
+      <label className="block"><span className={lbl}>{tx("Bestellung überfällig nach (Tagen)")}</span><input type="number" min="1" max="90" className={`${inpBase} w-28`} value={late} onChange={(e) => setLate(e.target.value)} />
+        <span className="mt-1 block text-xs text-slate-500">{tx("Ist ein Artikel so lange „bestellt“ und noch nicht eingegangen, erscheint „⏰ bitte nachfragen“.")}</span></label>
       <Msg msg={msg} />
       <button type="button" className={btnPrimary} onClick={save}>{tx("Speichern")}</button>
     </section>
