@@ -1092,7 +1092,15 @@ function AvailabilityBox({ org, data, jobId, custId, date, start, duration, need
   const [day, setDay] = useState(null); // { ctx, jobs } für date
   const [err, setErr] = useState(null);
   const [repInfo, setRepInfo] = useState(null);
-  const [early, setEarly] = useState(null); // null | "busy" | [{date, time}]
+  const [early, setEarly] = useState(null); // null | "busy" | [{date, wins}]
+  // bestehender Auftrag: wer ist schon eingeteilt? (damit „frei“ nicht mit „schon im Team“ verwechselt wird)
+  const [teamIds, setTeamIds] = useState([]);
+  useEffect(() => {
+    if (!jobId) { setTeamIds([]); return undefined; }
+    let alive = true;
+    sb.from("job_staff").select("staff_id").eq("job_id", jobId).then((r) => { if (alive && !r.error) setTeamIds((r.data || []).map((x) => x.staff_id)); });
+    return () => { alive = false; };
+  }, [sb, jobId]);
   const loadDay = useCallback(async (d) => {
     if (cache.current[d]) return cache.current[d];
     const [c, j] = await Promise.all([
@@ -1179,8 +1187,16 @@ function AvailabilityBox({ org, data, jobId, custId, date, start, duration, need
       {cur && (
         <div className="mt-1.5 space-y-1.5 text-sm">
           {(!W.days.includes(dateOf(date).getDay()) || toMin(start) < AV_FROM || toMin(start) + dur > AV_TO) && <div className="text-xs font-medium text-amber-800">{tx("Außerhalb der Arbeitszeit der Firma ({0}–{1}, {2}).", clockOf(AV_FROM), clockOf(AV_TO), W.days.length === 7 ? tx("alle Tage") : [1, 2, 3, 4, 5, 6, 0].filter((d) => W.days.includes(d)).map((d) => wdShort(d)).join(", "))}</div>}
-          <div className={`font-semibold ${cur.ok ? "text-emerald-800" : "text-rose-800"}`}>{cur.ok ? tx("✓ {0} frei – {1} nötig", cur.avail, needed) : tx("⚠ Nur {0} frei – {1} nötig", cur.avail, needed)}</div>
-          {cur.free.length > 0 && <div className="flex flex-wrap items-center gap-1"><span className="text-xs text-slate-600">{tx("Frei:")}</span>{cur.free.map((p) => <span key={p.id} className={`${chip} border-emerald-300 bg-white text-emerald-800`}>{p.name}</span>)}</div>}
+          {(() => {
+            const inTeam = cur.free.filter((p) => teamIds.includes(p.id)), others = cur.free.filter((p) => !teamIds.includes(p.id));
+            const head = inTeam.length >= needed ? tx("✓ Team komplett ({0}/{1})", inTeam.length, needed)
+              : cur.ok ? tx("✓ {0} frei – {1} nötig", cur.avail, needed) : tx("⚠ Nur {0} frei – {1} nötig", cur.avail, needed);
+            return (<>
+              <div className={`font-semibold ${cur.ok ? "text-emerald-800" : "text-rose-800"}`}>{head}</div>
+              {inTeam.length > 0 && <div className="flex flex-wrap items-center gap-1"><span className="text-xs text-slate-600">{inTeam.length >= needed ? tx("Team:") : tx("Schon im Team ({0}/{1}):", inTeam.length, needed)}</span>{inTeam.map((p) => <span key={p.id} className={`${chip} border-emerald-600 bg-emerald-600 text-white`}>{p.name}</span>)}</div>}
+              {others.length > 0 && <div className="flex flex-wrap items-center gap-1"><span className="text-xs text-slate-600">{inTeam.length ? tx("Außerdem frei:") : tx("Frei:")}</span>{others.map((p) => <span key={p.id} className={`${chip} border-emerald-300 bg-white text-emerald-800`}>{p.name}</span>)}</div>}
+            </>);
+          })()}
           {cur.open > 0 && <div className="text-xs text-slate-700">{tx("Zur selben Zeit fehlt anderen Aufträgen noch Personal ({0}):", cur.open)} {cur.openJobs.map((o) => `${hhmm(o.job.start_time)} ${custOf(o.job.customer_id)} (${o.miss})`).join(" · ")}</div>}
           {cur.blocked.length > 0 && <div className="flex flex-wrap items-center gap-1"><span className="text-xs text-slate-600">{tx("Nicht frei:")}</span>{cur.blocked.map((r) => <span key={r.staff.id} className={`${chip} border-slate-300 bg-white text-slate-600`}>{r.staff.name} · {why(r)}</span>)}</div>}
           {cur.missing.length > 0 && <div className="text-xs font-medium text-rose-800">{tx("Fähigkeit fehlt im Team: {0}", cur.missing.map(skillName).join(", "))}</div>}
