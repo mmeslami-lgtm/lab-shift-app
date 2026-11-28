@@ -95,12 +95,12 @@ export function useTree(locs) {
 // Daten laden (auch für die Scan-Seite)
 export function useInvData(org) {
   const sb = org.supabase;
-  const [d, setD] = useState({ locs: [], items: [], codes: [], places: [], stock: [], settings: null, orders: [] });
+  const [d, setD] = useState({ locs: [], items: [], codes: [], places: [], stock: [], settings: null, orders: [], units: [], itemUnits: [] });
   const [loaded, setLoaded] = useState(false);
   const [loadErr, setLoadErr] = useState(null);
   const load = useCallback(async () => {
     const o = org.orgId;
-    const [l, i, c, p, s, st, oo] = await Promise.all([
+    const [l, i, c, p, s, st, oo, un, iu] = await Promise.all([
       sb.from("inv_locations").select("*").eq("org_id", o),
       sb.from("inv_items").select("*").eq("org_id", o).order("name"),
       sb.from("inv_codes").select("*").eq("org_id", o),
@@ -108,10 +108,13 @@ export function useInvData(org) {
       sb.from("inv_stock").select("*").eq("org_id", o),
       sb.from("inv_settings").select("*").eq("org_id", o).maybeSingle(),
       sb.from("inv_orders").select("*").eq("org_id", o).is("closed_at", null), // Skript 69; fehlt die Tabelle: keine Bestellungen
+      sb.from("inv_units").select("*").eq("org_id", o).order("sort"), // Skript 70: Untereinheiten
+      sb.from("inv_item_units").select("*").eq("org_id", o),
     ]);
     const err = [l, i, c, p, s, st].find((x) => x.error);
     if (err) { setLoadErr(errText(err.error)); setLoaded(true); return; }
-    setD({ locs: l.data || [], items: i.data || [], codes: c.data || [], places: p.data || [], stock: s.data || [], settings: st.data || null, orders: (oo.error ? [] : oo.data) || [] });
+    setD({ locs: l.data || [], items: i.data || [], codes: c.data || [], places: p.data || [], stock: s.data || [], settings: st.data || null, orders: (oo.error ? [] : oo.data) || [],
+      units: (un.error ? [] : un.data) || [], itemUnits: (iu.error ? [] : iu.data) || [] });
     setLoadErr(null); setLoaded(true);
   }, [sb, org.orgId]);
   useEffect(() => { load(); }, [load]);
@@ -129,6 +132,9 @@ export function makeCtx(org, d, tree, load) {
     return out;
   };
   return { org, sb: org.supabase, d, tree, load, canManage: ["owner", "supervisor", "office"].includes(org.role), mainId, mainPlaces, warnDays: (d.settings && d.settings.expiry_warn_days) || 30,
+    units: (d.units || []).filter((u) => u.active), unitById: (id) => (d.units || []).find((u) => u.id === id) || null,
+    unitsOf: (itemId) => (d.itemUnits || []).filter((x) => x.item_id === itemId).map((x) => (d.units || []).find((u) => u.id === x.unit_id)).filter(Boolean).sort((a, b) => a.sort - b.sort),
+    inUnit: (itemId, unitId) => !unitId || (unitId === "none" ? !(d.itemUnits || []).some((x) => x.item_id === itemId) : (d.itemUnits || []).some((x) => x.item_id === itemId && x.unit_id === unitId)),
     orderOf: (itemId) => (d.orders || []).find((o) => o.item_id === itemId) || null, overdueDays: (d.settings && d.settings.order_overdue_days) || 7 };
 }
 
@@ -150,6 +156,30 @@ function Msg({ msg }) {
   if (!msg) return null;
   const cls = msg.kind === "ok" ? "bg-emerald-50 text-emerald-800" : msg.kind === "warn" ? "bg-amber-50 text-amber-800" : "bg-rose-50 text-rose-800";
   return <div role="status" className={`mt-3 rounded-lg px-3 py-2 text-sm ${cls}`}>{msg.text}</div>;
+}
+// Untereinheiten (Skript 70): Farben als feste Klassen (Tailwind braucht die vollen Namen)
+const UNIT_COLORS = {
+  slate: "border-slate-300 bg-slate-100 text-slate-700", teal: "border-teal-300 bg-teal-50 text-teal-800", sky: "border-sky-300 bg-sky-50 text-sky-800",
+  violet: "border-violet-300 bg-violet-50 text-violet-800", rose: "border-rose-300 bg-rose-50 text-rose-800", amber: "border-amber-300 bg-amber-50 text-amber-800",
+  emerald: "border-emerald-300 bg-emerald-50 text-emerald-800", orange: "border-orange-300 bg-orange-50 text-orange-800",
+};
+const UNIT_DOT = { slate: "bg-slate-500", teal: "bg-teal-500", sky: "bg-sky-500", violet: "bg-violet-500", rose: "bg-rose-500", amber: "bg-amber-500", emerald: "bg-emerald-500", orange: "bg-orange-500" };
+export function UnitChips({ ctx, itemId }) {
+  const us = ctx.unitsOf ? ctx.unitsOf(itemId) : [];
+  if (!us.length) return null;
+  return <span className="ml-1.5 inline-flex flex-wrap gap-1 align-middle">{us.map((u) => <UnitChip key={u.id} u={u} />)}</span>;
+}
+function UnitChip({ u }) { return <span className={`${chip} ${UNIT_COLORS[u.color] || UNIT_COLORS.slate}`} data-unit-chip>{u.name}</span>; }
+function UnitFilter({ ctx, value, onChange }) {
+  if (!ctx.units.length) return null;
+  return (
+    <label className="flex items-center gap-1.5 text-sm text-slate-700"><span>{tx("Untereinheit")}:</span>
+      <select className={`${inpBase} py-1`} value={value} onChange={(e) => onChange(e.target.value)} data-unit-filter>
+        <option value="">{tx("– alle –")}</option>
+        {ctx.units.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+        <option value="none">{tx("– ohne Untereinheit –")}</option>
+      </select></label>
+  );
 }
 export function LocSelect({ tree, value, onChange, empty, filter }) {
   return (
@@ -181,18 +211,19 @@ async function printLabels(org, entries) {
 }
 
 // ---------- Bestandsliste: für einen Ort (mit Unter-Orten), einen Artikel oder alles – Drucken oder Excel (CSV) ----------
-export function stockRows(ctx, { locId, itemId }) {
+export function stockRows(ctx, { locId, itemId, unitId }) {
   const { d, tree } = ctx;
   const inSub = (id) => { if (!locId) return true; return tree.chain(id).some((x) => x.id === locId); };
-  return d.stock.filter((s) => inSub(s.location_id) && (!itemId || s.item_id === itemId))
+  return d.stock.filter((s) => inSub(s.location_id) && (!itemId || s.item_id === itemId) && (!unitId || ctx.inUnit(s.item_id, unitId)))
     .map((s) => ({ s, it: d.items.find((i) => i.id === s.item_id) }))
     .filter((x) => x.it)
     .sort((a, b) => (tree.rank.get(a.s.location_id) - tree.rank.get(b.s.location_id)) || a.it.name.localeCompare(b.it.name) || String(a.s.expiry || "").localeCompare(String(b.s.expiry || "")));
 }
-function StockReport({ ctx, locId, itemId, onClose }) {
+function StockReport({ ctx, locId, itemId, unitId, onClose }) {
   const { org, tree, d } = ctx;
-  const rows = stockRows(ctx, { locId, itemId });
-  const title = itemId ? (d.items.find((i) => i.id === itemId) || {}).name : locId ? tree.path(locId) : tx("Gesamter Bestand");
+  const rows = stockRows(ctx, { locId, itemId, unitId });
+  const unitName = unitId === "none" ? tx("ohne Untereinheit") : unitId ? (ctx.unitById(unitId) || {}).name : null;
+  const title = (itemId ? (d.items.find((i) => i.id === itemId) || {}).name : locId ? tree.path(locId) : tx("Gesamter Bestand")) + (unitName ? ` · ${unitName}` : "");
   const stamp = () => { const t = new Date(); return `${dmy(t)} ${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`; };
   function csv() {
     const q = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
@@ -342,9 +373,10 @@ function StockView({ ctx, alerts, onBook, goItems, goLocs, goAlerts }) {
   const [rep, setRep] = useState(null);
   const [ordDlg, setOrdDlg] = useState(null); // Artikel für „Bestellt“
   const [onlyOrders, setOnlyOrders] = useState(false);
+  const [unitF, setUnitF] = useState("");
   const codesOf = (id) => d.codes.filter((c) => c.item_id === id).map((c) => c.code);
   const openOrders = (d.orders || []).length;
-  const list = d.items.filter((it) => it.active && (!onlyOrders || orderOf(it.id)) && (!q || `${it.name} ${it.code} ${codesOf(it.id).join(" ")}`.toLowerCase().includes(q.toLowerCase())));
+  const list = d.items.filter((it) => it.active && ctx.inUnit(it.id, unitF) && (!onlyOrders || orderOf(it.id)) && (!q || `${it.name} ${it.code} ${codesOf(it.id).join(" ")}`.toLowerCase().includes(q.toLowerCase())));
   if (!d.locs.length || !d.items.length) {
     return (
       <div className={card}>
@@ -375,7 +407,8 @@ function StockView({ ctx, alerts, onBook, goItems, goLocs, goAlerts }) {
       })()}
       <div className="flex flex-wrap items-center gap-2">
       <div className="flex min-w-[240px] max-w-md flex-1 items-center gap-2 rounded-lg border border-slate-300 bg-white px-2.5 focus-within:ring-2 focus-within:ring-teal-500"><Search size={16} className="shrink-0 text-slate-400" aria-hidden="true" /><input className="w-full border-0 bg-transparent py-1.5 text-sm focus:outline-none" placeholder={tx("Artikel, Code oder Barcode suchen")} value={q} onChange={(e) => setQ(e.target.value)} aria-label={tx("Suchen")} /></div>
-      <button type="button" className={btnLight} onClick={() => setRep({})}><Printer size={15} />{tx("Bestandsliste")}</button>
+      <UnitFilter ctx={ctx} value={unitF} onChange={setUnitF} />
+      <button type="button" className={btnLight} onClick={() => setRep({ unitId: unitF || null })}><Printer size={15} />{tx("Bestandsliste")}</button>
       {openOrders > 0 && <label className="flex items-center gap-1.5 text-sm text-slate-700"><input type="checkbox" checked={onlyOrders} onChange={(e) => setOnlyOrders(e.target.checked)} />{tx("Offene Bestellungen ({0})", openOrders)}</label>}
       </div>
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
@@ -386,7 +419,7 @@ function StockView({ ctx, alerts, onBook, goItems, goLocs, goAlerts }) {
           return (
             <div key={it.id} className="border-b border-slate-100 last:border-0">
               <button type="button" className="flex w-full flex-wrap items-center gap-2 px-4 py-2.5 text-left hover:bg-slate-50" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : it.id)}>
-                <span className="min-w-0 flex-1"><span className="font-medium text-slate-800">{it.name}</span>{it.cold && <Snowflake size={13} className="ml-1 inline-block align-[-2px] text-sky-600" aria-label="2–8 °C" />}<span className="ml-2 font-mono text-xs text-slate-400">{it.code}</span></span>
+                <span className="min-w-0 flex-1"><span className="font-medium text-slate-800">{it.name}</span>{it.cold && <Snowflake size={13} className="ml-1 inline-block align-[-2px] text-sky-600" aria-label="2–8 °C" />}<span className="ml-2 font-mono text-xs text-slate-400">{it.code}</span>{ctx.unitsOf(it.id).map((u) => <span key={u.id} className="ml-1.5"><UnitChip u={u} /></span>)}</span>
                 {orderOf(it.id) && <span className={`${chip} border-amber-300 bg-amber-50 text-amber-800`} data-order-chip>🛒 {tx("bestellt {0}", dmyIso(orderOf(it.id).ordered_on))}</span>}
                 <span className={`text-sm font-semibold ${total < it.min_qty ? (orderOf(it.id) ? "text-amber-700" : "text-rose-700") : "text-slate-700"}`}>{fmtQty(it, total)}</span>
               </button>
@@ -414,7 +447,7 @@ function StockView({ ctx, alerts, onBook, goItems, goLocs, goAlerts }) {
         })}
         {!list.length && <p className="px-4 py-3 text-sm text-slate-500">{tx("Nichts gefunden.")}</p>}
       </div>
-      {rep && <StockReport ctx={ctx} locId={rep.locId} itemId={rep.itemId} onClose={() => setRep(null)} />}
+      {rep && <StockReport ctx={ctx} locId={rep.locId} itemId={rep.itemId} unitId={rep.unitId} onClose={() => setRep(null)} />}
       {ordDlg && <OrderDialog ctx={ctx} it={ordDlg.it} o={ordDlg.o} onClose={() => setOrdDlg(null)} />}
     </div>
   );
@@ -422,10 +455,13 @@ function StockView({ ctx, alerts, onBook, goItems, goLocs, goAlerts }) {
 
 
 // ---------- Hinweise (eigene Seite, 28.11.2026): „Zu bestellen“ → nach dem Speichern gelb „Bestellt“ ----------
-function AlertsView({ ctx, alerts, goStock }) {
+function AlertsView({ ctx, alerts: allAlerts, goStock }) {
   const { orderOf } = ctx;
   const [ordDlg, setOrdDlg] = useState(null);
   const [only, setOnly] = useState("all");
+  const [unitF, setUnitF] = useState("");
+  const [listDlg, setListDlg] = useState(false);
+  const alerts = allAlerts.filter((a) => ctx.inUnit(a.item.id, unitF));
   const tone = { expired: "border-rose-200 bg-rose-50 text-rose-800", cold: "border-sky-200 bg-sky-50 text-sky-800", low: "border-rose-200 bg-rose-50 text-rose-800", soon: "border-amber-200 bg-amber-50 text-amber-800" };
   const isOrd = (a) => a.kind === "low" && a.main && orderOf(a.item.id);
   const isTo = (a) => a.kind === "low" && a.main && !orderOf(a.item.id);
@@ -437,13 +473,17 @@ function AlertsView({ ctx, alerts, goStock }) {
         <button type="button" className={btnLight} onClick={goStock}>‹ {tx("Bestand")}</button>
         {FILTERS.map(([k, l]) => <button key={k} type="button" aria-pressed={only === k} onClick={() => setOnly(k)} className={`rounded-full border px-3 py-1 text-sm ${only === k ? "border-slate-800 bg-slate-800 text-white" : "border-slate-300 bg-white text-slate-700"}`}>{l}</button>)}
       </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <UnitFilter ctx={ctx} value={unitF} onChange={setUnitF} />
+        <button type="button" className={btnPrimary} data-order-list-btn disabled={!alerts.filter(isTo).length} onClick={() => setListDlg(true)}>🧾 {tx("Bestellliste ({0})", alerts.filter(isTo).length)}</button>
+      </div>
       {!alerts.length && <div className={`${card} text-sm text-emerald-800`}>✓ {tx("Keine Hinweise – alles in Ordnung.")}</div>}
       <ul className="space-y-1.5" aria-label={tx("Warnhinweise")}>
         {shown.map((a, i) => {
           const o = a.kind === "low" && a.main ? orderOf(a.item.id) : null;
           return (
             <li key={i} data-alert={a.kind} data-ordered={o ? "1" : undefined} className={`flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border px-3 py-2 text-sm ${o ? "border-amber-400 border-l-4 bg-amber-100 text-amber-900" : tone[a.kind]}`}>
-              <span className="min-w-0 flex-1"><b>{a.item.name}</b> · {a.text}{a.where ? <span className="text-xs opacity-80"> · {a.where}</span> : null}
+              <span className="min-w-0 flex-1"><b>{a.item.name}</b>{ctx.unitsOf(a.item.id).map((u) => <span key={u.id} className="ml-1.5"><UnitChip u={u} /></span>)} · {a.text}{a.where ? <span className="text-xs opacity-80"> · {a.where}</span> : null}
                 {o && <OrderLine ctx={ctx} o={o} it={a.item} />}</span>
               {a.kind === "low" && a.main && (o
                 ? <span className="flex items-center gap-2"><span className={`${chip} border-amber-500 bg-amber-200 font-semibold text-amber-900`}>🛒 {tx("Bestellt")}</span>{ctx.canManage && <button type="button" className="text-xs underline" onClick={() => setOrdDlg({ it: a.item, o })}>{tx("Ändern")}</button>}</span>
@@ -455,7 +495,94 @@ function AlertsView({ ctx, alerts, goStock }) {
         })}
       </ul>
       {ordDlg && <OrderDialog ctx={ctx} it={ordDlg.it} o={ordDlg.o} onClose={() => setOrdDlg(null)} />}
+      {listDlg && <OrderListDialog ctx={ctx} items={[...new Map(alerts.filter(isTo).map((a) => [a.item.id, a.item])).values()]} unitId={unitF} onClose={() => setListDlg(false)} />}
     </div>
+  );
+}
+
+// ---------- Bestellliste (28.11.2026): alle „Zu bestellen“ einer Untereinheit – Menge bis zur Zielmenge, Lieferant vom letzten Eingang ----------
+function OrderListDialog({ ctx, items, unitId, onClose }) {
+  const { org, sb, d, load, mainPlaces } = ctx;
+  const unitName = unitId === "none" ? tx("ohne Untereinheit") : unitId ? (ctx.unitById(unitId) || {}).name : tx("alle Untereinheiten");
+  const atMain = (it) => { const ids = mainPlaces(it).map((p) => p.location_id); return d.stock.filter((s) => s.item_id === it.id && (!ids.length || ids.includes(s.location_id))).reduce((a, s) => a + Number(s.qty), 0); };
+  const per = (it) => (it.unit_mode === "both" ? Math.max(1, it.pack_size) : 1); // Bestellung in Packungen bei „Beides“
+  const suggest = (it) => { const goal = Number(it.target_qty) > 0 ? Number(it.target_qty) : Number(it.min_qty); return Math.max(1, Math.ceil((goal - atMain(it)) / per(it))); };
+  const [rows, setRows] = useState(() => items.map((it) => ({ it, on: true, qty: String(suggest(it)), supplier: "" })));
+  const [msg, setMsg] = useState(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { // Lieferant vom letzten Wareneingang vorschlagen
+    sb.from("inv_moves").select("item_id, supplier, at").eq("org_id", org.orgId).eq("kind", "in").order("at", { ascending: false }).limit(1000).then((r) => {
+      if (r.error || !r.data) return;
+      setRows((p) => p.map((x) => { if (x.supplier) return x; const m = r.data.find((m) => m.item_id === x.it.id && m.supplier); return m ? { ...x, supplier: m.supplier } : x; }));
+    });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const setRow = (i, k, v) => setRows((p) => p.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
+  const chosen = rows.filter((x) => x.on);
+  const sorted = (list) => [...list].sort((a, b) => (a.supplier || "~").localeCompare(b.supplier || "~") || a.it.name.localeCompare(b.it.name));
+  const stamp = () => { const t = new Date(); return `${dmy(t)} ${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`; };
+  async function print() {
+    const w = window.open("", "_blank");
+    if (!w) { window.alert(tx("Das Druckfenster wurde blockiert. Bitte Pop-ups für diese Seite erlauben.")); return; }
+    const lh = await loadLetterhead(org.supabase, org.orgId);
+    const esc = (v) => String(v == null ? "" : v).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    const tr = sorted(chosen).map((x) => `<tr><td>${esc(x.it.name)}<div class="c">${esc(x.it.code)}</div></td><td>${esc(fmtQty(x.it, atMain(x.it)))}</td><td class="n"><b>${esc(x.qty)} ${esc(orderUnit(x.it))}</b></td><td>${esc(x.supplier)}</td><td class="box"></td></tr>`).join("");
+    w.document.open();
+    w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(tx("Bestellliste"))}</title><style>
+      @page{size:A4;margin:14mm}body{font:10.5pt Arial,sans-serif;color:#0f172a;margin:0}
+      .hd{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #0f172a;padding-bottom:3mm;margin-bottom:5mm}
+      .hd img{max-height:16mm;max-width:60mm}h1{font-size:17pt;margin:0}.sub{color:#475569;margin-top:1mm}
+      table{width:100%;border-collapse:collapse}th{text-align:left;font-size:9pt;color:#475569;border-bottom:1px solid #94a3b8;padding:2mm}
+      td{border-bottom:1px solid #e2e8f0;padding:2.2mm 2mm;vertical-align:top}.c{font:8.5pt monospace;color:#64748b}.n{white-space:nowrap}.box{width:8mm;border:1px solid #94a3b8}
+      </style></head><body><div class="hd"><div><h1>${esc(tx("Bestellliste"))}</h1><div class="sub">${esc(unitName)} · ${esc(stamp())}</div></div>${lh && lh.logo ? `<img src="${lh.logo}" alt="">` : `<b>${esc(lh && lh.name)}</b>`}</div>
+      <table><thead><tr><th>${esc(tx("Artikel"))}</th><th>${esc(tx("Bestand am Hauptlagerplatz"))}</th><th>${esc(tx("Bestellen"))}</th><th>${esc(tx("Lieferant"))}</th><th>✓</th></tr></thead><tbody>${tr}</tbody></table>
+      <script>window.onload=function(){setTimeout(function(){window.print()},200)}</script></body></html>`);
+    w.document.close();
+  }
+  function csv() {
+    const q = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
+    const head = [tx("Untereinheit"), tx("Artikel"), tx("Artikel-Code"), tx("Bestand am Hauptlagerplatz"), tx("Bestellen"), tx("Einheit"), tx("Lieferant")];
+    const lines = sorted(chosen).map((x) => [unitName, x.it.name, x.it.code, fmtQty(x.it, atMain(x.it)), x.qty.replace(".", ","), orderUnit(x.it), x.supplier].map(q).join(";"));
+    const blob = new Blob(["\ufeff" + [head.map(q).join(";"), ...lines].join("\r\n")], { type: "text/csv;charset=utf-8" });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `${tx("Bestellliste")}-${String(unitName || "").replace(/[^\w\-äöüÄÖÜß]+/g, "_").slice(0, 30)}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+  async function markAll() {
+    setMsg(null);
+    if (!chosen.length) return;
+    for (const x of chosen) { const n = num(x.qty); if (!(n > 0)) return setMsg({ kind: "err", text: tx("Bitte bei „{0}“ eine Menge größer als 0 eintragen.", x.it.name) }); }
+    setBusy(true);
+    const r = await sb.from("inv_orders").insert(chosen.map((x) => ({ org_id: org.orgId, item_id: x.it.id, ordered_on: today(), qty: num(x.qty), supplier: x.supplier.trim() || null })));
+    setBusy(false);
+    if (r.error) return setMsg({ kind: "err", text: errText(r.error) });
+    await load(); onClose();
+  }
+  return (
+    <Modal title={tx("Bestellliste: {0}", unitName)} onClose={onClose} wide>
+      <div className="space-y-3" data-order-list>
+        <p className="text-sm text-slate-600">{tx("Vorschlag: bis zur Zielmenge am Hauptlagerplatz (sonst bis zur Mindestmenge). Menge und Lieferant können Sie ändern. Der Lieferant kommt vom letzten Wareneingang.")}</p>
+        <div className="overflow-x-auto rounded-xl border border-slate-200">
+          <table className="w-full text-sm">
+            <thead className="bg-slate-50 text-left text-xs text-slate-500"><tr><th className="p-2"></th><th className="p-2">{tx("Artikel")}</th><th className="p-2">{tx("Bestand")}</th><th className="p-2">{tx("Bestellen")}</th><th className="p-2">{tx("Lieferant")}</th></tr></thead>
+            <tbody>
+              {rows.map((x, i) => (
+                <tr key={x.it.id} className="border-t border-slate-100">
+                  <td className="p-2"><input type="checkbox" checked={x.on} onChange={(e) => setRow(i, "on", e.target.checked)} aria-label={x.it.name} /></td>
+                  <td className="p-2"><b className="text-slate-800">{x.it.name}</b><span className="ml-1 font-mono text-xs text-slate-400">{x.it.code}</span></td>
+                  <td className="p-2 text-rose-700">{fmtQty(x.it, atMain(x.it))}</td>
+                  <td className="p-2"><span className="flex items-center gap-1"><input inputMode="decimal" className={`${inpBase} w-20`} value={x.qty} onChange={(e) => setRow(i, "qty", e.target.value)} />{orderUnit(x.it)}</span></td>
+                  <td className="p-2"><input className={`${inpBase} w-44`} maxLength={120} value={x.supplier} onChange={(e) => setRow(i, "supplier", e.target.value)} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <Msg msg={msg} />
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <button type="button" className={btnLight} disabled={!chosen.length} onClick={print}><Printer size={15} />{tx("Drucken / PDF")}</button>
+          <button type="button" className={btnLight} disabled={!chosen.length} onClick={csv}>{tx("Excel (CSV)")}</button>
+          {ctx.canManage && <button type="button" className={btnPrimary} disabled={busy || !chosen.length} onClick={markAll} data-mark-all>🛒 {tx("Alle als „Bestellt“ markieren ({0})", chosen.length)}</button>}
+        </div>
+      </div>
+    </Modal>
   );
 }
 
@@ -693,12 +820,14 @@ function ItemsView({ ctx, onBook }) {
   const [dlg, setDlg] = useState(null);
   const [q, setQ] = useState("");
   const [showOff, setShowOff] = useState(false);
-  const list = d.items.filter((it) => (showOff || it.active) && (!q || `${it.name} ${it.code}`.toLowerCase().includes(q.toLowerCase())));
+  const [unitF, setUnitF] = useState("");
+  const list = d.items.filter((it) => (showOff || it.active) && ctx.inUnit(it.id, unitF) && (!q || `${it.name} ${it.code}`.toLowerCase().includes(q.toLowerCase())));
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         {canManage && <button type="button" className={btnPrimary} onClick={() => setDlg({})}><Plus size={16} />{tx("Artikel")}</button>}
         <input className={`${inpBase} w-60`} placeholder={tx("Suchen")} value={q} onChange={(e) => setQ(e.target.value)} aria-label={tx("Suchen")} />
+        <UnitFilter ctx={ctx} value={unitF} onChange={setUnitF} />
         <label className="flex items-center gap-1.5 text-sm text-slate-600"><input type="checkbox" checked={showOff} onChange={(e) => setShowOff(e.target.checked)} />{tx("auch inaktive")}</label>
         {list.length > 0 && <button type="button" className={btnLight} onClick={() => printLabels(org, list.map((it) => ({ code: it.code, title: it.name, sub: mainId(it) ? tree.path(mainId(it)) : "" })))}><Printer size={15} />{tx("Etiketten drucken")}</button>}
       </div>
@@ -708,7 +837,7 @@ function ItemsView({ ctx, onBook }) {
             <span className="min-w-0 flex-1">
               <button type="button" className="font-medium text-slate-800 hover:underline" onClick={() => setDlg({ item: it })}>{it.name}</button>
               {!it.active && <span className="ml-1 text-xs text-slate-400">({tx("inaktiv")})</span>}
-              <span className="ml-2 font-mono text-xs text-slate-400">{it.code}</span>
+              <span className="ml-2 font-mono text-xs text-slate-400">{it.code}</span><UnitChips ctx={ctx} itemId={it.id} />
               <span className="block text-xs text-slate-500">{tx(it.kind === "device" ? "Gerät" : "Verbrauch")} · {tx(UNIT_MODES.find((m) => m[0] === it.unit_mode)[1])}{it.track_lot ? " · Lot" : ""}{it.track_expiry ? ` · ${tx("Verfall")}` : ""}{it.cold ? " · 2–8 °C" : ""}{mainId(it) ? ` · ${tree.path(mainId(it))}` : ""}</span>
             </span>
             <button type="button" className={btnLight} onClick={() => onBook({ kind: "in", itemId: it.id })}><Plus size={14} />{tx("Eingang")}</button>
@@ -728,6 +857,7 @@ export function ItemDialog({ ctx, item, onClose, preset, onSaved, onCopy }) {
   const [f, setF] = useState(() => item ? { ...item, out_unit: item.out_unit || "content" } : copyOf ? { ...copyOf, id: undefined, name: `${copyOf.name} (${tx("Kopie")})`, code: "", active: true, out_unit: copyOf.out_unit || "content" } : { name: "", kind: "consumable", code: preset && preset.code && !/^\d{8,14}$/.test(preset.code) ? preset.code : "", unit_mode: "package", pack_name: tx("Karton"), content_name: tx("Stück"), pack_size: 10, track_lot: false, track_expiry: false, fefo: true, cold: false, main_location_id: null, multi_place: false, out_unit: "content", notes: "", active: true });
   const [codes, setCodes] = useState(() => item ? d.codes.filter((c) => c.item_id === item.id).map((c) => ({ code: c.code, unit: c.unit || null })) : (preset && preset.code && /^\d{8,14}$/.test(preset.code) ? [{ code: preset.code, unit: null }] : []));
   const [newCode, setNewCode] = useState("");
+  const [uSel, setUSel] = useState(() => (item || copyOf) ? (d.itemUnits || []).filter((x) => x.item_id === (item || copyOf).id).map((x) => x.unit_id) : []);
   const [places, setPlaces] = useState(() => (item || copyOf) ? d.places.filter((p) => p.item_id === (item || copyOf).id).map((p) => ({ ...p, item_id: undefined })) : []);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(null);
@@ -768,6 +898,11 @@ export function ItemDialog({ ctx, item, onClose, preset, onSaved, onCopy }) {
     for (const c of codes.filter((c) => oldRows.some((o) => o.code === c.code && (o.unit || null) !== (f.unit_mode === "both" ? c.unit || null : null)))) {
       const x = await sb.from("inv_codes").update({ unit: f.unit_mode === "both" ? c.unit || null : null }).eq("org_id", org.orgId).eq("code", c.code); if (x.error) { setBusy(false); return setMsg({ kind: "err", text: errText(x.error) }); }
     }
+    // Untereinheiten (Skript 70)
+    const oldU = (d.itemUnits || []).filter((x) => x.item_id === id).map((x) => x.unit_id);
+    for (const u of oldU.filter((u) => !uSel.includes(u))) { const x = await sb.from("inv_item_units").delete().eq("item_id", id).eq("unit_id", u); if (x.error) { setBusy(false); return setMsg({ kind: "err", text: errText(x.error) }); } }
+    const addU = uSel.filter((u) => !oldU.includes(u));
+    if (addU.length) { const x = await sb.from("inv_item_units").insert(addU.map((u) => ({ item_id: id, unit_id: u, org_id: org.orgId }))); if (x.error) { setBusy(false); await load(); return setMsg({ kind: "err", text: errText(x.error) }); } }
     // weitere Plätze
     const keep = places.filter((p) => p.location_id && p.location_id !== row.main_location_id && (p.is_main || f.multi_place));
     const oldP = d.places.filter((p) => p.item_id === id);
@@ -815,6 +950,19 @@ export function ItemDialog({ ctx, item, onClose, preset, onSaved, onCopy }) {
               </div>
             </div>
           </div>
+
+          {ctx.units.length > 0 && (
+            <div data-item-units>
+              <span className={lbl}>{tx("Untereinheiten (eine oder mehrere)")}</span>
+              <div className="flex flex-wrap gap-1.5">
+                {ctx.units.map((u) => { const on = uSel.includes(u.id); return (
+                  <button key={u.id} type="button" aria-pressed={on} onClick={() => setUSel((p) => (on ? p.filter((x) => x !== u.id) : [...p, u.id]))}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm ${on ? `${UNIT_COLORS[u.color] || UNIT_COLORS.slate} font-semibold` : "border-slate-300 bg-white text-slate-500"}`}>
+                    <span className={`h-2.5 w-2.5 rounded-full ${UNIT_DOT[u.color] || UNIT_DOT.slate}`} aria-hidden="true" />{on ? "✓ " : ""}{u.name}</button>
+                ); })}
+              </div>
+            </div>
+          )}
 
           <div className="rounded-xl border border-slate-200 p-3">
             <div className="mb-2 text-sm font-semibold text-slate-800">{tx("Wie wird gezählt?")}</div>
@@ -917,22 +1065,28 @@ function LocsView({ ctx }) {
   const stockAt = (id) => d.stock.filter((s) => s.location_id === id).length;
   const sub = (id) => { const out = [id]; for (const k of tree.kids(id)) out.push(...sub(k.id)); return out; };
   const toggleSel = (id) => setSel((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
+  // Filter Untereinheit: passende Orte + ihre Unter-Orte; die Orte darüber grau, damit man sieht, wo sie liegen
+  const [unitF, setUnitF] = useState("");
+  const locHit = (l) => tree.chain(l.id).some((x) => (unitF === "none" ? false : x.unit_id === unitF)) || (unitF === "none" && !tree.chain(l.id).some((x) => x.unit_id));
+  const locShow = useMemo(() => { const out = new Set(); if (!unitF) return out; for (const l of tree.order) if (locHit(l)) for (const x of tree.chain(l.id)) out.add(x.id); return out; }, [unitF, tree]); // eslint-disable-line react-hooks/exhaustive-deps
   const labelsFor = (ids) => ids.map((id) => tree.by.get(id)).filter(Boolean).map((l) => ({ code: l.code, title: l.name, sub: tree.chain(l.id).slice(0, -1).map((x) => x.name).join(" › ") }));
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         {canManage && <button type="button" className={btnPrimary} onClick={() => setDlg({ parent: null })}><Plus size={16} />{tx("Ort")}</button>}
-        <button type="button" className={btnLight} disabled={!tree.order.length} onClick={() => printLabels(org, labelsFor(sel.length ? sel : tree.order.filter((l) => l.active).map((l) => l.id)))}><Printer size={15} />{sel.length ? tx("Etiketten drucken ({0})", sel.length) : tx("Alle Etiketten drucken")}</button>
+        <button type="button" className={btnLight} disabled={!tree.order.length} onClick={() => printLabels(org, labelsFor(sel.length ? sel : tree.order.filter((l) => l.active && (!unitF || locHit(l))).map((l) => l.id)))}><Printer size={15} />{sel.length ? tx("Etiketten drucken ({0})", sel.length) : tx("Alle Etiketten drucken")}</button>
         {sel.length > 0 && <button type="button" className="text-xs text-slate-500 underline" onClick={() => setSel([])}>{tx("Auswahl aufheben")}</button>}
+        <UnitFilter ctx={ctx} value={unitF} onChange={(v) => { setUnitF(v); setSel([]); }} />
       </div>
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-        {tree.order.map((l) => (
-          <div key={l.id} className={`flex flex-wrap items-center gap-2 border-b border-slate-100 py-2 pr-3 text-sm last:border-0 ${l.active ? "" : "opacity-50"}`} style={{ paddingLeft: 12 + l.depth * 22 }}>
+        {tree.order.filter((l) => !unitF || locShow.has(l.id)).map((l) => (
+          <div key={l.id} className={`flex flex-wrap items-center gap-2 border-b border-slate-100 py-2 pr-3 text-sm last:border-0 ${l.active ? "" : "opacity-50"} ${unitF && !locHit(l) ? "bg-slate-50 text-slate-400" : ""}`} style={{ paddingLeft: 12 + l.depth * 22 }}>
             <input type="checkbox" checked={sel.includes(l.id)} onChange={() => toggleSel(l.id)} aria-label={tx("Für Etiketten auswählen")} />
             <span className="min-w-0 flex-1">
               <button type="button" className="font-medium text-slate-800 hover:underline" onClick={() => canManage && setDlg({ loc: l })}>{l.name}</button>
               {COLD.includes(l.kind) && <Snowflake size={13} className="ml-1 inline-block align-[-2px] text-sky-600" aria-hidden="true" />}
               <span className="ml-2 text-xs text-slate-500">{tx((LOC_KINDS.find((k) => k[0] === l.kind) || ["", "Sonstiges"])[1])}</span>
+              {l.unit_id && ctx.unitById(l.unit_id) && <span className="ml-1.5"><UnitChip u={ctx.unitById(l.unit_id)} /></span>}
               <span className="ml-2 font-mono text-xs text-slate-400">{l.code}</span>
               {d.settings && d.settings.main_location_id === l.id && <span className={`${chip} ml-2 border-teal-300 text-teal-800`}>{tx("Hauptlager")}</span>}
               {stockAt(l.id) > 0 && <span className="ml-2 text-xs text-slate-500">{tx("{0} Bestandszeilen", stockAt(l.id))}</span>}
@@ -1014,6 +1168,7 @@ function LocDialog({ ctx, loc, parent, onClose }) {
     e.preventDefault(); setMsg(null);
     if (!f.name.trim()) return setMsg({ kind: "err", text: tx("Bitte einen Namen eintragen.") });
     const row = { org_id: org.orgId, name: f.name.trim(), kind: f.kind, code: String(f.code || "").trim().toUpperCase(), sort: Math.round(num(f.sort)) || 0, parent_id: f.parent_id || null, active: !!f.active };
+    if (ctx.units.length || f.unit_id) row.unit_id = f.unit_id || null; // Skript 70
     if (!row.code) return setMsg({ kind: "err", text: tx("Bitte einen Code eintragen.") });
     setBusy(true);
     const r = loc ? await sb.from("inv_locations").update(row).eq("id", loc.id) : await sb.from("inv_locations").insert(row);
@@ -1040,6 +1195,7 @@ function LocDialog({ ctx, loc, parent, onClose }) {
           <label className="block"><span className={lbl}>{tx("Art")}</span><select className={inp} value={f.kind} onChange={(e) => set("kind", e.target.value)}>{LOC_KINDS.map(([k, l]) => <option key={k} value={k}>{tx(l)}</option>)}</select></label>
           <label className="block"><span className={lbl}>{tx("Code (QR-Etikett)")}</span><input className={`${inp} font-mono`} value={f.code} onChange={(e) => set("code", e.target.value)} maxLength={40} /></label>
           <label className="block"><span className={lbl}>{tx("Reihenfolge (Laufweg)")}</span><input type="number" step="1" className={inp} value={f.sort} onChange={(e) => set("sort", e.target.value)} /></label>
+          {ctx.units.length > 0 && <label className="block sm:col-span-2"><span className={lbl}>{tx("Untereinheit – optional")}</span><select className={inp} value={f.unit_id || ""} onChange={(e) => set("unit_id", e.target.value || null)} data-loc-unit><option value="">{tx("– keine –")}</option>{ctx.units.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select></label>}
         </div>
         {loc && <label className="flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={!!f.active} onChange={(e) => set("active", e.target.checked)} />{tx("aktiv")}</label>}
         <Msg msg={msg} />
@@ -1058,31 +1214,85 @@ function MovesView({ ctx }) {
   const { sb, org, d, tree } = ctx;
   const [rows, setRows] = useState(null);
   const [itemId, setItemId] = useState("");
+  const [unitF, setUnitF] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [sum, setSum] = useState(false);
   const [err, setErr] = useState(null);
+  const unitItems = useMemo(() => (unitF ? d.items.filter((it) => ctx.inUnit(it.id, unitF)).map((it) => it.id) : null), [unitF, d]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     let alive = true;
-    let qy = sb.from("inv_moves").select("*").eq("org_id", org.orgId).order("at", { ascending: false }).limit(300);
+    if (unitItems && !unitItems.length) { setRows([]); return undefined; }
+    let qy = sb.from("inv_moves").select("*").eq("org_id", org.orgId).order("at", { ascending: false }).limit(from || to ? 3000 : 300);
     if (itemId) qy = qy.eq("item_id", itemId);
+    else if (unitItems) qy = qy.in("item_id", unitItems);
+    if (from) qy = qy.gte("at", new Date(from + "T00:00:00").toISOString());
+    if (to) qy = qy.lt("at", new Date(new Date(to + "T00:00:00").getTime() + 86400000).toISOString());
     qy.then((r) => { if (!alive) return; if (r.error) setErr(errText(r.error)); else { setErr(null); setRows(r.data || []); } });
     return () => { alive = false; };
-  }, [sb, org.orgId, itemId]);
+  }, [sb, org.orgId, itemId, unitItems, from, to]);
   const itemOf = (id) => d.items.find((x) => x.id === id);
   const KIND = { in: ["Eingang", "text-emerald-700"], out: ["Ausgang", "text-rose-700"], move: ["Umlagern", "text-sky-700"], adjust: ["Korrektur", "text-amber-700"] };
   const fmtAt = (s) => { const t = new Date(s); return `${dmy(t)} ${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`; };
+  const monthStart = () => { const t = new Date(); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-01`; };
+  const unitName = unitF === "none" ? tx("ohne Untereinheit") : unitF ? (ctx.unitById(unitF) || {}).name : "";
+  // Verbrauch im Zeitraum: Summe der Ausgänge (und Eingänge) je Artikel
+  const totals = useMemo(() => {
+    const m = new Map();
+    for (const r of rows || []) { const t = m.get(r.item_id) || { out: 0, in: 0 }; if (r.kind === "out") t.out += Number(r.qty); if (r.kind === "in") t.in += Number(r.qty); m.set(r.item_id, t); }
+    return [...m.entries()].map(([id, t]) => ({ it: itemOf(id), ...t })).filter((x) => x.it).sort((a, b) => a.it.name.localeCompare(b.it.name));
+  }, [rows]); // eslint-disable-line react-hooks/exhaustive-deps
+  function csv() {
+    const q = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
+    let head, lines;
+    if (sum) {
+      head = [tx("Untereinheit"), tx("Artikel"), tx("Artikel-Code"), tx("Eingang"), tx("Ausgang (Verbrauch)"), tx("Einheit")];
+      lines = totals.map((x) => [unitName, x.it.name, x.it.code, String(r2(x.in)).replace(".", ","), String(r2(x.out)).replace(".", ","), tx(x.it.content_name)].map(q).join(";"));
+    } else {
+      head = [tx("Zeit"), tx("Art"), tx("Artikel"), tx("Artikel-Code"), tx("Untereinheit"), tx("Menge"), tx("Einheit"), "Lot", tx("Verwendbar bis"), tx("Von"), tx("Nach"), tx("Lieferant"), tx("Lieferschein"), tx("Notiz")];
+      lines = (rows || []).map((m) => { const it = itemOf(m.item_id) || {}; return [fmtAt(m.at), tx(KIND[m.kind][0]), it.name, it.code, ctx.unitsOf(m.item_id).map((u) => u.name).join(", "), String(r2(m.kind === "adjust" ? m.delta : m.qty)).replace(".", ","), tx(it.content_name), m.lot, m.expiry ? dmyIso(m.expiry) : "", m.from_location_id ? tree.path(m.from_location_id) : "", m.to_location_id ? tree.path(m.to_location_id) : "", m.supplier, m.delivery_note, m.note].map(q).join(";"); });
+    }
+    const blob = new Blob(["\ufeff" + [head.map(q).join(";"), ...lines].join("\r\n")], { type: "text/csv;charset=utf-8" });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `${tx(sum ? "Verbrauch" : "Verlauf")}${unitName ? "-" + unitName.replace(/[^\w\-äöüÄÖÜß]+/g, "_") : ""}${from ? "-" + from : ""}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
   return (
     <div className="space-y-3">
-      <select className={`${inpBase} w-72`} value={itemId} onChange={(e) => setItemId(e.target.value)} aria-label={tx("Artikel")}>
-        <option value="">{tx("Alle Artikel")}</option>
-        {d.items.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
-      </select>
+      <div className="flex flex-wrap items-center gap-2">
+        <select className={`${inpBase} w-64`} value={itemId} onChange={(e) => setItemId(e.target.value)} aria-label={tx("Artikel")}>
+          <option value="">{tx("Alle Artikel")}</option>
+          {d.items.filter((x) => ctx.inUnit(x.id, unitF)).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+        </select>
+        <UnitFilter ctx={ctx} value={unitF} onChange={(v) => { setUnitF(v); setItemId(""); }} />
+      </div>
+      <div className="flex flex-wrap items-center gap-2 text-sm text-slate-700" data-moves-range>
+        <label className="flex items-center gap-1">{tx("Von")} <input type="date" className={`${inpBase} py-1`} value={from} onChange={(e) => setFrom(e.target.value)} /></label>
+        <label className="flex items-center gap-1">{tx("bis")} <input type="date" className={`${inpBase} py-1`} value={to} onChange={(e) => setTo(e.target.value)} /></label>
+        <button type="button" className="text-xs text-teal-700 underline" onClick={() => { setFrom(monthStart()); setTo(today()); }}>{tx("Dieser Monat")}</button>
+        {(from || to) && <button type="button" className="text-xs text-slate-500 underline" onClick={() => { setFrom(""); setTo(""); }}>{tx("Zeitraum löschen")}</button>}
+        <label className="ml-auto flex items-center gap-1.5"><input type="checkbox" checked={sum} onChange={(e) => setSum(e.target.checked)} data-moves-sum />{tx("Verbrauch je Artikel")}</label>
+        <button type="button" className={btnLight} disabled={!rows || !rows.length} onClick={csv}>{tx("Excel (CSV)")}</button>
+      </div>
+      {!from && !to && rows && rows.length >= 300 && <p className="text-xs text-slate-500">{tx("Es werden die letzten 300 Buchungen gezeigt. Für ältere bitte einen Zeitraum wählen.")}</p>}
       {err && <p className="text-sm text-rose-700">{err}</p>}
-      {!rows ? <p className="text-sm text-slate-500">{tx("Lädt …")}</p> : (
+      {!rows ? <p className="text-sm text-slate-500">{tx("Lädt …")}</p> : sum ? (
+        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white" data-moves-totals>
+          <div className="grid grid-cols-[1fr_auto_auto] gap-x-4 border-b border-slate-100 bg-slate-50 px-4 py-2 text-xs text-slate-500"><span>{tx("Artikel")}</span><span className="w-32 text-right">{tx("Eingang")}</span><span className="w-32 text-right">{tx("Ausgang (Verbrauch)")}</span></div>
+          {totals.map((x) => (
+            <div key={x.it.id} className="grid grid-cols-[1fr_auto_auto] items-center gap-x-4 border-b border-slate-100 px-4 py-2 text-sm last:border-0">
+              <span className="min-w-0"><b>{x.it.name}</b><UnitChips ctx={ctx} itemId={x.it.id} /></span>
+              <span className="w-32 text-right text-emerald-700">{x.in ? fmtQty(x.it, x.in) : "–"}</span>
+              <b className="w-32 text-right text-rose-700">{x.out ? fmtQty(x.it, x.out) : "–"}</b>
+            </div>
+          ))}
+          {!totals.length && <p className="px-4 py-3 text-sm text-slate-500">{tx("Noch keine Buchungen.")}</p>}
+        </div>
+      ) : (
         <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
           {rows.map((m) => { const it = itemOf(m.item_id); return (
             <div key={m.id} className="flex flex-wrap items-center gap-x-3 gap-y-0.5 border-b border-slate-100 px-4 py-2 text-sm last:border-0">
               <span className="w-32 shrink-0 text-xs text-slate-500">{fmtAt(m.at)}</span>
               <b className={`w-24 shrink-0 ${KIND[m.kind][1]}`}>{tx(KIND[m.kind][0])}</b>
-              <span className="min-w-0 flex-1"><b>{it ? it.name : "?"}</b> · {m.kind === "adjust" ? `${m.delta > 0 ? "+" : "−"}${fmtQty(it, Math.abs(m.delta))}` : fmtQty(it, m.qty)}
+              <span className="min-w-0 flex-1"><b>{it ? it.name : "?"}</b><UnitChips ctx={ctx} itemId={m.item_id} /> · {m.kind === "adjust" ? `${m.delta > 0 ? "+" : "−"}${fmtQty(it, Math.abs(m.delta))}` : fmtQty(it, m.qty)}
                 {m.lot ? ` · Lot ${m.lot}` : ""}{m.expiry ? ` · ${dmyIso(m.expiry)}` : ""}
                 <span className="block text-xs text-slate-500">{m.from_location_id ? tree.path(m.from_location_id) : ""}{m.from_location_id && m.to_location_id ? " → " : ""}{m.to_location_id ? tree.path(m.to_location_id) : ""}{m.supplier ? ` · ${m.supplier}` : ""}{m.delivery_note ? ` · ${tx("LS")} ${m.delivery_note}` : ""}{m.note ? ` · ${m.note}` : ""}</span></span>
             </div>); })}
@@ -1121,8 +1331,76 @@ function SettingsView({ ctx }) {
       <Msg msg={msg} />
       <button type="button" className={btnPrimary} onClick={save}>{tx("Speichern")}</button>
     </section>
+    <UnitsCard ctx={ctx} />
     <ScannerAppCard org={org} />
     </div>
+  );
+}
+
+// ---------- Untereinheiten der Firma (Skript 70, 28.11.2026): z. B. Biochemie, Hämatologie – frei festlegen ----------
+const UNIT_COLOR_KEYS = ["teal", "sky", "violet", "rose", "amber", "emerald", "orange", "slate"];
+function UnitsCard({ ctx }) {
+  const { org, sb, d, load } = ctx;
+  const all = [...(d.units || [])].sort((a, b) => a.sort - b.sort);
+  const [name, setName] = useState("");
+  const [edit, setEdit] = useState(null); // { id, name }
+  const [msg, setMsg] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const run = async (fn) => { setMsg(null); setBusy(true); const r = await fn(); setBusy(false); if (r && r.error) { setMsg({ kind: "err", text: /inv_units_name|duplicate|unique/i.test(r.error.message || "") ? tx("Diesen Namen gibt es schon.") : errText(r.error) }); return false; } await load(); return true; };
+  async function add(e) {
+    e.preventDefault(); const n = name.trim(); if (!n) return;
+    const color = UNIT_COLOR_KEYS[all.length % UNIT_COLOR_KEYS.length];
+    if (await run(() => sb.from("inv_units").insert({ org_id: org.orgId, name: n, color, active: true, sort: Math.max(0, ...all.map((u) => u.sort || 0)) + 10 }))) setName("");
+  }
+  const upd = (u, row) => run(() => sb.from("inv_units").update(row).eq("id", u.id));
+  async function swap(i, j) {
+    const a = all[i], b = all[j]; if (!a || !b) return;
+    await run(async () => { const x = await sb.from("inv_units").update({ sort: (j + 1) * 10 }).eq("id", a.id); if (x.error) return x; return sb.from("inv_units").update({ sort: (i + 1) * 10 }).eq("id", b.id); });
+  }
+  async function del(u) {
+    const n = (d.itemUnits || []).filter((x) => x.unit_id === u.id).length;
+    if (!window.confirm(n ? tx("„{0}“ löschen? {1} Artikel verlieren diese Zuordnung (die Artikel bleiben).", u.name, n) : tx("„{0}“ löschen?", u.name))) return;
+    await run(() => sb.from("inv_units").delete().eq("id", u.id));
+  }
+  return (
+    <section className={`${card} max-w-xl space-y-3`} data-units-card>
+      <div>
+        <h3 className="text-base font-semibold text-slate-900">{tx("Untereinheiten der Organisation")}</h3>
+        <p className="mt-1 text-sm text-slate-600">{tx("Selbst festlegen, z. B. Biochemie, Hämatologie, Station 3. Artikel (und auf Wunsch Orte) werden zugeordnet – danach können Sie danach filtern, Listen drucken und je Untereinheit bestellen.")}</p>
+      </div>
+      {all.length > 0 && (
+        <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+          {all.map((u, i) => (
+            <li key={u.id} className={`flex flex-wrap items-center gap-2 px-3 py-2 text-sm ${u.active ? "" : "opacity-50"}`}>
+              <select aria-label={tx("Farbe")} className="rounded border border-slate-300 bg-white px-1 py-0.5 text-xs" value={u.color} onChange={(e) => upd(u, { color: e.target.value })} disabled={busy}>
+                {UNIT_COLOR_KEYS.map((c) => <option key={c} value={c}>{tx({ teal: "Türkis", sky: "Blau", violet: "Lila", rose: "Rot", amber: "Gelb", emerald: "Grün", orange: "Orange", slate: "Grau" }[c])}</option>)}
+              </select>
+              {edit && edit.id === u.id ? (
+                <form className="flex flex-1 items-center gap-2" onSubmit={async (e) => { e.preventDefault(); if (edit.name.trim() && (await upd(u, { name: edit.name.trim() }))) setEdit(null); }}>
+                  <input className={`${inp} flex-1`} autoFocus maxLength={60} value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} />
+                  <button type="submit" className={btnPrimary} disabled={busy}>{tx("Speichern")}</button>
+                  <button type="button" className="text-xs underline" onClick={() => setEdit(null)}>{tx("Abbrechen")}</button>
+                </form>
+              ) : (
+                <>
+                  <span className="min-w-0 flex-1"><UnitChip u={u} /><span className="ml-2 text-xs text-slate-500">{tx("{0} Artikel", (d.itemUnits || []).filter((x) => x.unit_id === u.id).length)}</span></span>
+                  <button type="button" className="px-1 text-slate-500 disabled:opacity-30" aria-label={tx("nach oben")} disabled={busy || i === 0} onClick={() => swap(i, i - 1)}>▲</button>
+                  <button type="button" className="px-1 text-slate-500 disabled:opacity-30" aria-label={tx("nach unten")} disabled={busy || i === all.length - 1} onClick={() => swap(i, i + 1)}>▼</button>
+                  <button type="button" className="text-xs text-teal-700 underline" onClick={() => setEdit({ id: u.id, name: u.name })}>{tx("Umbenennen")}</button>
+                  <button type="button" className="text-xs text-slate-600 underline" onClick={() => upd(u, { active: !u.active })}>{u.active ? tx("Ausblenden") : tx("Einblenden")}</button>
+                  <button type="button" className="text-xs text-rose-700 underline" onClick={() => del(u)}>{tx("Löschen")}</button>
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <form className="flex gap-2" onSubmit={add}>
+        <input className={`${inp} flex-1`} maxLength={60} value={name} onChange={(e) => setName(e.target.value)} placeholder={tx("z. B. Biochemie")} data-unit-new />
+        <button type="submit" className={btnPrimary} disabled={busy || !name.trim()}><Plus size={16} />{tx("Hinzufügen")}</button>
+      </form>
+      <Msg msg={msg} />
+    </section>
   );
 }
 

@@ -10,7 +10,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { tx, dmy } from "../lib/i18n";
 import { parseScan, sameGtin } from "../lib/gs1";
-import { fmtQty, errText, ItemDialog, LocSelect } from "./LagerView";
+import { fmtQty, errText, ItemDialog, LocSelect, UnitChips } from "./LagerView";
 import { ScanLine, Camera, X, Minus, Plus, Snowflake, Printer, Check } from "lucide-react";
 
 const inpBase = "border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 bg-white";
@@ -325,7 +325,7 @@ export default function LagerScan({ ctx }) {
       {/* Ausgang / Umlagern */}
       {cur && (mode === "out" || mode === "move") && (
         <div className="rounded-xl border border-slate-200 bg-white p-4">
-          <div className="flex items-start justify-between gap-2"><div><div className="text-lg font-semibold text-slate-800">{cur.item.name}{cur.item.cold && <Snowflake size={15} className="ml-1 inline-block align-[-2px] text-sky-600" aria-label="2–8 °C" />}</div><div className="font-mono text-xs text-slate-400">{cur.item.code}</div></div>
+          <div className="flex items-start justify-between gap-2"><div><div className="text-lg font-semibold text-slate-800">{cur.item.name}{cur.item.cold && <Snowflake size={15} className="ml-1 inline-block align-[-2px] text-sky-600" aria-label="2–8 °C" />}<UnitChips ctx={ctx} itemId={cur.item.id} /></div><div className="font-mono text-xs text-slate-400">{cur.item.code}</div></div>
             <button type="button" className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100" onClick={() => { setCur(null); focus(); }} aria-label={tx("Schließen")}><X size={18} /></button></div>
           <div className="mt-2 space-y-1">
             {curRows.map((s) => (
@@ -356,7 +356,7 @@ export default function LagerScan({ ctx }) {
               <li key={e.id} className={`flex flex-wrap items-center gap-2 rounded-lg px-2 py-1 ${e.undone ? "text-slate-400 line-through" : ""}`}>
                 <span className="w-11 shrink-0 text-xs text-slate-500">{String(e.at.getHours()).padStart(2, "0")}:{String(e.at.getMinutes()).padStart(2, "0")}</span>
                 <b className="text-rose-700">−{fmtQty(e.item, e.qty)}</b>
-                <span className="min-w-0 flex-1">{e.item.name}<span className="block text-xs text-slate-500">{tx("aus")} {tree.path(e.loc)}{e.lot ? ` · Lot ${e.lot}` : ""}{e.expiry ? ` · ${dmyIso(e.expiry)}` : ""} · {tx("Rest: {0}", fmtQty(e.item, e.rest))}</span></span>
+                <span className="min-w-0 flex-1">{e.item.name}<UnitChips ctx={ctx} itemId={e.item.id} /><span className="block text-xs text-slate-500">{tx("aus")} {tree.path(e.loc)}{e.lot ? ` · Lot ${e.lot}` : ""}{e.expiry ? ` · ${dmyIso(e.expiry)}` : ""} · {tx("Rest: {0}", fmtQty(e.item, e.rest))}</span></span>
                 {!e.undone && <button type="button" className="text-xs text-slate-500 underline" onClick={() => undo(e)} disabled={busy}>{tx("Rückgängig")}</button>}
               </li>
             ))}
@@ -368,7 +368,7 @@ export default function LagerScan({ ctx }) {
       {mode === "info" && (loc || cur) && (
         <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm">
           {cur ? (<>
-            <div className="mb-2 text-lg font-semibold text-slate-800">{cur.item.name}</div>
+            <div className="mb-2 text-lg font-semibold text-slate-800">{cur.item.name}<UnitChips ctx={ctx} itemId={cur.item.id} /></div>
             {stockOf(cur.item.id, null).map((s) => <div key={s.id} className="flex flex-wrap gap-2 border-b border-slate-100 py-1.5 last:border-0"><span className="min-w-0 flex-1">{tree.path(s.location_id)}</span>{s.lot && <span className={`${chip} border-slate-300`}>Lot {s.lot}</span>}{s.expiry && <span className={`${chip} border-slate-300`}>{dmyIso(s.expiry)}</span>}<b>{fmtQty(cur.item, s.qty)}</b></div>)}
             {!stockOf(cur.item.id, null).length && <p className="text-slate-500">{tx("Kein Bestand.")}</p>}
             {mainPlaces(cur.item).length > 0 && <p className="mt-2 text-xs text-slate-500">{tx("Hauptlagerplätze:")} {mainPlaces(cur.item).map((m) => tree.path(m.location_id)).join(" · ")}</p>}
@@ -389,7 +389,7 @@ export default function LagerScan({ ctx }) {
           </div>
           {lines.map((l) => (
             <div key={l.key} className="rounded-xl border border-slate-200 bg-white p-3 text-sm">
-              <div className="flex items-start justify-between gap-2"><b className="text-slate-800">{l.item.name}</b>
+              <div className="flex items-start justify-between gap-2"><b className="text-slate-800">{l.item.name}<UnitChips ctx={ctx} itemId={l.item.id} /></b>
                 <button type="button" className="rounded p-1 text-slate-400 hover:bg-slate-100" onClick={() => setLines(lines.filter((x) => x !== l))} aria-label={tx("Entfernen")}><X size={16} /></button></div>
               <div className="mt-2 flex flex-wrap items-end gap-2">
                 {stepper(l.qty, (v) => setLines(lines.map((x) => (x === l ? { ...x, qty: v } : x))))}
@@ -425,7 +425,7 @@ export default function LagerScan({ ctx }) {
               </div>
               <ul className="mt-2 space-y-1 text-sm">
                 {g.entries.map((e, j) => { const st = g.loc ? lotState(e, g.loc) : null; return (
-                  <li key={j} className="flex flex-wrap items-center gap-2"><span className="min-w-0 flex-1">{e.item.name}{e.item.cold && g.loc && !tree.cold(g.loc) ? <span className="ml-1 text-xs text-sky-700">❄ {tx("braucht 2–8 °C!")}</span> : null}</span>
+                  <li key={j} className="flex flex-wrap items-center gap-2"><span className="min-w-0 flex-1">{e.item.name}<UnitChips ctx={ctx} itemId={e.item.id} />{e.item.cold && g.loc && !tree.cold(g.loc) ? <span className="ml-1 text-xs text-sky-700">❄ {tx("braucht 2–8 °C!")}</span> : null}</span>
                     {e.lot && <span className={`${chip} border-slate-300`}>Lot {e.lot}</span>}{e.expiry && <span className={`${chip} border-slate-300`}>{dmyIso(e.expiry)}</span>}
                     {st && <span className={`${chip} ${st[0] === "new" ? "border-emerald-300 text-emerald-800" : st[0] === "same" ? "border-sky-300 text-sky-800" : "border-amber-300 bg-amber-50 text-amber-800"}`}>{st[0] === "new" ? "🟢" : st[0] === "same" ? "🔵" : "🟠"} {st[1]}</span>}
                     <b>{fmtQty(e.item, e.base)}</b></li>); })}
