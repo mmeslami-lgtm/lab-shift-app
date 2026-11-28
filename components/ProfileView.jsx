@@ -16,6 +16,7 @@ const MODULES = [
   { product: "generic_planner", short: "Allgemein", long: "Dienstplaner allgemein", href: "/allgemein", planningOnly: true },
   { product: "employee_app", short: "Personnel", long: "Mitarbeiter-App", href: "/mitarbeiter", planningOnly: false },
   { product: "touren", short: "Touren", long: "Kunden & Aufträge", href: "/touren", roles: ["owner", "supervisor", "office"] },
+  { product: "inventory", short: "Lagerverwaltung", long: "Bestand & Orte", href: "/lager", roles: ["owner", "supervisor", "office"] },
 ];
 const card = { background: "#fff", borderRadius: 18, padding: 16, marginBottom: 12 };
 const fld = { display: "block", width: "100%", boxSizing: "border-box", border: `1px solid ${LINE}`, borderRadius: 12, padding: "12px 76px 12px 12px", fontSize: 16, background: "#fff", color: INK };

@@ -1,0 +1,1053 @@
+"use client";
+// Lager / Inventory – Stufe 1 (28.11.2026). Für alle Branchen: Krankenhaus, Praxis, Labor, Reinigung …
+// Orte als Baum (Gebäude › Raum › Schrank/Kühlschrank) mit QR-Etikett, Artikel mit Zählweise (Packung / Inhalt / beides),
+// Lot, Verfall, FEFO, 2–8 °C, Hauptlagerplatz mit Mindest-/Zielmenge. Buchen: Eingang, Ausgang, Umlagern, Korrektur.
+// Mengen werden immer in der kleinsten Einheit gespeichert (bei „nur Packung“ = Packung).
+// DB: docs/sql/67-lager-grundlagen.sql. Scannen und Einlagerliste folgen in Stufe 2.
+
+import React, { useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { OrgContext } from "../lib/orgContext";
+import PlannerShell from "./PlannerShell";
+import { tx, dmy } from "../lib/i18n";
+import { useLang } from "../lib/useLang";
+import { qrSvg } from "../lib/qr";
+import { loadLetterhead } from "../lib/letterhead";
+import { Package, Boxes, MapPin, ArrowLeftRight, History, Settings, LogOut, Plus, X, Printer, Snowflake, Search, AlertTriangle, ScanLine } from "lucide-react";
+import LagerScan from "./LagerScan";
+
+const ROLE_LABEL = { owner: "Inhaber", supervisor: "Leitung", office: "Büro", planner: "Schichtplaner", employee: "Mitarbeitende" };
+const LOC_KINDS = [["site", "Standort"], ["building", "Gebäude"], ["floor", "Etage"], ["room", "Raum"], ["cabinet", "Schrank"], ["shelf", "Regal / Fach"], ["fridge", "Kühlschrank"], ["freezer", "Tiefkühler"], ["other", "Sonstiges"]];
+const COLD = ["fridge", "freezer"];
+const UNIT_MODES = [["package", "Nur Packung", "z. B. Handschuhe: Ein- und Ausgang in Kartons"], ["content", "Nur Inhalt", "Ein- und Ausgang einzeln (Stück, Flasche …)"], ["both", "Beides", "z. B. Kontrollen: Eingang als Box, Ausgang als Vial"]];
+const KINDS = [["in", "Eingang"], ["out", "Ausgang"], ["move", "Umlagern"], ["adjust", "Korrektur"]];
+
+const inpBase = "border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 bg-white";
+const inp = `w-full ${inpBase}`;
+const btn = "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors disabled:opacity-50";
+const btnPrimary = `${btn} bg-teal-600 hover:bg-teal-700 text-white`;
+const btnLight = `${btn} border border-slate-300 bg-white hover:bg-slate-50 text-slate-700`;
+const lbl = "block text-xs font-medium text-slate-600 mb-1";
+const card = "rounded-xl border border-slate-200 bg-white p-4";
+const chip = "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs";
+
+const MOBILE_CSS = `
+.lv-only-phone { display: none; }
+@media (max-width: 639px) {
+  .lv-only-phone { display: flex; }
+  .lv-root { padding: 8px 10px calc(84px + env(safe-area-inset-bottom)) !important; }
+  .lv-root .dg-side { display: none; }
+  .lv-root .dg-shell { padding: 4px 0 0; gap: 0; }
+  .lv-root .dg-pagehead h1 { font-size: 22px; }
+  .lv-root input, .lv-root select, .lv-root textarea { font-size: 16px !important; min-height: 42px; }
+  .lv-root input[type="checkbox"], .lv-root input[type="radio"] { min-height: 0; width: 20px; height: 20px; }
+  .lv-tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 45; display: flex; background: #fff; border-top: 1px solid #DFE4EC; padding-bottom: env(safe-area-inset-bottom); }
+  .lv-tabbar button { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 60px; font-size: 11px; color: #5B6577; }
+  .lv-tabbar button[aria-current="page"] { color: #243B6B; font-weight: 600; }
+}`;
+
+// ---------- Hilfen ----------
+const num = (v) => { const n = Number(String(v == null ? "" : v).replace(",", ".")); return Number.isFinite(n) ? n : NaN; };
+const r2 = (n) => Math.round(n * 1000) / 1000;
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+const daysTo = (iso) => Math.round((new Date(iso + "T12:00:00") - new Date(today() + "T12:00:00")) / 86400000);
+const dmyIso = (iso) => (iso ? dmy(new Date(iso + "T12:00:00")) : "");
+export function errText(e) {
+  const m = (e && (e.message || e.details)) || String(e || "");
+  if (/inv_not_enough/.test(m)) return tx("Nicht genug Bestand an diesem Ort (vorhanden: {0}).", (e && e.details) || "0");
+  if (/inv_lot_required/.test(m)) return tx("Für diesen Artikel bitte die Lot-Nummer eintragen.");
+  if (/inv_expiry_required/.test(m)) return tx("Für diesen Artikel bitte das Verfallsdatum eintragen.");
+  if (/inv_same_place/.test(m)) return tx("Von- und Nach-Ort sind gleich.");
+  if (/inv_qty/.test(m)) return tx("Bitte eine gültige Menge eintragen.");
+  if (/inv_code_taken|duplicate key.*code|inv_codes_pkey/.test(m)) return tx("Dieser Code ist schon vergeben.");
+  if (/inv_parent_loop/.test(m)) return tx("Ein Ort kann nicht in sich selbst liegen.");
+  if (/foreign key|violates.*restrict|still referenced/.test(m)) return tx("Geht nicht: Hier liegt noch Bestand oder es gibt Unter-Orte.");
+  if (/row-level security|permission denied|Keine Berechtigung/.test(m)) return tx("Dafür fehlt die Berechtigung.");
+  if (/Testphase abgelaufen/.test(m)) return m;
+  if (/relation .*inv_|function .*inv_|schema cache/.test(m)) return tx("Bitte zuerst Datenbank-Skript 67 ausführen.");
+  return m;
+}
+// Menge anzeigen je nach Zählweise
+export function fmtQty(it, q) {
+  if (!it) return String(q);
+  const n = r2(Number(q) || 0);
+  if (it.unit_mode === "package") return `${n} ${tx(it.pack_name)}`;
+  if (it.unit_mode === "content") return `${n} ${tx(it.content_name)}`;
+  const s = Math.max(1, it.pack_size || 1); const p = Math.floor(n / s); const rest = r2(n - p * s);
+  if (!p) return `${rest} ${tx(it.content_name)}`;
+  return rest ? `${p} ${tx(it.pack_name)} + ${rest} ${tx(it.content_name)} (= ${n} ${tx(it.content_name)})` : `${p} ${tx(it.pack_name)} (= ${n} ${tx(it.content_name)})`;
+}
+// Ort-Baum: Pfad und Sortierschlüssel (Weg-Reihenfolge: Eltern zuerst, dann „Reihenfolge“, dann Name mit Zahlen)
+export function useTree(locs) {
+  return useMemo(() => {
+    const by = new Map(locs.map((l) => [l.id, l]));
+    const chain = (id) => { const out = []; let x = by.get(id), n = 0; while (x && n < 25) { out.unshift(x); x = by.get(x.parent_id); n++; } return out; };
+    const path = (id) => chain(id).map((x) => x.name).join(" › ");
+    const coll = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+    const kids = (pid) => locs.filter((l) => (l.parent_id || null) === (pid || null)).sort((a, b) => (a.sort - b.sort) || coll.compare(a.name, b.name));
+    const order = []; const walk = (pid, depth) => { for (const l of kids(pid)) { order.push({ ...l, depth }); walk(l.id, depth + 1); } };
+    walk(null, 0);
+    const rank = new Map(order.map((l, i) => [l.id, i]));
+    const cold = (id) => chain(id).some((x) => COLD.includes(x.kind));
+    return { by, path, order, rank, kids, cold, chain };
+  }, [locs]);
+}
+
+// Daten laden (auch für die Scan-Seite)
+export function useInvData(org) {
+  const sb = org.supabase;
+  const [d, setD] = useState({ locs: [], items: [], codes: [], places: [], stock: [], settings: null });
+  const [loaded, setLoaded] = useState(false);
+  const [loadErr, setLoadErr] = useState(null);
+  const load = useCallback(async () => {
+    const o = org.orgId;
+    const [l, i, c, p, s, st] = await Promise.all([
+      sb.from("inv_locations").select("*").eq("org_id", o),
+      sb.from("inv_items").select("*").eq("org_id", o).order("name"),
+      sb.from("inv_codes").select("*").eq("org_id", o),
+      sb.from("inv_item_places").select("*").eq("org_id", o),
+      sb.from("inv_stock").select("*").eq("org_id", o),
+      sb.from("inv_settings").select("*").eq("org_id", o).maybeSingle(),
+    ]);
+    const err = [l, i, c, p, s, st].find((x) => x.error);
+    if (err) { setLoadErr(errText(err.error)); setLoaded(true); return; }
+    setD({ locs: l.data || [], items: i.data || [], codes: c.data || [], places: p.data || [], stock: s.data || [], settings: st.data || null });
+    setLoadErr(null); setLoaded(true);
+  }, [sb, org.orgId]);
+  useEffect(() => { load(); }, [load]);
+  return { d, load, loaded, loadErr };
+}
+// gemeinsamer Kontext für alle Ansichten
+export function makeCtx(org, d, tree, load) {
+  const mainId = (it) => (it && it.main_location_id) || (d.settings && d.settings.main_location_id) || null;
+  // alle Hauptlagerplätze eines Artikels: der erste + weitere (is_main), mit Mindest-/Zielmenge
+  const mainPlaces = (it) => {
+    if (!it) return [];
+    const first = mainId(it);
+    const out = first ? [{ location_id: first, min_qty: Number(it.min_qty) || 0, target_qty: Number(it.target_qty) || 0, first: true }] : [];
+    for (const p of d.places.filter((x) => x.item_id === it.id && x.is_main && x.location_id !== first)) out.push({ location_id: p.location_id, min_qty: Number(p.min_qty) || 0, target_qty: Number(p.target_qty) || 0 });
+    return out;
+  };
+  return { org, sb: org.supabase, d, tree, load, canManage: ["owner", "supervisor", "office"].includes(org.role), mainId, mainPlaces, warnDays: (d.settings && d.settings.expiry_warn_days) || 30 };
+}
+
+export function Modal({ title, onClose, children, wide }) {
+  useEffect(() => { const k = (e) => { if (e.key === "Escape") onClose(); }; window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k); }, [onClose]);
+  return (
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/40 p-0 sm:p-6" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div role="dialog" aria-modal="true" aria-label={title} className={`w-full ${wide ? "max-w-3xl" : "max-w-xl"} min-h-full bg-white shadow-xl sm:min-h-0 sm:rounded-2xl`}>
+        <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-slate-100 bg-white px-5 py-3 sm:rounded-t-2xl">
+          <h2 className="text-lg font-semibold text-slate-800">{title}</h2>
+          <button type="button" onClick={onClose} aria-label={tx("Schließen")} className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"><X size={18} /></button>
+        </div>
+        <div className="px-5 py-4">{children}</div>
+      </div>
+    </div>
+  );
+}
+function Msg({ msg }) {
+  if (!msg) return null;
+  const cls = msg.kind === "ok" ? "bg-emerald-50 text-emerald-800" : msg.kind === "warn" ? "bg-amber-50 text-amber-800" : "bg-rose-50 text-rose-800";
+  return <div role="status" className={`mt-3 rounded-lg px-3 py-2 text-sm ${cls}`}>{msg.text}</div>;
+}
+export function LocSelect({ tree, value, onChange, empty, filter }) {
+  return (
+    <select className={inp} value={value || ""} onChange={(e) => onChange(e.target.value || null)}>
+      <option value="">{empty || tx("– bitte wählen –")}</option>
+      {tree.order.filter((l) => (l.active || l.id === value) && (!filter || filter(l))).map((l) => (
+        <option key={l.id} value={l.id}>{"  ".repeat(l.depth)}{l.name}{COLD.includes(l.kind) ? " ❄" : ""}</option>
+      ))}
+    </select>
+  );
+}
+
+// ---------- Etiketten drucken (QR + Text) ----------
+async function printLabels(org, entries) {
+  const w = window.open("", "_blank");
+  if (!w) { window.alert(tx("Das Druckfenster wurde blockiert. Bitte Pop-ups für diese Seite erlauben.")); return; }
+  const lh = await loadLetterhead(org.supabase, org.orgId);
+  const esc = (v) => String(v == null ? "" : v).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const cells = entries.map((e) => `<div class="lab"><div class="qr">${qrSvg(e.code, 110)}</div><div class="tx"><div class="nm">${esc(e.title)}</div>${e.sub ? `<div class="sb">${esc(e.sub)}</div>` : ""}<div class="cd">${esc(e.code)}</div>${lh && lh.name ? `<div class="fm">${esc(lh.name)}</div>` : ""}</div></div>`).join("");
+  w.document.open();
+  w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(tx("Etiketten"))}</title><style>
+    @page{size:A4;margin:10mm}body{margin:0;font:10pt Arial,sans-serif;color:#0f172a}
+    .grid{display:grid;grid-template-columns:repeat(2,1fr);gap:4mm}
+    .lab{display:flex;gap:4mm;align-items:center;border:1px dashed #94a3b8;border-radius:3mm;padding:3mm;break-inside:avoid;height:34mm;box-sizing:border-box}
+    .qr svg{width:28mm;height:28mm;display:block}.tx{min-width:0}.nm{font-weight:700;font-size:12pt;line-height:1.2}
+    .sb{color:#475569;font-size:8.5pt;margin-top:1mm}.cd{font:700 11pt monospace;margin-top:2mm;letter-spacing:.05em}.fm{color:#94a3b8;font-size:7.5pt;margin-top:1mm}
+    </style></head><body><div class="grid">${cells}</div><script>window.onload=function(){setTimeout(function(){window.print()},200)}</script></body></html>`);
+  w.document.close();
+}
+
+// ---------- Bestandsliste: für einen Ort (mit Unter-Orten), einen Artikel oder alles – Drucken oder Excel (CSV) ----------
+export function stockRows(ctx, { locId, itemId }) {
+  const { d, tree } = ctx;
+  const inSub = (id) => { if (!locId) return true; return tree.chain(id).some((x) => x.id === locId); };
+  return d.stock.filter((s) => inSub(s.location_id) && (!itemId || s.item_id === itemId))
+    .map((s) => ({ s, it: d.items.find((i) => i.id === s.item_id) }))
+    .filter((x) => x.it)
+    .sort((a, b) => (tree.rank.get(a.s.location_id) - tree.rank.get(b.s.location_id)) || a.it.name.localeCompare(b.it.name) || String(a.s.expiry || "").localeCompare(String(b.s.expiry || "")));
+}
+function StockReport({ ctx, locId, itemId, onClose }) {
+  const { org, tree, d } = ctx;
+  const rows = stockRows(ctx, { locId, itemId });
+  const title = itemId ? (d.items.find((i) => i.id === itemId) || {}).name : locId ? tree.path(locId) : tx("Gesamter Bestand");
+  const stamp = () => { const t = new Date(); return `${dmy(t)} ${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`; };
+  function csv() {
+    const q = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
+    const head = [tx("Ort"), tx("Code"), tx("Artikel"), tx("Artikel-Code"), "Lot", tx("Verwendbar bis"), tx("Menge"), tx("Einheit"), tx("Anzeige")];
+    const lines = rows.map(({ s, it }) => [tree.path(s.location_id), (tree.by.get(s.location_id) || {}).code, it.name, it.code, s.lot, s.expiry ? dmyIso(s.expiry) : "", String(r2(Number(s.qty))).replace(".", ","), tx(it.content_name), fmtQty(it, s.qty)].map(q).join(";"));
+    const blob = new Blob(["\ufeff" + [head.map(q).join(";"), ...lines].join("\r\n")], { type: "text/csv;charset=utf-8" });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `${tx("Bestand")}-${String(title || "").replace(/[^\w\-äöüÄÖÜß]+/g, "_").slice(0, 40)}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+  async function print() {
+    const w = window.open("", "_blank"); if (!w) return;
+    const lh = await loadLetterhead(org.supabase, org.orgId);
+    const esc = (v) => String(v == null ? "" : v).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    let last = null; let body = "";
+    for (const { s, it } of rows) {
+      if (s.location_id !== last) { last = s.location_id; body += `<tr class="h"><td colspan="4">${esc(tree.path(s.location_id))}</td></tr>`; }
+      body += `<tr><td>${esc(it.name)}</td><td>${esc(s.lot ? "Lot " + s.lot : "")}</td><td>${esc(s.expiry ? dmyIso(s.expiry) : "")}</td><td class="q">${esc(fmtQty(it, s.qty))}</td></tr>`;
+    }
+    w.document.open();
+    w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(tx("Bestandsliste"))}</title><style>@page{size:A4;margin:14mm}body{font:10pt Arial,sans-serif;color:#0f172a}.hd{display:flex;gap:12px;align-items:center;border-bottom:2px solid #0f172a;padding-bottom:6px;margin-bottom:10px}.hd img{max-height:14mm;max-width:45mm}h1{font-size:14pt;margin:0}p{margin:0;color:#475569}table{width:100%;border-collapse:collapse}td{padding:4px 6px;border-bottom:1px solid #e2e8f0}tr.h td{background:#f1f5f9;font-weight:700;border-bottom:1.5px solid #94a3b8}.q{text-align:right;font-weight:700;white-space:nowrap}</style></head><body><div class="hd">${lh && lh.logo ? `<img src="${lh.logo}" alt="">` : ""}<div><h1>${esc(tx("Bestandsliste"))}: ${esc(title)}</h1><p>${esc(org.orgName)} · ${esc(stamp())}</p></div></div><table>${body || `<tr><td>${esc(tx("Kein Bestand."))}</td></tr>`}</table><script>window.onload=function(){setTimeout(function(){window.print()},200)}</script></body></html>`);
+    w.document.close();
+  }
+  return (
+    <Modal title={tx("Bestandsliste: {0}", title)} onClose={onClose} wide>
+      <div className="mb-3 flex flex-wrap gap-2">
+        <button type="button" className={btnPrimary} onClick={print}><Printer size={15} />{tx("Drucken / PDF")}</button>
+        <button type="button" className={btnLight} onClick={csv}>{tx("Excel (CSV)")}</button>
+      </div>
+      {!rows.length ? <p className="text-sm text-slate-500">{tx("Kein Bestand.")}</p> : (
+        <div className="overflow-hidden rounded-xl border border-slate-200">
+          {rows.map(({ s, it }, i) => (
+            <div key={s.id} className="border-b border-slate-100 px-3 py-1.5 text-sm last:border-0">
+              {(i === 0 || rows[i - 1].s.location_id !== s.location_id) && <div className="-mx-3 -mt-1.5 mb-1 bg-slate-50 px-3 py-1 text-xs font-semibold text-slate-600">{tree.path(s.location_id)}</div>}
+              <div className="flex flex-wrap items-center gap-2"><span className="min-w-0 flex-1">{it.name}</span>{s.lot && <span className={`${chip} border-slate-300`}>Lot {s.lot}</span>}{s.expiry && <span className={`${chip} border-slate-300`}>{dmyIso(s.expiry)}</span>}<b>{fmtQty(it, s.qty)}</b></div>
+            </div>
+          ))}
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+// =====================================================================================
+export default function LagerView() {
+  useLang();
+  const org = useContext(OrgContext);
+  const sb = org.supabase;
+  const canManage = ["owner", "supervisor", "office"].includes(org.role);
+  const [tab, setTab] = useState("scan");
+  const { d, load, loaded, loadErr } = useInvData(org);
+  const [bookPreset, setBookPreset] = useState(null);
+  const tree = useTree(d.locs);
+
+  const ctx = makeCtx(org, d, tree, load);
+  const alerts = useMemo(() => buildAlerts(ctx), [d, tree]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const item = (Icon, label, key, badge) => (
+    <button type="button" className={`dg-item${badge && tab !== key ? " dg-item-alert" : ""}`} aria-current={tab === key ? "page" : undefined} onClick={() => setTab(key)} title={badge ? tx("{0} Hinweise", badge) : undefined}>
+      <Icon size={18} strokeWidth={1.9} aria-hidden="true" /><span className="dg-item-label">{tx(label)}</span>{badge ? <span className="dg-badge">{badge}</span> : null}
+    </button>
+  );
+  const sidebar = (
+    <nav aria-label={tx("Hauptmenü")} className="dg-nav">
+      <div className="dg-brand">
+        <span className="dg-mark" aria-hidden="true"><Boxes size={18} strokeWidth={2} /></span>
+        <span className="dg-brand-text"><span className="dg-brand-name">Dienstigo</span><span className="dg-brand-org">{org.orgName} · {tx(ROLE_LABEL[org.role] || org.role)}</span></span>
+      </div>
+      <div className="dg-group">
+        <div className="dg-group-label">{tx("Lagerverwaltung")}</div>
+        {item(ScanLine, "Scannen", "scan")}
+        {item(Boxes, "Bestand", "stock", alerts.length || null)}
+        {item(ArrowLeftRight, "Buchen", "book")}
+        {item(Package, "Artikel", "items")}
+        {item(MapPin, "Orte", "locs")}
+        {item(History, "Verlauf", "moves")}
+        {canManage && item(Settings, "Einstellungen", "settings")}
+      </div>
+      <div className="dg-bottom">
+        <button type="button" className="dg-item" onClick={() => sb.auth.signOut()}><LogOut size={18} strokeWidth={1.9} aria-hidden="true" /><span className="dg-item-label">{tx("Abmelden")}</span></button>
+      </div>
+    </nav>
+  );
+  const HEAD = { scan: ["Scannen", "Mit Handscanner oder Kamera: Ausgang, Wareneingang mit Einlagerliste, Umlagern, Info."], stock: ["Bestand", "Was liegt wo – mit Hinweisen zu Mindestmenge und Verfall."], book: ["Buchen", "Eingang, Ausgang, Umlagern oder Korrektur."], items: ["Artikel", "Verbrauchsmaterial und Geräte – mit Zählweise, Lot und Verfall."], locs: ["Orte", "Gebäude, Räume, Schränke und Kühlschränke – jeder Ort mit QR-Etikett."], moves: ["Verlauf", "Alle Buchungen, neueste zuerst."], settings: ["Einstellungen", "Hauptlager und Warnung vor Verfall."] };
+  const [h1, sub] = HEAD[tab];
+  const book = (preset) => { setBookPreset({ ...preset, t: Date.now() }); setTab("book"); window.scrollTo(0, 0); };
+
+  return (
+    <div className="lv-root dg-root min-h-screen bg-[#F4F6FA] p-3 sm:p-5">
+      <style>{MOBILE_CSS}</style>
+      <div className="lv-only-phone mb-1 items-center gap-2 px-1 pt-1">
+        <span className="dg-mark" aria-hidden="true"><Boxes size={16} strokeWidth={2} /></span>
+        <span className="min-w-0 flex-1 truncate text-sm text-slate-600"><b className="text-slate-800">Dienstigo</b> · {org.orgName} · {tx(ROLE_LABEL[org.role] || org.role)}</span>
+        <button type="button" className="rounded-lg p-2 text-slate-500" onClick={() => sb.auth.signOut()} aria-label={tx("Abmelden")}><LogOut size={18} /></button>
+      </div>
+      <PlannerShell sidebar={sidebar}>
+        <header className="dg-pagehead"><div><h1>{tx(h1)}</h1><p>{tx(sub)}</p></div></header>
+        {loadErr && <div role="alert" className="rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-800">{loadErr}</div>}
+        {!loadErr && !loaded && <p className="text-sm text-slate-500">{tx("Lädt …")}</p>}
+        {!loadErr && loaded && tab === "scan" && <LagerScan ctx={ctx} />}
+        {!loadErr && loaded && tab === "stock" && <StockView ctx={ctx} alerts={alerts} onBook={book} goItems={() => setTab("items")} goLocs={() => setTab("locs")} />}
+        {!loadErr && loaded && tab === "book" && <BookView ctx={ctx} preset={bookPreset} />}
+        {!loadErr && loaded && tab === "items" && <ItemsView ctx={ctx} onBook={book} />}
+        {!loadErr && loaded && tab === "locs" && <LocsView ctx={ctx} />}
+        {!loadErr && loaded && tab === "moves" && <MovesView ctx={ctx} />}
+        {!loadErr && loaded && tab === "settings" && canManage && <SettingsView ctx={ctx} />}
+      </PlannerShell>
+      <nav className="lv-only-phone lv-tabbar" aria-label={tx("Hauptmenü")}>
+        {[[ScanLine, "Scannen", "scan"], [Boxes, "Bestand", "stock"], [ArrowLeftRight, "Buchen", "book"], [Package, "Artikel", "items"], [MapPin, "Orte", "locs"], ...(canManage ? [[Settings, "Einstellungen", "settings"]] : [[History, "Verlauf", "moves"]])].map(([Icon, label, key]) => (
+          <button key={key} type="button" aria-current={tab === key ? "page" : undefined} onClick={() => { setTab(key); window.scrollTo(0, 0); }}><Icon size={20} aria-hidden="true" /><span>{tx(label)}</span></button>
+        ))}
+      </nav>
+    </div>
+  );
+}
+
+// ---------- Hinweise: Mindestmenge am Hauptlagerplatz, Verfall, Kühlung ----------
+function buildAlerts({ d, tree, mainId, warnDays }) {
+  const out = [];
+  for (const it of d.items.filter((x) => x.active)) {
+    const rows = d.stock.filter((s) => s.item_id === it.id);
+    const main = mainId(it);
+    if (it.min_qty > 0) {
+      const atMain = rows.filter((s) => !main || s.location_id === main).reduce((a, s) => a + Number(s.qty), 0);
+      if (atMain < it.min_qty) out.push({ kind: "low", item: it, text: tx("Mindestmenge unterschritten: {0} von mindestens {1}", fmtQty(it, atMain), fmtQty(it, it.min_qty)), where: main ? tree.path(main) : "" });
+    }
+    for (const p of d.places.filter((x) => x.item_id === it.id && x.min_qty > 0)) {
+      const q = rows.filter((s) => s.location_id === p.location_id).reduce((a, s) => a + Number(s.qty), 0);
+      if (q < p.min_qty) out.push({ kind: "low", item: it, text: tx("Mindestmenge unterschritten: {0} von mindestens {1}", fmtQty(it, q), fmtQty(it, p.min_qty)), where: tree.path(p.location_id) });
+    }
+    for (const s of rows.filter((x) => x.expiry)) {
+      const n = daysTo(s.expiry);
+      if (n < 0) out.push({ kind: "expired", item: it, text: tx("Abgelaufen seit {0} · Lot {1} · {2}", dmyIso(s.expiry), s.lot || "–", fmtQty(it, s.qty)), where: tree.path(s.location_id) });
+      else if (n <= warnDays) out.push({ kind: "soon", item: it, text: tx("Läuft in {0} Tagen ab ({1}) · Lot {2} · {3}", n, dmyIso(s.expiry), s.lot || "–", fmtQty(it, s.qty)), where: tree.path(s.location_id) });
+    }
+    if (it.cold) for (const s of rows) if (!tree.cold(s.location_id)) out.push({ kind: "cold", item: it, text: tx("2–8 °C, liegt aber nicht im Kühlschrank · {0}", fmtQty(it, s.qty)), where: tree.path(s.location_id) });
+  }
+  const rank = { expired: 0, cold: 1, low: 2, soon: 3 };
+  return out.sort((a, b) => rank[a.kind] - rank[b.kind]);
+}
+
+// ---------- Bestand ----------
+function StockView({ ctx, alerts, onBook, goItems, goLocs }) {
+  const { d, tree, mainId } = ctx;
+  const [q, setQ] = useState("");
+  const [open, setOpen] = useState(null);
+  const [rep, setRep] = useState(null);
+  const codesOf = (id) => d.codes.filter((c) => c.item_id === id).map((c) => c.code);
+  const list = d.items.filter((it) => it.active && (!q || `${it.name} ${it.code} ${codesOf(it.id).join(" ")}`.toLowerCase().includes(q.toLowerCase())));
+  if (!d.locs.length || !d.items.length) {
+    return (
+      <div className={card}>
+        <div className="text-base font-semibold text-slate-800">{tx("So fangen Sie an")}</div>
+        <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-slate-700">
+          <li>{tx("Orte anlegen: Gebäude, Räume, Schränke, Kühlschränke.")} {!d.locs.length && <button type="button" className="text-teal-700 underline" onClick={goLocs}>{tx("Zu den Orten")}</button>}</li>
+          <li>{tx("Artikel anlegen – mit Zählweise, Lot/Verfall und Hauptlagerplatz.")} {!d.items.length && <button type="button" className="text-teal-700 underline" onClick={goItems}>{tx("Zu den Artikeln")}</button>}</li>
+          <li>{tx("Ware einbuchen: Buchen → Eingang.")}</li>
+        </ol>
+      </div>
+    );
+  }
+  const tone = { expired: "border-rose-200 bg-rose-50 text-rose-800", cold: "border-sky-200 bg-sky-50 text-sky-800", low: "border-rose-200 bg-rose-50 text-rose-800", soon: "border-amber-200 bg-amber-50 text-amber-800" };
+  return (
+    <div className="space-y-4">
+      {alerts.length > 0 && (
+        <section className="rounded-xl border border-rose-200 bg-white p-3" aria-label={tx("Hinweise")}>
+          <div className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-800"><AlertTriangle size={16} className="text-rose-600" aria-hidden="true" />{tx("Hinweise ({0})", alerts.length)}</div>
+          <ul className="space-y-1.5">
+            {alerts.slice(0, 30).map((a, i) => (
+              <li key={i} className={`rounded-lg border px-3 py-1.5 text-sm ${tone[a.kind]}`}><b>{a.item.name}</b> · {a.text}{a.where ? <span className="text-xs opacity-80"> · {a.where}</span> : null}</li>
+            ))}
+          </ul>
+        </section>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex min-w-[240px] max-w-md flex-1 items-center gap-2 rounded-lg border border-slate-300 bg-white px-2.5 focus-within:ring-2 focus-within:ring-teal-500"><Search size={16} className="shrink-0 text-slate-400" aria-hidden="true" /><input className="w-full border-0 bg-transparent py-1.5 text-sm focus:outline-none" placeholder={tx("Artikel, Code oder Barcode suchen")} value={q} onChange={(e) => setQ(e.target.value)} aria-label={tx("Suchen")} /></div>
+      <button type="button" className={btnLight} onClick={() => setRep({})}><Printer size={15} />{tx("Bestandsliste")}</button>
+      </div>
+      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+        {list.map((it) => {
+          const rows = d.stock.filter((s) => s.item_id === it.id).sort((a, b) => (tree.rank.get(a.location_id) - tree.rank.get(b.location_id)) || String(a.expiry || "9").localeCompare(String(b.expiry || "9")));
+          const total = rows.reduce((a, s) => a + Number(s.qty), 0);
+          const isOpen = open === it.id;
+          return (
+            <div key={it.id} className="border-b border-slate-100 last:border-0">
+              <button type="button" className="flex w-full flex-wrap items-center gap-2 px-4 py-2.5 text-left hover:bg-slate-50" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : it.id)}>
+                <span className="min-w-0 flex-1"><span className="font-medium text-slate-800">{it.name}</span>{it.cold && <Snowflake size={13} className="ml-1 inline-block align-[-2px] text-sky-600" aria-label="2–8 °C" />}<span className="ml-2 font-mono text-xs text-slate-400">{it.code}</span></span>
+                <span className={`text-sm font-semibold ${total < it.min_qty ? "text-rose-700" : "text-slate-700"}`}>{fmtQty(it, total)}</span>
+              </button>
+              {isOpen && (
+                <div className="bg-slate-50 px-4 pb-3 pt-1 text-sm">
+                  {!rows.length && <p className="py-1 text-slate-500">{tx("Kein Bestand.")}</p>}
+                  {rows.map((s) => (
+                    <div key={s.id} className="flex flex-wrap items-center gap-2 border-b border-slate-200 py-1.5 last:border-0">
+                      <span className="min-w-0 flex-1">{tree.path(s.location_id)}{s.location_id === mainId(it) && <span className={`${chip} ml-1 border-teal-300 text-teal-800`}>{tx("Hauptlagerplatz")}</span>}</span>
+                      {s.lot && <span className={`${chip} border-slate-300 text-slate-700`}>Lot {s.lot}</span>}
+                      {s.expiry && <span className={`${chip} ${daysTo(s.expiry) < 0 ? "border-rose-300 text-rose-700" : daysTo(s.expiry) <= ctx.warnDays ? "border-amber-300 text-amber-800" : "border-slate-300 text-slate-700"}`}>{tx("verw. bis {0}", dmyIso(s.expiry))}</span>}
+                      <b className="text-slate-800">{fmtQty(it, s.qty)}</b>
+                      <button type="button" className="text-xs text-teal-700 underline" onClick={() => onBook({ kind: "out", itemId: it.id, stockId: s.id })}>{tx("Ausgang")}</button>
+                      <button type="button" className="text-xs text-teal-700 underline" onClick={() => onBook({ kind: "move", itemId: it.id, stockId: s.id })}>{tx("Umlagern")}</button>
+                    </div>
+                  ))}
+                  <div className="mt-2 flex flex-wrap gap-2"><button type="button" className={btnLight} onClick={() => onBook({ kind: "in", itemId: it.id })}><Plus size={14} />{tx("Eingang")}</button>
+                    <button type="button" className={btnLight} onClick={() => setRep({ itemId: it.id })}><Printer size={14} />{tx("Bestandsliste")}</button></div>
+                </div>
+              )}
+            </div>
+          );
+        })}
+        {!list.length && <p className="px-4 py-3 text-sm text-slate-500">{tx("Nichts gefunden.")}</p>}
+      </div>
+      {rep && <StockReport ctx={ctx} locId={rep.locId} itemId={rep.itemId} onClose={() => setRep(null)} />}
+    </div>
+  );
+}
+
+// ---------- Buchen ----------
+function BookView({ ctx, preset }) {
+  const { org, sb, d, tree, load, mainId } = ctx;
+  const blank = () => ({ kind: "in", itemId: "", unit: "pack", qty: "", to: null, stockId: "", lot: "", expiry: "", supplier: "", delivery: "", note: "", count: "" });
+  const [f, setF] = useState(blank);
+  const [q, setQ] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  const it = d.items.find((x) => x.id === f.itemId) || null;
+  useEffect(() => {
+    if (!preset) return;
+    const x = d.items.find((i) => i.id === preset.itemId);
+    setF({ ...blank(), kind: preset.kind || "in", itemId: preset.itemId || "", stockId: preset.stockId || "", unit: x && x.unit_mode === "content" ? "content" : "pack", to: preset.kind === "in" && x ? mainId(x) : null });
+    setMsg(null);
+  }, [preset]); // eslint-disable-line react-hooks/exhaustive-deps
+  const set = (k, v) => setF((p) => ({ ...p, [k]: v }));
+  const pickItem = (id) => {
+    const x = d.items.find((i) => i.id === id);
+    setF((p) => ({ ...p, itemId: id, stockId: "", unit: x && x.unit_mode === "content" ? "content" : "pack", to: p.kind === "in" ? (x ? mainId(x) : null) : p.to, lot: "", expiry: "" }));
+    setMsg(null);
+  };
+  const setKind = (k) => setF((p) => ({ ...p, kind: k, stockId: "", to: k === "in" && it ? mainId(it) : k === "move" ? null : p.to }));
+  // Bestandszeilen dieses Artikels – FEFO: früheres Verfallsdatum zuerst
+  const rows = useMemo(() => (it ? d.stock.filter((s) => s.item_id === it.id).sort((a, b) => String(a.expiry || "9999").localeCompare(String(b.expiry || "9999")) || (tree.rank.get(a.location_id) - tree.rank.get(b.location_id))) : []), [it, d.stock, tree]);
+  const row = rows.find((s) => s.id === f.stockId) || null;
+  const factor = it && it.unit_mode === "both" && f.unit === "pack" ? Math.max(1, it.pack_size) : 1;
+  const base = r2(num(f.qty) * factor);
+  // Lot-Prüfung beim Eingang: neu / schon vorhanden / gemischt am Zielort
+  const lotState = useMemo(() => {
+    if (!it || f.kind !== "in" || !it.track_lot || !f.lot.trim()) return null;
+    const L = f.lot.trim().toUpperCase();
+    const same = d.stock.filter((s) => s.item_id === it.id && s.lot === L);
+    const atTo = d.stock.filter((s) => s.item_id === it.id && s.location_id === f.to);
+    const other = atTo.filter((s) => s.lot && s.lot !== L);
+    if (other.length) return { kind: "mixed", text: tx("Gemischt: am Zielort liegt schon Lot {0}. Ältere Ware nach vorne stellen.", [...new Set(other.map((s) => s.lot))].join(", ")) };
+    if (same.length) return { kind: "same", text: tx("Gleiches Lot wie im Bestand ({0}).", same.map((s) => tree.path(s.location_id)).join(", ")) };
+    return { kind: "new", text: tx("Neues Lot – noch nicht im Bestand.") };
+  }, [it, f.kind, f.lot, f.to, d.stock, tree]);
+  const lotTone = { new: "border-emerald-300 bg-emerald-50 text-emerald-800", same: "border-sky-300 bg-sky-50 text-sky-800", mixed: "border-amber-300 bg-amber-50 text-amber-800" };
+  const fefoFirst = it && it.fefo && rows.length > 1 ? rows.find((s) => s.expiry) : null;
+  const coldWarn = it && it.cold && ((f.kind === "in" && f.to && !tree.cold(f.to)) || (f.kind === "move" && f.to && !tree.cold(f.to)));
+  const list = d.items.filter((x) => x.active && (!q || `${x.name} ${x.code} ${d.codes.filter((c) => c.item_id === x.id).map((c) => c.code).join(" ")}`.toLowerCase().includes(q.toLowerCase())));
+
+  async function save(e) {
+    e.preventDefault(); setMsg(null);
+    if (!it) return setMsg({ kind: "err", text: tx("Bitte einen Artikel wählen.") });
+    let p = { p_org: org.orgId, p_kind: f.kind, p_item: it.id, p_qty: base, p_from: null, p_to: null, p_lot: "", p_expiry: null, p_supplier: null, p_delivery: null, p_note: f.note || null, p_delta: null };
+    if (f.kind === "in") {
+      if (!f.to) return setMsg({ kind: "err", text: tx("Bitte den Ort wählen.") });
+      if (!(base > 0)) return setMsg({ kind: "err", text: tx("Bitte eine gültige Menge eintragen.") });
+      p = { ...p, p_to: f.to, p_lot: f.lot, p_expiry: f.expiry || null, p_supplier: f.supplier || null, p_delivery: f.delivery || null };
+    } else {
+      if (!row) return setMsg({ kind: "err", text: tx("Bitte wählen, von wo (Ort / Lot).") });
+      p = { ...p, p_from: row.location_id, p_lot: row.lot, p_expiry: row.expiry };
+      if (f.kind === "move") { if (!f.to) return setMsg({ kind: "err", text: tx("Bitte den Ziel-Ort wählen.") }); p.p_to = f.to; }
+      if (f.kind === "adjust") {
+        const counted = r2(num(f.count) * factor);
+        if (!(counted >= 0)) return setMsg({ kind: "err", text: tx("Bitte die gezählte Menge eintragen.") });
+        const delta = r2(counted - Number(row.qty));
+        if (!delta) return setMsg({ kind: "ok", text: tx("Stimmt schon – keine Korrektur nötig.") });
+        p = { ...p, p_qty: Math.abs(delta), p_delta: delta };
+      } else if (!(base > 0)) return setMsg({ kind: "err", text: tx("Bitte eine gültige Menge eintragen.") });
+    }
+    setBusy(true);
+    const r = await sb.rpc("inv_book", p);
+    setBusy(false);
+    if (r.error) return setMsg({ kind: "err", text: errText(r.error) });
+    await load();
+    const where = tree.path(f.kind === "in" || f.kind === "move" ? p.p_to : p.p_from);
+    setMsg({ kind: "ok", text: tx("Gebucht ✓ – jetzt {0} an {1}", fmtQty(it, r.data && r.data.qty), where) });
+    setF((x) => ({ ...x, qty: "", count: "", note: "", stockId: f.kind === "in" ? "" : x.stockId, ...(f.kind === "in" ? { lot: "", expiry: "" } : {}) }));
+  }
+
+  const unitPick = it && it.unit_mode === "both" && (
+    <select className={inpBase} value={f.unit} onChange={(e) => set("unit", e.target.value)} aria-label={tx("Einheit")}>
+      <option value="pack">{tx(it.pack_name)} (= {it.pack_size} {tx(it.content_name)})</option>
+      <option value="content">{tx(it.content_name)}</option>
+    </select>
+  );
+  const unitName = it ? (it.unit_mode === "content" ? tx(it.content_name) : it.unit_mode === "package" ? tx(it.pack_name) : "") : "";
+  return (
+    <form onSubmit={save} className={`${card} max-w-3xl space-y-4`}>
+      <div className="flex flex-wrap gap-1.5" role="group" aria-label={tx("Art der Buchung")}>
+        {KINDS.map(([k, l]) => <button key={k} type="button" aria-pressed={f.kind === k} onClick={() => setKind(k)} className={`min-h-[40px] rounded-full border px-4 text-sm font-medium ${f.kind === k ? "border-teal-600 bg-teal-600 text-white" : "border-slate-300 bg-white text-slate-700"}`}>{tx(l)}</button>)}
+      </div>
+      <div>
+        <span className={lbl}>{tx("Artikel")}</span>
+        <div className="grid gap-2 sm:grid-cols-2">
+          <input className={inp} placeholder={tx("Suchen: Name, Code, Barcode")} value={q} onChange={(e) => { setQ(e.target.value); const v = e.target.value.trim().toUpperCase(); const hit = d.items.find((x) => x.code === v) || d.items.find((x) => d.codes.some((c) => c.item_id === x.id && c.code.toUpperCase() === v)); if (hit) pickItem(hit.id); }} aria-label={tx("Artikel suchen")} />
+          <select className={inp} value={f.itemId} onChange={(e) => pickItem(e.target.value)} aria-label={tx("Artikel")}>
+            <option value="">{tx("– bitte wählen –")}</option>
+            {list.map((x) => <option key={x.id} value={x.id}>{x.name} · {x.code}</option>)}
+          </select>
+        </div>
+        {it && <p className="mt-1 text-xs text-slate-500">{tx(UNIT_MODES.find((m) => m[0] === it.unit_mode)[1])}{it.unit_mode === "both" ? ` · 1 ${tx(it.pack_name)} = ${it.pack_size} ${tx(it.content_name)}` : ""}{it.track_lot ? ` · Lot` : ""}{it.track_expiry ? ` · ${tx("Verfall")}` : ""}{it.cold ? " · 2–8 °C" : ""}</p>}
+      </div>
+
+      {it && f.kind !== "in" && (
+        <div>
+          <span className={lbl}>{tx("Von (Ort / Lot)")}</span>
+          {!rows.length ? <p className="text-sm text-slate-500">{tx("Kein Bestand.")}</p> : (
+            <div className="space-y-1">
+              {rows.map((s) => (
+                <label key={s.id} className={`flex cursor-pointer flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-sm ${f.stockId === s.id ? "border-teal-500 bg-teal-50" : "border-slate-200 bg-white"}`}>
+                  <input type="radio" name="stock" checked={f.stockId === s.id} onChange={() => set("stockId", s.id)} />
+                  <span className="min-w-0 flex-1">{tree.path(s.location_id)}</span>
+                  {s.lot && <span className={`${chip} border-slate-300`}>Lot {s.lot}</span>}
+                  {s.expiry && <span className={`${chip} ${daysTo(s.expiry) < 0 ? "border-rose-300 text-rose-700" : "border-slate-300"}`}>{dmyIso(s.expiry)}</span>}
+                  {fefoFirst && fefoFirst.id === s.id && f.kind === "out" && <span className={`${chip} border-teal-500 bg-teal-600 text-white`}>{tx("zuerst nehmen (FEFO)")}</span>}
+                  <b>{fmtQty(it, s.qty)}</b>
+                </label>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {it && (f.kind === "in" || f.kind === "move") && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="block"><span className={lbl}>{f.kind === "in" ? tx("Nach (Ort)") : tx("Nach (Ziel-Ort)")}</span>
+            <LocSelect tree={tree} value={f.to} onChange={(v) => set("to", v)} filter={f.kind === "move" && row ? (l) => l.id !== row.location_id : null} /></label>
+          {f.kind === "in" && ctx.mainPlaces(it).length > 0 && (
+            <div className="flex flex-wrap items-center gap-1 self-end pb-2 text-xs text-slate-500">{tx("Hauptlagerplätze:")}
+              {ctx.mainPlaces(it).map((m) => <button key={m.location_id} type="button" onClick={() => set("to", m.location_id)} className={`${chip} ${f.to === m.location_id ? "border-teal-600 bg-teal-50 text-teal-800" : "border-slate-300 text-slate-700"}`}>{tree.path(m.location_id)}</button>)}</div>
+          )}
+        </div>
+      )}
+      {coldWarn && <p className="rounded-lg bg-sky-50 px-3 py-2 text-sm text-sky-800">❄ {tx("Dieser Artikel braucht 2–8 °C – der gewählte Ort ist kein Kühlschrank.")}</p>}
+
+      {it && f.kind === "in" && (it.track_lot || it.track_expiry) && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          {it.track_lot && <label className="block"><span className={lbl}>{tx("Lot / Charge")} *</span><input className={inp} value={f.lot} onChange={(e) => set("lot", e.target.value)} maxLength={60} /></label>}
+          {it.track_expiry && <label className="block"><span className={lbl}>{tx("Verwendbar bis")} *</span><input type="date" className={inp} value={f.expiry} onChange={(e) => set("expiry", e.target.value)} /></label>}
+          {lotState && <p className={`rounded-lg border px-3 py-2 text-sm sm:col-span-2 ${lotTone[lotState.kind]}`}>{lotState.kind === "new" ? "🟢" : lotState.kind === "same" ? "🔵" : "🟠"} {lotState.text}</p>}
+        </div>
+      )}
+
+      {it && f.kind !== "adjust" && (
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="block"><span className={lbl}>{tx("Menge")}</span><input type="number" inputMode="decimal" min="0" step="any" className={`${inpBase} w-32`} value={f.qty} onChange={(e) => set("qty", e.target.value)} /></label>
+          {unitPick || <span className="pb-2 text-sm text-slate-600">{unitName}</span>}
+          {it.unit_mode === "both" && base > 0 && <span className="pb-2 text-xs text-slate-500">= {fmtQty(it, base)}</span>}
+        </div>
+      )}
+      {it && f.kind === "adjust" && row && (
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="block"><span className={lbl}>{tx("Gezählt (tatsächlich vorhanden)")}</span><input type="number" inputMode="decimal" min="0" step="any" className={`${inpBase} w-32`} value={f.count} onChange={(e) => set("count", e.target.value)} /></label>
+          {unitPick || <span className="pb-2 text-sm text-slate-600">{unitName}</span>}
+          <span className="pb-2 text-xs text-slate-500">{tx("Im System: {0}", fmtQty(it, row.qty))}</span>
+        </div>
+      )}
+
+      {it && f.kind === "in" && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="block"><span className={lbl}>{tx("Lieferant")}</span><input className={inp} value={f.supplier} onChange={(e) => set("supplier", e.target.value)} maxLength={120} /></label>
+          <label className="block"><span className={lbl}>{tx("Lieferschein-Nr.")}</span><input className={inp} value={f.delivery} onChange={(e) => set("delivery", e.target.value)} maxLength={80} /></label>
+        </div>
+      )}
+      {it && <label className="block"><span className={lbl}>{f.kind === "adjust" ? tx("Grund (z. B. Inventur, Bruch)") : tx("Notiz")}</span><input className={inp} value={f.note} onChange={(e) => set("note", e.target.value)} maxLength={500} /></label>}
+      <Msg msg={msg} />
+      <div className="flex justify-end"><button type="submit" className={btnPrimary} disabled={busy || !it}>{busy ? tx("Speichert …") : tx("Buchen")}</button></div>
+    </form>
+  );
+}
+
+// ---------- Artikel ----------
+function ItemsView({ ctx, onBook }) {
+  const { org, d, tree, canManage, mainId } = ctx;
+  const [dlg, setDlg] = useState(null);
+  const [q, setQ] = useState("");
+  const [showOff, setShowOff] = useState(false);
+  const list = d.items.filter((it) => (showOff || it.active) && (!q || `${it.name} ${it.code}`.toLowerCase().includes(q.toLowerCase())));
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        {canManage && <button type="button" className={btnPrimary} onClick={() => setDlg({})}><Plus size={16} />{tx("Artikel")}</button>}
+        <input className={`${inpBase} w-60`} placeholder={tx("Suchen")} value={q} onChange={(e) => setQ(e.target.value)} aria-label={tx("Suchen")} />
+        <label className="flex items-center gap-1.5 text-sm text-slate-600"><input type="checkbox" checked={showOff} onChange={(e) => setShowOff(e.target.checked)} />{tx("auch inaktive")}</label>
+        {list.length > 0 && <button type="button" className={btnLight} onClick={() => printLabels(org, list.map((it) => ({ code: it.code, title: it.name, sub: mainId(it) ? tree.path(mainId(it)) : "" })))}><Printer size={15} />{tx("Etiketten drucken")}</button>}
+      </div>
+      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+        {list.map((it) => (
+          <div key={it.id} className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-4 py-2.5 text-sm last:border-0">
+            <span className="min-w-0 flex-1">
+              <button type="button" className="font-medium text-slate-800 hover:underline" onClick={() => setDlg({ item: it })}>{it.name}</button>
+              {!it.active && <span className="ml-1 text-xs text-slate-400">({tx("inaktiv")})</span>}
+              <span className="ml-2 font-mono text-xs text-slate-400">{it.code}</span>
+              <span className="block text-xs text-slate-500">{tx(it.kind === "device" ? "Gerät" : "Verbrauch")} · {tx(UNIT_MODES.find((m) => m[0] === it.unit_mode)[1])}{it.track_lot ? " · Lot" : ""}{it.track_expiry ? ` · ${tx("Verfall")}` : ""}{it.cold ? " · 2–8 °C" : ""}{mainId(it) ? ` · ${tree.path(mainId(it))}` : ""}</span>
+            </span>
+            <button type="button" className={btnLight} onClick={() => onBook({ kind: "in", itemId: it.id })}><Plus size={14} />{tx("Eingang")}</button>
+          </div>
+        ))}
+        {!list.length && <p className="px-4 py-3 text-sm text-slate-500">{tx("Noch keine Artikel.")}</p>}
+      </div>
+      {dlg && <ItemDialog key={dlg.item ? dlg.item.id : dlg.copyOf ? "copy" + dlg.copyOf.id : "new"} ctx={ctx} item={dlg.item} preset={dlg.copyOf ? { copyOf: dlg.copyOf } : null} onClose={() => setDlg(null)} onCopy={(it) => setDlg({ copyOf: it })} />}
+    </div>
+  );
+}
+
+export function ItemDialog({ ctx, item, onClose, preset, onSaved, onCopy }) {
+  const copyOf = preset && preset.copyOf;
+  const { org, sb, d, tree, load, canManage } = ctx;
+  const ro = !canManage;
+  const [f, setF] = useState(() => item ? { ...item, out_unit: item.out_unit || "content" } : copyOf ? { ...copyOf, id: undefined, name: `${copyOf.name} (${tx("Kopie")})`, code: "", active: true, out_unit: copyOf.out_unit || "content" } : { name: "", kind: "consumable", code: preset && preset.code && !/^\d{8,14}$/.test(preset.code) ? preset.code : "", unit_mode: "package", pack_name: tx("Karton"), content_name: tx("Stück"), pack_size: 10, track_lot: false, track_expiry: false, fefo: true, cold: false, main_location_id: null, multi_place: false, out_unit: "content", notes: "", active: true });
+  const [codes, setCodes] = useState(() => item ? d.codes.filter((c) => c.item_id === item.id).map((c) => ({ code: c.code, unit: c.unit || null })) : (preset && preset.code && /^\d{8,14}$/.test(preset.code) ? [{ code: preset.code, unit: null }] : []));
+  const [newCode, setNewCode] = useState("");
+  const [places, setPlaces] = useState(() => (item || copyOf) ? d.places.filter((p) => p.item_id === (item || copyOf).id).map((p) => ({ ...p, item_id: undefined })) : []);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  useEffect(() => { if (!item && !String(f.code || "").trim()) sb.rpc("inv_next_code", { p_org: org.orgId, p_prefix: "A" }).then((r) => { if (!r.error && r.data) setF((p) => ({ ...p, code: p.code || r.data })); }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const set = (k, v) => setF((p) => ({ ...p, [k]: v }));
+  // Mindest-/Zielmenge in der Einheit eingeben, in der gezählt wird (Packung bei „Packung“/„Beides“)
+  const mul = f.unit_mode === "both" ? Math.max(1, num(f.pack_size) || 1) : 1;
+  const unitTxt = f.unit_mode === "content" ? f.content_name : f.pack_name;
+  const src = item || copyOf;
+  const [minIn, setMinIn] = useState(() => (src ? r2(src.min_qty / (src.unit_mode === "both" ? src.pack_size : 1)) : 0));
+  const [tgtIn, setTgtIn] = useState(() => (src ? r2(src.target_qty / (src.unit_mode === "both" ? src.pack_size : 1)) : 0));
+  const mainDefault = d.settings && d.settings.main_location_id;
+  const effMain = f.main_location_id || mainDefault;
+  const coldWarn = f.cold && effMain && !tree.cold(effMain);
+
+  async function save(e) {
+    e.preventDefault(); setMsg(null);
+    if (!f.name.trim()) return setMsg({ kind: "err", text: tx("Bitte einen Namen eintragen.") });
+    if (!String(f.code || "").trim()) return setMsg({ kind: "err", text: tx("Bitte einen Code eintragen.") });
+    const ps = Math.round(num(f.pack_size));
+    if (f.unit_mode === "both" && !(ps >= 2)) return setMsg({ kind: "err", text: tx("Bitte angeben, wie viel in einer Packung ist (mindestens 2).") });
+    const row = {
+      org_id: org.orgId, name: f.name.trim(), kind: f.kind, code: String(f.code).trim().toUpperCase(), unit_mode: f.unit_mode,
+      pack_name: (f.pack_name || "").trim() || tx("Packung"), content_name: (f.content_name || "").trim() || tx("Stück"), pack_size: f.unit_mode === "both" ? ps : 1,
+      track_lot: !!f.track_lot, track_expiry: !!f.track_expiry, fefo: !!f.fefo, cold: !!f.cold, main_location_id: f.main_location_id || null, out_unit: f.unit_mode === "both" ? f.out_unit || "content" : "content",
+      min_qty: Math.max(0, r2((num(minIn) || 0) * mul)), target_qty: Math.max(0, r2((num(tgtIn) || 0) * mul)), multi_place: !!f.multi_place, notes: (f.notes || "").trim() || null, active: !!f.active,
+    };
+    setBusy(true);
+    const r = item ? await sb.from("inv_items").update(row).eq("id", item.id).select().single() : await sb.from("inv_items").insert(row).select().single();
+    if (r.error) { setBusy(false); return setMsg({ kind: "err", text: errText(r.error) }); }
+    const id = r.data.id;
+    // Barcodes
+    const oldRows = d.codes.filter((c) => c.item_id === id);
+    const want = codes.map((c) => c.code);
+    for (const c of oldRows.filter((o) => !want.includes(o.code))) { const x = await sb.from("inv_codes").delete().eq("org_id", org.orgId).eq("code", c.code); if (x.error) { setBusy(false); return setMsg({ kind: "err", text: errText(x.error) }); } }
+    const add = codes.filter((c) => !oldRows.some((o) => o.code === c.code));
+    if (add.length) { const x = await sb.from("inv_codes").insert(add.map((c) => ({ org_id: org.orgId, code: c.code, item_id: id, unit: f.unit_mode === "both" ? c.unit || null : null }))); if (x.error) { setBusy(false); await load(); return setMsg({ kind: "err", text: errText(x.error) }); } }
+    for (const c of codes.filter((c) => oldRows.some((o) => o.code === c.code && (o.unit || null) !== (f.unit_mode === "both" ? c.unit || null : null)))) {
+      const x = await sb.from("inv_codes").update({ unit: f.unit_mode === "both" ? c.unit || null : null }).eq("org_id", org.orgId).eq("code", c.code); if (x.error) { setBusy(false); return setMsg({ kind: "err", text: errText(x.error) }); }
+    }
+    // weitere Plätze
+    const keep = places.filter((p) => p.location_id && p.location_id !== row.main_location_id && (p.is_main || f.multi_place));
+    const oldP = d.places.filter((p) => p.item_id === id);
+    for (const p of oldP.filter((o) => !keep.some((k) => k.location_id === o.location_id))) await sb.from("inv_item_places").delete().eq("item_id", id).eq("location_id", p.location_id);
+    if (keep.length) {
+      const x = await sb.from("inv_item_places").upsert(keep.map((p) => ({ item_id: id, location_id: p.location_id, org_id: org.orgId, is_main: !!p.is_main, min_qty: Math.max(0, r2((num(p.minIn != null ? p.minIn : p.min_qty / mul) || 0) * mul)), target_qty: Math.max(0, r2((num(p.tgtIn != null ? p.tgtIn : p.target_qty / mul) || 0) * mul)) })), { onConflict: "item_id,location_id" });
+      if (x.error) { setBusy(false); await load(); return setMsg({ kind: "err", text: errText(x.error) }); }
+    }
+    setBusy(false);
+    await load(); if (onSaved) onSaved(r.data); onClose();
+  }
+  async function removeItem() {
+    if (d.stock.some((s) => s.item_id === item.id)) return setMsg({ kind: "err", text: tx("Geht nicht: Es gibt noch Bestand. Erst ausbuchen – oder den Artikel auf „inaktiv“ setzen.") });
+    const m = await sb.from("inv_moves").select("id").eq("org_id", org.orgId).eq("item_id", item.id).limit(1);
+    if (!m.error && m.data && m.data.length) return setMsg({ kind: "err", text: tx("Dieser Artikel hat schon Buchungen im Verlauf. Damit der Verlauf erhalten bleibt, bitte „inaktiv“ setzen statt löschen.") });
+    if (!window.confirm(tx("Artikel „{0}“ löschen?", item.name))) return;
+    setBusy(true);
+    const r = await sb.from("inv_items").delete().eq("id", item.id).select();
+    setBusy(false);
+    if (r.error) return setMsg({ kind: "err", text: errText(r.error) });
+    await load(); onClose();
+  }
+  const addCode = () => { const c = newCode.trim(); if (c.length < 3) return; if (!codes.some((x) => x.code === c)) setCodes([...codes, { code: c, unit: null }]); setNewCode(""); };
+  const toggle = (k, l, hint) => <label className="flex items-start gap-2 text-sm text-slate-700"><input type="checkbox" className="mt-0.5" checked={!!f[k]} disabled={ro} onChange={(e) => set(k, e.target.checked)} /><span>{tx(l)}{hint ? <span className="block text-xs text-slate-500">{tx(hint)}</span> : null}</span></label>;
+  return (
+    <Modal title={item ? tx("Artikel bearbeiten") : tx("Neuer Artikel")} onClose={onClose} wide>
+      <form onSubmit={save} className="space-y-4">
+        <fieldset disabled={ro} className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <label className="block sm:col-span-2"><span className={lbl}>{tx("Name")} *</span><input className={inp} value={f.name} onChange={(e) => set("name", e.target.value)} maxLength={120} placeholder={tx("z. B. Handschuhe Nitril M")} /></label>
+            <label className="block"><span className={lbl}>{tx("Art")}</span><select className={inp} value={f.kind} onChange={(e) => set("kind", e.target.value)}><option value="consumable">{tx("Verbrauch")}</option><option value="device">{tx("Gerät / Inventar")}</option></select></label>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <label className="block"><span className={lbl}>{tx("Eigener Code (für QR-Etikett)")}</span><input className={`${inp} font-mono`} value={f.code} onChange={(e) => set("code", e.target.value)} maxLength={40} /></label>
+            <div className="sm:col-span-2"><span className={lbl}>{tx("Barcodes (EAN / GTIN)")}</span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {codes.map((c) => (
+                  <span key={c.code} className={`${chip} border-slate-300 font-mono`}>{c.code}
+                    {f.unit_mode === "both" && <select className="rounded border-0 bg-transparent font-sans text-xs text-slate-600" value={c.unit || ""} disabled={ro} onChange={(e) => setCodes(codes.map((x) => (x.code === c.code ? { ...x, unit: e.target.value || null } : x)))} aria-label={tx("Barcode gilt für")}>
+                      <option value="">{tx("Einheit: wie Artikel")}</option><option value="pack">= 1 {f.pack_name}</option><option value="content">= 1 {f.content_name}</option></select>}
+                    {!ro && <button type="button" aria-label={tx("Entfernen")} onClick={() => setCodes(codes.filter((x) => x.code !== c.code))}><X size={12} /></button>}</span>
+                ))}
+                {!ro && <input className={`${inpBase} w-44 font-mono`} placeholder={tx("Barcode scannen oder tippen")} value={newCode} onChange={(e) => setNewCode(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addCode(); } }} />}
+                {!ro && <button type="button" className={btnLight} onClick={addCode}><Plus size={14} /></button>}
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 p-3">
+            <div className="mb-2 text-sm font-semibold text-slate-800">{tx("Wie wird gezählt?")}</div>
+            <div className="grid gap-2 sm:grid-cols-3">
+              {UNIT_MODES.map(([k, l, h]) => (
+                <button key={k} type="button" aria-pressed={f.unit_mode === k} onClick={() => set("unit_mode", k)} className={`rounded-lg border p-2 text-left text-sm ${f.unit_mode === k ? "border-teal-600 bg-teal-50" : "border-slate-200 bg-white"}`}><b className="block text-slate-800">{tx(l)}</b><span className="text-xs text-slate-500">{tx(h)}</span></button>
+              ))}
+            </div>
+            <div className="mt-3 grid gap-3 sm:grid-cols-3">
+              {f.unit_mode !== "content" && <label className="block"><span className={lbl}>{tx("Name der Packung")}</span><input className={inp} value={f.pack_name} onChange={(e) => set("pack_name", e.target.value)} maxLength={30} placeholder={tx("Karton, Box …")} /></label>}
+              {f.unit_mode !== "package" && <label className="block"><span className={lbl}>{tx("Name des Inhalts")}</span><input className={inp} value={f.content_name} onChange={(e) => set("content_name", e.target.value)} maxLength={30} placeholder={tx("Stück, Vial, Flasche …")} /></label>}
+              {f.unit_mode === "both" && <label className="block"><span className={lbl}>{tx("1 {0} enthält", f.pack_name || tx("Packung"))}</span><input type="number" min="2" step="1" className={inp} value={f.pack_size} onChange={(e) => set("pack_size", e.target.value)} /></label>}
+            </div>
+            {f.unit_mode === "both" && <p className="mt-2 text-xs text-slate-500">{tx("Eingang und Ausgang wahlweise als {0} oder {1}. Bestand z. B. „3 {0} + 4 {1}“.", f.pack_name, f.content_name)}</p>}
+            {f.unit_mode === "both" && (
+              <label className="mt-2 flex flex-wrap items-center gap-2 text-sm text-slate-700">{tx("Ausgang standardmäßig als")}
+                <select className={inpBase} value={f.out_unit || "content"} onChange={(e) => set("out_unit", e.target.value)}><option value="content">{f.content_name}</option><option value="pack">{f.pack_name}</option></select>
+                <span className="text-xs text-slate-500">{tx("Beim Scannen gilt zuerst die Einheit des Barcodes.")}</span></label>
+            )}
+          </div>
+
+          <div className="rounded-xl border border-slate-200 p-3">
+            <div className="mb-2 text-sm font-semibold text-slate-800">{tx("Lagerplatz und Menge")}</div>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div className="sm:col-span-3 text-xs text-slate-500">{tx("Wareneingang geht immer an die Hauptlagerplätze. Mindest- und Zielmenge gelten dort. Bei mehreren wird jeder bis zur Zielmenge aufgefüllt (in Laufweg-Reihenfolge), der Rest geht an den ersten.")}</div>
+              <label className="block"><span className={lbl}>{tx("Hauptlagerplatz 1")}</span>
+                <LocSelect tree={tree} value={f.main_location_id} onChange={(v) => set("main_location_id", v)} empty={mainDefault ? tx("Hauptlager der Firma: {0}", tree.path(mainDefault)) : tx("– Hauptlager der Firma (in den Einstellungen festlegen) –")} /></label>
+              <label className="block"><span className={lbl}>{tx("Mindestmenge ({0})", unitTxt)}</span><input type="number" min="0" step="any" className={inp} value={minIn} onChange={(e) => setMinIn(e.target.value)} /></label>
+              <label className="block"><span className={lbl}>{tx("Zielmenge ({0})", unitTxt)}</span><input type="number" min="0" step="any" className={inp} value={tgtIn} onChange={(e) => setTgtIn(e.target.value)} /></label>
+              {places.map((p, i) => p.is_main && (
+                <React.Fragment key={"m" + i}>
+                  <label className="block"><span className={lbl}>{tx("Hauptlagerplatz {0}", places.slice(0, i + 1).filter((x) => x.is_main).length + 1)}</span>
+                    <div className="flex gap-1"><LocSelect tree={tree} value={p.location_id} onChange={(v) => setPlaces(places.map((x, j) => (j === i ? { ...x, location_id: v } : x)))} />
+                      {!ro && <button type="button" className={btnLight} aria-label={tx("Entfernen")} onClick={() => setPlaces(places.filter((_, j) => j !== i))}><X size={14} /></button>}</div></label>
+                  <label className="block"><span className={lbl}>{tx("Mindestmenge ({0})", unitTxt)}</span><input type="number" min="0" step="any" className={inp} value={p.minIn != null ? p.minIn : r2(p.min_qty / mul)} onChange={(e) => setPlaces(places.map((x, j) => (j === i ? { ...x, minIn: e.target.value } : x)))} /></label>
+                  <label className="block"><span className={lbl}>{tx("Zielmenge ({0})", unitTxt)}</span><input type="number" min="0" step="any" className={inp} value={p.tgtIn != null ? p.tgtIn : r2(p.target_qty / mul)} onChange={(e) => setPlaces(places.map((x, j) => (j === i ? { ...x, tgtIn: e.target.value } : x)))} /></label>
+                </React.Fragment>
+              ))}
+              {!ro && <div className="sm:col-span-3"><button type="button" className={btnLight} onClick={() => setPlaces([...places, { location_id: null, min_qty: 0, target_qty: 0, is_main: true }])}><Plus size={14} />{tx("weiterer Hauptlagerplatz")}</button></div>}
+            </div>
+            {coldWarn && <p className="mt-2 rounded-lg bg-sky-50 px-3 py-2 text-xs text-sky-800">❄ {tx("2–8 °C ist eingeschaltet, aber der Hauptlagerplatz ist kein Kühlschrank.")}</p>}
+            <div className="mt-3">{toggle("multi_place", "Liegt auch an weiteren Orten (keine Hauptlagerplätze)", "z. B. Handschuhe zusätzlich in jedem Raum – mit eigener Mindestmenge, wird später aus dem Hauptlager nachgefüllt")}</div>
+            {f.multi_place && (
+              <div className="mt-2 space-y-2">
+                {places.map((p, i) => !p.is_main && (
+                  <div key={i} className="grid items-end gap-2 sm:grid-cols-[1fr_110px_110px_auto]">
+                    <LocSelect tree={tree} value={p.location_id} onChange={(v) => setPlaces(places.map((x, j) => (j === i ? { ...x, location_id: v } : x)))} />
+                    <input type="number" min="0" step="any" className={inp} aria-label={tx("Mindestmenge ({0})", unitTxt)} placeholder={tx("min.")} value={p.minIn != null ? p.minIn : r2(p.min_qty / mul)} onChange={(e) => setPlaces(places.map((x, j) => (j === i ? { ...x, minIn: e.target.value } : x)))} />
+                    <input type="number" min="0" step="any" className={inp} aria-label={tx("Zielmenge ({0})", unitTxt)} placeholder={tx("Ziel")} value={p.tgtIn != null ? p.tgtIn : r2(p.target_qty / mul)} onChange={(e) => setPlaces(places.map((x, j) => (j === i ? { ...x, tgtIn: e.target.value } : x)))} />
+                    <button type="button" className={btnLight} aria-label={tx("Entfernen")} onClick={() => setPlaces(places.filter((_, j) => j !== i))}><X size={14} /></button>
+                  </div>
+                ))}
+                <button type="button" className={btnLight} onClick={() => setPlaces([...places, { location_id: null, min_qty: 0, target_qty: 0, is_main: false }])}><Plus size={14} />{tx("weiterer Ort")}</button>
+              </div>
+            )}
+          </div>
+
+          <div className="rounded-xl border border-slate-200 p-3">
+            <div className="mb-2 text-sm font-semibold text-slate-800">{tx("Lot, Verfall und Lagerung")}</div>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {toggle("track_lot", "Hat Lot- / Chargennummer")}
+              {toggle("track_expiry", "Hat Verfallsdatum")}
+              {f.track_expiry && toggle("fefo", "FEFO: zuerst die Ware vorschlagen, die zuerst abläuft")}
+              {toggle("cold", "Kühl lagern (2–8 °C)")}
+            </div>
+          </div>
+          <label className="block"><span className={lbl}>{tx("Notiz")}</span><textarea rows={2} className={inp} value={f.notes || ""} onChange={(e) => set("notes", e.target.value)} maxLength={1000} /></label>
+          {item && <label className="flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={!!f.active} onChange={(e) => set("active", e.target.checked)} />{tx("aktiv")}</label>}
+        </fieldset>
+        <Msg msg={msg} />
+        <div className="flex flex-wrap justify-end gap-2">
+          {item && !ro && <button type="button" className={`${btn} mr-auto text-rose-700 hover:bg-rose-50`} onClick={removeItem} disabled={busy}>{tx("Löschen")}</button>}
+          {item && !ro && onCopy && <button type="button" className={btnLight} onClick={() => onCopy(item)}>{tx("Kopieren")}</button>}
+          {item && <button type="button" className={btnLight} onClick={() => printLabels(org, [{ code: f.code, title: f.name, sub: effMain ? tree.path(effMain) : "" }])}><Printer size={15} />{tx("Etikett")}</button>}
+          <button type="button" className={btnLight} onClick={onClose}>{tx(ro ? "Schließen" : "Abbrechen")}</button>
+          {!ro && <button type="submit" className={btnPrimary} disabled={busy}>{busy ? tx("Speichert …") : tx("Speichern")}</button>}
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+// ---------- Orte ----------
+function LocsView({ ctx }) {
+  const { org, sb, d, tree, canManage, load } = ctx;
+  const [dlg, setDlg] = useState(null);
+  const [rep, setRep] = useState(null);
+  const [del, setDel] = useState(null);
+  const [busy, setBusy] = useState(false);
+  // ▲▼: unter Geschwistern tauschen, Reihenfolge neu durchzählen (10, 20, 30 …)
+  async function shift(l, dir) {
+    const sib = tree.kids(l.parent_id || null); const i = sib.findIndex((x) => x.id === l.id); const j = i + dir;
+    if (j < 0 || j >= sib.length) return;
+    const arr = sib.slice(); [arr[i], arr[j]] = [arr[j], arr[i]];
+    setBusy(true);
+    for (let k = 0; k < arr.length; k++) if (arr[k].sort !== (k + 1) * 10) await sb.from("inv_locations").update({ sort: (k + 1) * 10 }).eq("id", arr[k].id);
+    setBusy(false); await load();
+  }
+  const [sel, setSel] = useState([]);
+  const stockAt = (id) => d.stock.filter((s) => s.location_id === id).length;
+  const sub = (id) => { const out = [id]; for (const k of tree.kids(id)) out.push(...sub(k.id)); return out; };
+  const toggleSel = (id) => setSel((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
+  const labelsFor = (ids) => ids.map((id) => tree.by.get(id)).filter(Boolean).map((l) => ({ code: l.code, title: l.name, sub: tree.chain(l.id).slice(0, -1).map((x) => x.name).join(" › ") }));
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        {canManage && <button type="button" className={btnPrimary} onClick={() => setDlg({ parent: null })}><Plus size={16} />{tx("Ort")}</button>}
+        <button type="button" className={btnLight} disabled={!tree.order.length} onClick={() => printLabels(org, labelsFor(sel.length ? sel : tree.order.filter((l) => l.active).map((l) => l.id)))}><Printer size={15} />{sel.length ? tx("Etiketten drucken ({0})", sel.length) : tx("Alle Etiketten drucken")}</button>
+        {sel.length > 0 && <button type="button" className="text-xs text-slate-500 underline" onClick={() => setSel([])}>{tx("Auswahl aufheben")}</button>}
+      </div>
+      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+        {tree.order.map((l) => (
+          <div key={l.id} className={`flex flex-wrap items-center gap-2 border-b border-slate-100 py-2 pr-3 text-sm last:border-0 ${l.active ? "" : "opacity-50"}`} style={{ paddingLeft: 12 + l.depth * 22 }}>
+            <input type="checkbox" checked={sel.includes(l.id)} onChange={() => toggleSel(l.id)} aria-label={tx("Für Etiketten auswählen")} />
+            <span className="min-w-0 flex-1">
+              <button type="button" className="font-medium text-slate-800 hover:underline" onClick={() => canManage && setDlg({ loc: l })}>{l.name}</button>
+              {COLD.includes(l.kind) && <Snowflake size={13} className="ml-1 inline-block align-[-2px] text-sky-600" aria-hidden="true" />}
+              <span className="ml-2 text-xs text-slate-500">{tx((LOC_KINDS.find((k) => k[0] === l.kind) || ["", "Sonstiges"])[1])}</span>
+              <span className="ml-2 font-mono text-xs text-slate-400">{l.code}</span>
+              {d.settings && d.settings.main_location_id === l.id && <span className={`${chip} ml-2 border-teal-300 text-teal-800`}>{tx("Hauptlager")}</span>}
+              {stockAt(l.id) > 0 && <span className="ml-2 text-xs text-slate-500">{tx("{0} Bestandszeilen", stockAt(l.id))}</span>}
+            </span>
+            {canManage && <span className="flex items-center"><button type="button" className="rounded px-1.5 text-slate-500 hover:bg-slate-100 disabled:opacity-30" disabled={busy} onClick={() => shift(l, -1)} aria-label={tx("nach oben")}>▲</button><button type="button" className="rounded px-1.5 text-slate-500 hover:bg-slate-100 disabled:opacity-30" disabled={busy} onClick={() => shift(l, 1)} aria-label={tx("nach unten")}>▼</button></span>}
+            {canManage && <button type="button" className="text-xs text-teal-700 underline" onClick={() => setDlg({ parent: l.id })}>+ {tx("Unter-Ort")}</button>}
+            <button type="button" className="text-xs text-teal-700 underline" onClick={() => setRep(l.id)}>{tx("Bestand")}</button>
+            <button type="button" className="text-xs text-teal-700 underline" onClick={() => printLabels(org, labelsFor(sub(l.id)))}>{tx("Etiketten")}</button>
+            {canManage && <button type="button" className="text-xs text-rose-700 underline" onClick={() => setDel(l)}>{tx("Löschen")}</button>}
+          </div>
+        ))}
+        {!tree.order.length && <p className="px-4 py-3 text-sm text-slate-500">{tx("Noch keine Orte. Beginnen Sie z. B. mit „Hauptlager“ oder einem Gebäude.")}</p>}
+      </div>
+      <p className="text-xs text-slate-500">{tx("Die Reihenfolge hier ist auch der Laufweg für Listen: erst alles in einem Raum, dann der nächste. Mit ▲▼ ändern Sie sie; ein Ort zieht mit „Liegt in“ an eine andere Stelle um.")}</p>
+      {dlg && <LocDialog ctx={ctx} loc={dlg.loc} parent={dlg.parent} onClose={() => setDlg(null)} />}
+      {rep && <StockReport ctx={ctx} locId={rep} onClose={() => setRep(null)} />}
+      {del && <LocDeleteDialog ctx={ctx} loc={del} onClose={() => setDel(null)} />}
+    </div>
+  );
+}
+
+// Ort löschen: leer → sofort; sonst Bestand und Unter-Orte vorher an einen anderen Ort verschieben
+function LocDeleteDialog({ ctx, loc, onClose }) {
+  const { org, sb, d, tree, load } = ctx;
+  const below = useMemo(() => { const out = new Set([loc.id]); const walk = (id) => { for (const k of tree.kids(id)) { out.add(k.id); walk(k.id); } }; walk(loc.id); return out; }, [loc, tree]);
+  const kids = tree.kids(loc.id);
+  const stock = d.stock.filter((s) => s.location_id === loc.id);
+  const asMain = d.items.filter((i) => i.main_location_id === loc.id).length + d.places.filter((p) => p.location_id === loc.id).length;
+  const isOrgMain = d.settings && d.settings.main_location_id === loc.id;
+  const [target, setTarget] = useState(loc.parent_id || null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  const needTarget = kids.length > 0 || stock.length > 0;
+  async function go() {
+    setMsg(null);
+    if (needTarget && !target) return setMsg({ kind: "err", text: tx("Bitte wählen, wohin Bestand und Unter-Orte kommen.") });
+    setBusy(true);
+    for (const s of stock) {
+      const r = await sb.rpc("inv_book", { p_org: org.orgId, p_kind: "move", p_item: s.item_id, p_qty: Number(s.qty), p_from: loc.id, p_to: target, p_lot: s.lot, p_expiry: s.expiry, p_supplier: null, p_delivery: null, p_note: tx("Ort gelöscht: {0}", loc.name), p_delta: null });
+      if (r.error) { setBusy(false); return setMsg({ kind: "err", text: errText(r.error) }); }
+    }
+    for (const k of kids) { const r = await sb.from("inv_locations").update({ parent_id: target }).eq("id", k.id); if (r.error) { setBusy(false); await load(); return setMsg({ kind: "err", text: errText(r.error) }); } }
+    const r = await sb.from("inv_locations").delete().eq("id", loc.id).select();
+    setBusy(false);
+    if (r.error) { await load(); return setMsg({ kind: "err", text: errText(r.error) }); }
+    await load(); onClose();
+  }
+  return (
+    <Modal title={tx("Ort „{0}“ löschen", loc.name)} onClose={onClose}>
+      <div className="space-y-3 text-sm text-slate-700">
+        <p className="text-slate-500">{tree.path(loc.id)} · <span className="font-mono">{loc.code}</span></p>
+        <ul className="list-disc space-y-1 pl-5">
+          <li>{kids.length ? tx("{0} Unter-Orte: {1}", kids.length, kids.map((k) => k.name).join(", ")) : tx("keine Unter-Orte")}</li>
+          <li>{stock.length ? tx("{0} Bestandszeilen", stock.length) : tx("kein Bestand")}</li>
+          {asMain > 0 && <li>{tx("Bei {0} Artikeln als Hauptlagerplatz eingetragen – dort gilt danach das Hauptlager der Firma.", asMain)}</li>}
+          {isOrgMain && <li className="text-rose-700">{tx("Das ist das Hauptlager der Firma – bitte danach in den Einstellungen ein neues wählen.")}</li>}
+        </ul>
+        {needTarget && <label className="block"><span className={lbl}>{tx("Bestand und Unter-Orte verschieben nach")}</span><LocSelect tree={tree} value={target} onChange={setTarget} filter={(l) => !below.has(l.id)} /></label>}
+        <p className="text-xs text-slate-500">{tx("Der Verlauf bleibt erhalten. Die QR-Etiketten dieses Ortes gelten danach nicht mehr.")}</p>
+        <Msg msg={msg} />
+        <div className="flex justify-end gap-2">
+          <button type="button" className={btnLight} onClick={onClose}>{tx("Abbrechen")}</button>
+          <button type="button" className={`${btn} bg-rose-600 text-white hover:bg-rose-700`} onClick={go} disabled={busy}>{busy ? tx("Moment …") : needTarget ? tx("Verschieben und löschen") : tx("Löschen")}</button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function LocDialog({ ctx, loc, parent, onClose }) {
+  const { org, sb, tree, load, d } = ctx;
+  const [f, setF] = useState(() => loc ? { ...loc } : { name: "", kind: parent ? "room" : "building", code: "", sort: Math.max(0, ...tree.kids(parent || null).map((x) => x.sort || 0)) + 10, parent_id: parent || null, active: true });
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  useEffect(() => { if (!loc) sb.rpc("inv_next_code", { p_org: org.orgId, p_prefix: "L" }).then((r) => { if (!r.error && r.data) setF((p) => ({ ...p, code: p.code || r.data })); }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const set = (k, v) => setF((p) => ({ ...p, [k]: v }));
+  const below = useMemo(() => { if (!loc) return new Set(); const out = new Set([loc.id]); const walk = (id) => { for (const k of tree.kids(id)) { out.add(k.id); walk(k.id); } }; walk(loc.id); return out; }, [loc, tree]);
+  async function save(e) {
+    e.preventDefault(); setMsg(null);
+    if (!f.name.trim()) return setMsg({ kind: "err", text: tx("Bitte einen Namen eintragen.") });
+    const row = { org_id: org.orgId, name: f.name.trim(), kind: f.kind, code: String(f.code || "").trim().toUpperCase(), sort: Math.round(num(f.sort)) || 0, parent_id: f.parent_id || null, active: !!f.active };
+    if (!row.code) return setMsg({ kind: "err", text: tx("Bitte einen Code eintragen.") });
+    setBusy(true);
+    const r = loc ? await sb.from("inv_locations").update(row).eq("id", loc.id) : await sb.from("inv_locations").insert(row);
+    setBusy(false);
+    if (r.error) return setMsg({ kind: "err", text: errText(r.error) });
+    await load(); onClose();
+  }
+  async function del() {
+    if (!window.confirm(tx("Ort „{0}“ löschen?", loc.name))) return;
+    setBusy(true);
+    const r = await sb.from("inv_locations").delete().eq("id", loc.id).select();
+    setBusy(false);
+    if (r.error) return setMsg({ kind: "err", text: errText(r.error) });
+    if (!r.data || !r.data.length) return setMsg({ kind: "err", text: tx("Geht nicht: Hier liegt noch Bestand oder es gibt Unter-Orte.") });
+    await load(); onClose();
+  }
+  const used = loc && (d.stock.some((s) => s.location_id === loc.id) || tree.kids(loc.id).length);
+  return (
+    <Modal title={loc ? tx("Ort bearbeiten") : tx("Neuer Ort")} onClose={onClose}>
+      <form onSubmit={save} className="space-y-3">
+        <label className="block"><span className={lbl}>{tx("Liegt in")}</span><LocSelect tree={tree} value={f.parent_id} onChange={(v) => set("parent_id", v)} empty={tx("– oberste Ebene –")} filter={(l) => !below.has(l.id)} /></label>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="block"><span className={lbl}>{tx("Name")} *</span><input className={inp} value={f.name} onChange={(e) => set("name", e.target.value)} maxLength={80} placeholder={tx("z. B. Raum 2.14, Kühlschrank A")} /></label>
+          <label className="block"><span className={lbl}>{tx("Art")}</span><select className={inp} value={f.kind} onChange={(e) => set("kind", e.target.value)}>{LOC_KINDS.map(([k, l]) => <option key={k} value={k}>{tx(l)}</option>)}</select></label>
+          <label className="block"><span className={lbl}>{tx("Code (QR-Etikett)")}</span><input className={`${inp} font-mono`} value={f.code} onChange={(e) => set("code", e.target.value)} maxLength={40} /></label>
+          <label className="block"><span className={lbl}>{tx("Reihenfolge (Laufweg)")}</span><input type="number" step="1" className={inp} value={f.sort} onChange={(e) => set("sort", e.target.value)} /></label>
+        </div>
+        {loc && <label className="flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={!!f.active} onChange={(e) => set("active", e.target.checked)} />{tx("aktiv")}</label>}
+        <Msg msg={msg} />
+        <div className="flex flex-wrap justify-end gap-2">
+          {loc && !used && <button type="button" className={`${btn} text-rose-700 hover:bg-rose-50`} onClick={del} disabled={busy}>{tx("Löschen")}</button>}
+          <button type="button" className={btnLight} onClick={onClose}>{tx("Abbrechen")}</button>
+          <button type="submit" className={btnPrimary} disabled={busy}>{busy ? tx("Speichert …") : tx("Speichern")}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+// ---------- Verlauf ----------
+function MovesView({ ctx }) {
+  const { sb, org, d, tree } = ctx;
+  const [rows, setRows] = useState(null);
+  const [itemId, setItemId] = useState("");
+  const [err, setErr] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    let qy = sb.from("inv_moves").select("*").eq("org_id", org.orgId).order("at", { ascending: false }).limit(300);
+    if (itemId) qy = qy.eq("item_id", itemId);
+    qy.then((r) => { if (!alive) return; if (r.error) setErr(errText(r.error)); else { setErr(null); setRows(r.data || []); } });
+    return () => { alive = false; };
+  }, [sb, org.orgId, itemId]);
+  const itemOf = (id) => d.items.find((x) => x.id === id);
+  const KIND = { in: ["Eingang", "text-emerald-700"], out: ["Ausgang", "text-rose-700"], move: ["Umlagern", "text-sky-700"], adjust: ["Korrektur", "text-amber-700"] };
+  const fmtAt = (s) => { const t = new Date(s); return `${dmy(t)} ${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`; };
+  return (
+    <div className="space-y-3">
+      <select className={`${inpBase} w-72`} value={itemId} onChange={(e) => setItemId(e.target.value)} aria-label={tx("Artikel")}>
+        <option value="">{tx("Alle Artikel")}</option>
+        {d.items.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+      </select>
+      {err && <p className="text-sm text-rose-700">{err}</p>}
+      {!rows ? <p className="text-sm text-slate-500">{tx("Lädt …")}</p> : (
+        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+          {rows.map((m) => { const it = itemOf(m.item_id); return (
+            <div key={m.id} className="flex flex-wrap items-center gap-x-3 gap-y-0.5 border-b border-slate-100 px-4 py-2 text-sm last:border-0">
+              <span className="w-32 shrink-0 text-xs text-slate-500">{fmtAt(m.at)}</span>
+              <b className={`w-24 shrink-0 ${KIND[m.kind][1]}`}>{tx(KIND[m.kind][0])}</b>
+              <span className="min-w-0 flex-1"><b>{it ? it.name : "?"}</b> · {m.kind === "adjust" ? `${m.delta > 0 ? "+" : "−"}${fmtQty(it, Math.abs(m.delta))}` : fmtQty(it, m.qty)}
+                {m.lot ? ` · Lot ${m.lot}` : ""}{m.expiry ? ` · ${dmyIso(m.expiry)}` : ""}
+                <span className="block text-xs text-slate-500">{m.from_location_id ? tree.path(m.from_location_id) : ""}{m.from_location_id && m.to_location_id ? " → " : ""}{m.to_location_id ? tree.path(m.to_location_id) : ""}{m.supplier ? ` · ${m.supplier}` : ""}{m.delivery_note ? ` · ${tx("LS")} ${m.delivery_note}` : ""}{m.note ? ` · ${m.note}` : ""}</span></span>
+            </div>); })}
+          {!rows.length && <p className="px-4 py-3 text-sm text-slate-500">{tx("Noch keine Buchungen.")}</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------- Einstellungen ----------
+function SettingsView({ ctx }) {
+  const { org, sb, d, tree, load } = ctx;
+  const [main, setMain] = useState((d.settings && d.settings.main_location_id) || null);
+  const [days, setDays] = useState((d.settings && d.settings.expiry_warn_days) || 30);
+  const [msg, setMsg] = useState(null);
+  async function save() {
+    setMsg(null);
+    const n = Math.round(num(days));
+    if (!(n >= 1 && n <= 365)) return setMsg({ kind: "err", text: tx("Bitte 1 bis 365 Tage eintragen.") });
+    const r = await sb.from("inv_settings").upsert({ org_id: org.orgId, main_location_id: main || null, expiry_warn_days: n, updated_at: new Date().toISOString() }, { onConflict: "org_id" });
+    if (r.error) return setMsg({ kind: "err", text: errText(r.error) });
+    await load(); setMsg({ kind: "ok", text: tx("Gespeichert ✓") });
+  }
+  return (
+    <div className="space-y-4">
+    <section className={`${card} max-w-xl space-y-3`}>
+      <label className="block"><span className={lbl}>{tx("Hauptlager der Firma")}</span><LocSelect tree={tree} value={main} onChange={setMain} empty={tx("– keins –")} />
+        <span className="mt-1 block text-xs text-slate-500">{tx("Wareneingang geht hierhin, wenn beim Artikel kein eigener Hauptlagerplatz steht (z. B. Kontrollen immer in den Labor-Kühlschrank).")}</span></label>
+      <label className="block"><span className={lbl}>{tx("Warnung vor Verfall (Tage vorher)")}</span><input type="number" min="1" max="365" className={`${inpBase} w-28`} value={days} onChange={(e) => setDays(e.target.value)} /></label>
+      <Msg msg={msg} />
+      <button type="button" className={btnPrimary} onClick={save}>{tx("Speichern")}</button>
+    </section>
+    <ScannerAppCard org={org} />
+    </div>
+  );
+}
+
+// ---------- Scanner-App (28.11.2026): eigene Handy-App für alle Mitarbeitenden, neben der Mitarbeiter-App ----------
+const SCAN_STEPS = [
+  "QR-Code mit der Handy-Kamera scannen (oder die Adresse im Browser öffnen).",
+  "iPhone: „Teilen“ → „Zum Home-Bildschirm“. Android: Menü ⋮ → „App installieren“.",
+  "Mit demselben Konto anmelden wie in der Mitarbeiter-App (E-Mail oder Handynummer).",
+];
+function ScannerAppCard({ org }) {
+  const url = typeof window !== "undefined" ? `${window.location.origin}/lager/scan` : "/lager/scan";
+  const [copied, setCopied] = useState(false);
+  async function copy() { try { await navigator.clipboard.writeText(url); setCopied(true); setTimeout(() => setCopied(false), 1800); } catch (e) { window.prompt(tx("Adresse"), url); } }
+  async function print() {
+    const w = window.open("", "_blank");
+    if (!w) { window.alert(tx("Das Druckfenster wurde blockiert. Bitte Pop-ups für diese Seite erlauben.")); return; }
+    const lh = await loadLetterhead(org.supabase, org.orgId);
+    const esc = (v) => String(v == null ? "" : v).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    w.document.open();
+    w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(tx("Scanner-App"))}</title><style>
+      @page{size:A4;margin:16mm}body{margin:0;font:12pt Arial,sans-serif;color:#0f172a;text-align:center}
+      .logo{max-height:22mm;max-width:70mm;margin-bottom:6mm}.fm{color:#475569;font-size:11pt;margin-bottom:10mm}
+      h1{font-size:28pt;margin:0 0 3mm}.sub{font-size:14pt;color:#334155;margin-bottom:10mm}
+      .qr svg{width:95mm;height:95mm}.url{font:700 13pt monospace;margin:4mm 0 12mm;word-break:break-all}
+      ol{text-align:left;max-width:150mm;margin:0 auto;font-size:13pt;line-height:1.5}li{margin-bottom:3mm}
+      </style></head><body>${lh && lh.logo ? `<img class="logo" src="${lh.logo}" alt="">` : ""}${lh && lh.name ? `<div class="fm">${esc(lh.name)}</div>` : ""}
+      <h1>${esc(tx("Scanner-App"))}</h1><div class="sub">${esc(tx("Entnahme und Wareneingang mit dem Handy scannen"))}</div>
+      <div class="qr">${qrSvg(url, 360)}</div><div class="url">${esc(url)}</div>
+      <ol>${SCAN_STEPS.map((t) => `<li>${esc(tx(t))}</li>`).join("")}</ol>
+      <script>window.onload=function(){setTimeout(function(){window.print()},200)}</script></body></html>`);
+    w.document.close();
+  }
+  return (
+    <section className={`${card} max-w-xl`} data-scanner-app>
+      <div className="flex flex-col gap-4 sm:flex-row">
+        <div className="shrink-0 self-center rounded-xl border border-slate-200 bg-white p-2" aria-label={tx("QR-Code der Scanner-App")} dangerouslySetInnerHTML={{ __html: qrSvg(url, 132) }} />
+        <div className="min-w-0 flex-1">
+          <h3 className="flex items-center gap-2 text-base font-semibold text-slate-900"><img src="/icons/scan-192.png" alt="" width="24" height="24" className="rounded-md" />{tx("Scanner-App für Mitarbeitende")}</h3>
+          <p className="mt-1 text-sm text-slate-600">{tx("Eigene App mit eigenem Symbol – jede Person der Firma kann sie neben der Mitarbeiter-App auf dem Handy haben. Ohne Lager-Zugang gibt es keine Scanner-App.")}</p>
+          <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-slate-700">{SCAN_STEPS.map((t) => <li key={t}>{tx(t)}</li>)}</ol>
+          <div className="mt-2 break-all font-mono text-xs text-slate-500">{url}</div>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button type="button" className={btnPrimary} onClick={print}><Printer size={15} />{tx("Aushang drucken")}</button>
+            <button type="button" className={btnLight} onClick={copy}>{copied ? tx("Kopiert ✓") : tx("Adresse kopieren")}</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
