@@ -661,6 +661,7 @@ function BookView({ ctx, preset }) {
   const blank = () => ({ kind: "in", itemId: "", unit: "pack", qty: "", to: null, stockId: "", lot: "", expiry: "", supplier: "", delivery: "", note: "", count: "" });
   const [f, setF] = useState(blank);
   const [q, setQ] = useState("");
+  const [unitF, setUnitF] = useState(""); // Untereinheit: nur deren Artikel in der Auswahl
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(null);
   const it = d.items.find((x) => x.id === f.itemId) || null;
@@ -696,7 +697,7 @@ function BookView({ ctx, preset }) {
   const lotTone = { new: "border-emerald-300 bg-emerald-50 text-emerald-800", same: "border-sky-300 bg-sky-50 text-sky-800", mixed: "border-amber-300 bg-amber-50 text-amber-800" };
   const fefoFirst = it && it.fefo && rows.length > 1 ? rows.find((s) => s.expiry) : null;
   const coldWarn = it && it.cold && ((f.kind === "in" && f.to && !tree.cold(f.to)) || (f.kind === "move" && f.to && !tree.cold(f.to)));
-  const list = d.items.filter((x) => x.active && (!q || `${x.name} ${x.code} ${d.codes.filter((c) => c.item_id === x.id).map((c) => c.code).join(" ")}`.toLowerCase().includes(q.toLowerCase())));
+  const list = d.items.filter((x) => x.active && (x.id === f.itemId || ctx.inUnit(x.id, unitF)) && (!q || `${x.name} ${x.code} ${d.codes.filter((c) => c.item_id === x.id).map((c) => c.code).join(" ")}`.toLowerCase().includes(q.toLowerCase())));
 
   async function save(e) {
     e.preventDefault(); setMsg(null);
@@ -741,15 +742,15 @@ function BookView({ ctx, preset }) {
         {KINDS.map(([k, l]) => <button key={k} type="button" aria-pressed={f.kind === k} onClick={() => setKind(k)} className={`min-h-[40px] rounded-full border px-4 text-sm font-medium ${f.kind === k ? "border-teal-600 bg-teal-600 text-white" : "border-slate-300 bg-white text-slate-700"}`}>{tx(l)}</button>)}
       </div>
       <div>
-        <span className={lbl}>{tx("Artikel")}</span>
-        <div className="grid gap-2 sm:grid-cols-2">
+        <div className="flex flex-wrap items-end justify-between gap-2"><span className={lbl}>{tx("Artikel")}</span><UnitFilter ctx={ctx} value={unitF} onChange={setUnitF} /></div>
+        <div className="mt-1 grid gap-2 sm:grid-cols-2">
           <input className={inp} placeholder={tx("Suchen: Name, Code, Barcode")} value={q} onChange={(e) => { setQ(e.target.value); const v = e.target.value.trim().toUpperCase(); const hit = d.items.find((x) => x.code === v) || d.items.find((x) => d.codes.some((c) => c.item_id === x.id && c.code.toUpperCase() === v)); if (hit) pickItem(hit.id); }} aria-label={tx("Artikel suchen")} />
           <select className={inp} value={f.itemId} onChange={(e) => pickItem(e.target.value)} aria-label={tx("Artikel")}>
             <option value="">{tx("– bitte wählen –")}</option>
             {list.map((x) => <option key={x.id} value={x.id}>{x.name} · {x.code}</option>)}
           </select>
         </div>
-        {it && <p className="mt-1 text-xs text-slate-500">{tx(UNIT_MODES.find((m) => m[0] === it.unit_mode)[1])}{it.unit_mode === "both" ? ` · 1 ${tx(it.pack_name)} = ${it.pack_size} ${tx(it.content_name)}` : ""}{it.track_lot ? ` · Lot` : ""}{it.track_expiry ? ` · ${tx("Verfall")}` : ""}{it.cold ? " · 2–8 °C" : ""}</p>}
+        {it && <p className="mt-1 text-xs text-slate-500">{tx(UNIT_MODES.find((m) => m[0] === it.unit_mode)[1])}{it.unit_mode === "both" ? ` · 1 ${tx(it.pack_name)} = ${it.pack_size} ${tx(it.content_name)}` : ""}{it.track_lot ? ` · Lot` : ""}{it.track_expiry ? ` · ${tx("Verfall")}` : ""}{it.cold ? " · 2–8 °C" : ""}<UnitChips ctx={ctx} itemId={it.id} /></p>}
       </div>
 
       {it && f.kind !== "in" && (
