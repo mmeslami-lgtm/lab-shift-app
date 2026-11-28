@@ -297,7 +297,7 @@ export default function LagerView() {
         <span className="dg-brand-text"><span className="dg-brand-name">Dienstigo</span><span className="dg-brand-org">{org.orgName} · {tx(ROLE_LABEL[org.role] || org.role)}</span></span>
       </div>
       <div className="dg-group">
-        <div className="dg-group-label">{tx("Lagerverwaltung")}</div>
+        <div className="dg-group-label" data-lv-title style={{ fontSize: 19, fontWeight: 750, color: "#18233A", letterSpacing: -0.2, padding: "2px 12px 10px" }}>{tx("Lagerverwaltung")}</div>
         {item(ScanLine, "Scannen", "scan")}
         {item(Boxes, "Bestand", "stock")}
         {item(AlertTriangle, "Warnhinweise", "alerts", alerts.length || null)}
