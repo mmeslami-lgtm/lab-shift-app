@@ -1,6 +1,7 @@
 "use client";
 
-import { rememberArea } from "../lib/homeRoute";
+import { rememberArea, myAreas, AREAS } from "../lib/homeRoute";
+import AreaChoice from "./AreaChoice";
 import React, { useEffect, useState } from "react";
 import { supabase, supabaseConfigured } from "../lib/supabaseClient";
 import { OrgContext } from "../lib/orgContext";
@@ -17,7 +18,7 @@ const PAPER = "#E9EEF8";
 const INK = "#1B2433";
 const MUTED = "#6B7588";
 const PRIMARY = "#243B6B";
-const PRODUCT_LABEL = { lab_planner: "Dienstplaner Labor", generic_planner: "Dienstplaner allgemein", employee_app: "Mitarbeiter-App", time_tracking: "Zeiterfassung", touren: "Touren" };
+const PRODUCT_LABEL = { lab_planner: "Dienstplaner Labor", generic_planner: "Dienstplaner allgemein", employee_app: "Mitarbeiter-App", time_tracking: "Zeiterfassung", touren: "Touren", inventory: "Lagerverwaltung" };
 const ROLE_LABEL = { owner: "Inhaber", supervisor: "Leitung", planner: "Schichtplaner", employee: "Mitarbeitende", office: "Büro" };
 // Planer-Seiten (supervisorOnly): nur diese Rollen. „office“ (Büro, Touren D3a) gehört bewusst NICHT dazu.
 const PLANNER_ROLES = ["owner", "supervisor", "planner"];
@@ -30,12 +31,19 @@ const card = { background: "#fff", borderRadius: 18, padding: 16, marginBottom: 
 //   product        'lab_planner' | 'generic_planner' | 'employee_app', or a list (any one of them is enough)
 //   supervisorOnly only owner/supervisor/planner roles may open it (the planners)
 //   roles          optional list of roles that may open it (e.g. Touren: owner, supervisor, office)
-export default function ProductGate({ product, supervisorOnly = false, roles = null, label, children }) {
+//   phone          login form with „Mit Handynummer anmelden“ (default: only the employee app)
+//   askLeaders     Handy-Apps (28.11.2026): Inhaber, Leitung, Büro und Planer mit mehreren Bereichen werden
+//                  beim Öffnen der App einmal gefragt, wohin sie möchten; Mitarbeitende kommen immer direkt hinein.
+//                  Danach gibt es ctx.switchArea() für den Knopf „Wechseln“.
+const LEADERS = ["owner", "supervisor", "planner", "office"];
+const ASKED = "dg-area-asked";
+export default function ProductGate({ product, supervisorOnly = false, roles = null, label, phone, askLeaders = false, children }) {
   const wanted = Array.isArray(product) ? product : [product];
   const wantedKey = wanted.join(",");
   const [session, setSession] = useState(undefined);
   const [state, setState] = useState({ status: "loading" });
   const [reload, setReload] = useState(0);
+  const [choice, setChoice] = useState(null); // { areas, open } – Auswahl der Bereiche (askLeaders)
 
   useEffect(() => {
     if (!supabaseConfigured) { setSession(null); return; }
@@ -99,13 +107,30 @@ export default function ProductGate({ product, supervisorOnly = false, roles = n
       const fr = await supabase.from("org_features").select("feature, enabled").eq("org_id", ok.org_id);
       const features = fr.error ? [] : (fr.data || []).filter((f) => f.enabled).map((f) => f.feature);
       rememberArea(window.location.pathname); // 25.11.2026: nächste Anmeldung führt wieder hierher
+      let areas = [];
+      if (askLeaders && own.some((m) => LEADERS.includes(m.role))) {
+        areas = await myAreas(supabase, session.user.id);
+        if (cancelled) return;
+        // die App, in der man gerade ist, steht immer mit in der Auswahl (z. B. Inhaber in der Scanner-App)
+        if (AREAS.some((x) => x.href === window.location.pathname) && !areas.includes(window.location.pathname)) areas = [...areas, window.location.pathname];
+        let asked = null;
+        try { asked = window.sessionStorage.getItem(ASKED); } catch (e) { /* ignore */ }
+        if (areas.length > 1 && asked !== session.user.id) setChoice({ areas, open: true });
+        else if (areas.length > 1) setChoice({ areas, open: false });
+      }
       setState({
         status: "ok",
-        ctx: { supabase, session, orgId: ok.org_id, orgName: ok.organizations ? ok.organizations.name : "Firma", role: ok.role, staffId: ok.staff_id, products: enabled(ok.org_id), features, requireApproval, retentionYears, shortNoticeDays, trialUntil, trialOver: !!trialUntil && new Date(trialUntil).getTime() < Date.now(), country: land.country, language: land.language, timezone: land.timezone, currency: land.currency },
+        ctx: { supabase, session, orgId: ok.org_id, orgName: ok.organizations ? ok.organizations.name : "Firma", role: ok.role, staffId: ok.staff_id, products: enabled(ok.org_id), features, requireApproval, retentionYears, shortNoticeDays, trialUntil, trialOver: !!trialUntil && new Date(trialUntil).getTime() < Date.now(), switchArea: areas.length > 1 ? () => { setChoice((c) => ({ ...c, open: true })); } : null, country: land.country, language: land.language, timezone: land.timezone, currency: land.currency },
       });
     })();
     return () => { cancelled = true; };
   }, [session, wantedKey, supervisorOnly, roles ? roles.join(",") : "", reload]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const pick = (href) => {
+    try { window.sessionStorage.setItem(ASKED, session.user.id); } catch (e) { /* ignore */ }
+    if (href === window.location.pathname) { setChoice((c) => ({ ...c, open: false })); window.scrollTo(0, 0); return; }
+    window.location.href = href;
+  };
 
   const what = tx(label) || wanted.map((p) => tx(PRODUCT_LABEL[p] || p)).join(" / ");
 
@@ -117,7 +142,7 @@ export default function ProductGate({ product, supervisorOnly = false, roles = n
     return (
       <div style={shell}><div style={{ maxWidth: 520, margin: "0 auto" }}>
         <h1 style={{ fontSize: 24, fontWeight: 750, letterSpacing: -0.4, margin: "4px 0 14px" }}>{what}</h1>
-        <LoginForm title={tx("Anmelden")} phone={wanted.includes("employee_app")} />
+        <LoginForm title={tx("Anmelden")} phone={phone !== undefined ? phone : wanted.includes("employee_app")} />
       </div></div>
     );
   }
@@ -155,6 +180,9 @@ export default function ProductGate({ product, supervisorOnly = false, roles = n
         </div>
       </div></div>
     );
+  }
+  if (choice && choice.open) {
+    return <div style={shell}><div style={{ maxWidth: 440, margin: "0 auto" }}><AreaChoice areas={choice.areas} onPick={pick} current={typeof window !== "undefined" ? window.location.pathname : null} note={tx("Über „Wechseln“ oben kommen Sie jederzeit hierher zurück.")} /></div></div>;
   }
   return (
     <OrgContext.Provider value={state.ctx}>

@@ -7,7 +7,7 @@ const EmployeeLive = dynamic(() => import("../../components/EmployeeLive"), { ss
 
 export default function Page() {
   return (
-    <ProductGate product="employee_app" label="Meine Schichten">
+    <ProductGate product="employee_app" label="Meine Schichten" askLeaders>
       <EmployeeLive />
     </ProductGate>
   );

@@ -310,6 +310,7 @@ export default function EmployeeLive() {
             <div style={{ fontSize: 13, color: MUTED }}>{org.orgName}</div>
             <div style={{ fontSize: 22, fontWeight: 700, letterSpacing: -0.3 }}>{(people.find((p) => p.id === my) || {}).name || org.session.user.email}</div>
           </div>
+          {org.switchArea && <button onClick={org.switchArea} data-switch-area aria-label={tx("Bereich wechseln")} style={{ border: "1.5px solid #9AAED0", borderRadius: 12, background: "#fff", color: INK, fontSize: 14, fontWeight: 600, padding: "9px 10px", cursor: "pointer", marginRight: 6 }}>⇄</button>}
           <button onClick={() => setSchulung(true)} aria-label={tx("Schulung und Hilfe")} style={{ border: "1.5px solid #9AAED0", borderRadius: 12, background: "#fff", color: INK, fontSize: 14, fontWeight: 600, padding: "9px 12px", cursor: "pointer", marginRight: 6 }}>{tx("🎓 Hilfe")}</button>
           <button onClick={() => sb.auth.signOut()} style={{ border: "1.5px solid #9AAED0", borderRadius: 12, background: "#fff", color: INK, fontSize: 14, fontWeight: 600, padding: "9px 14px", cursor: "pointer" }}>{tx("Abmelden")}</button>
         </div>
