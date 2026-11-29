@@ -146,7 +146,9 @@ function generateSchedule(staffList, year, monthIdx, holidaySet, shiftHours, shi
   const wkOpt = opts.weekend || {};
   const wkCount = (k) => (wkOpt[k] !== undefined && wkOpt[k] !== null && wkOpt[k] !== "" ? Math.max(0, Number(wkOpt[k]) || 0)
     : (k === "F" || k === "S" || restKeys.has(k) || homeKeys.includes(k) || siteKeys.has(k)) ? 1 : 0);
-  const wantFor = (day, k) => ((day.isWeekend || day.isHoliday) ? wkCount(k) : Math.max(1, perShiftCount[k] || 1));
+  const isOncallKey = (k) => homeKeys.includes(k) || siteKeys.has(k);
+  const wantFor = (day, k) => ((day.isWeekend || day.isHoliday) ? wkCount(k)
+    : isOncallKey(k) ? Math.max(0, perShiftCount[k] ?? 1) : Math.max(1, perShiftCount[k] || 1)); // Bereitschaft Mo–Fr may be 0
   // weekly rotation: every person has a place in the cycle Früh → Spät → Nacht, one step per calendar week (Monday)
   const nightKey = restDefs.length ? restDefs[0].key : null;
   const rotOn = opts.rotation === "weekly";
@@ -1923,10 +1925,13 @@ function LabShiftSchedulerInner() {
     if (dayShiftDefs.some((d) => d.key === k && d.frequency === "quota")) return 0;
     return (k === "F" || k === "S" || restRequiringKeys.includes(k) || oncallKind(k)) ? 1 : 0;
   };
+  // people Mo–Fr: at least 1, Bereitschaft also 0 (no Bereitschaft on weekdays)
+  const wdCount = (k) => (oncallKind(k) ? Math.max(0, perShiftCount[k] ?? 1) : Math.max(1, perShiftCount[k] || 1));
   // cell of this planner not needed: weekend/holiday beyond the weekend number, closed day, other half of the day (an entry stays editable)
   const skipGen = (d, st, slotIndex, val) => {
     if (val) return false;
     if ((d.isWeekend || d.isHoliday) && slotIndex >= wkCount(st)) return true;
+    if (!(d.isWeekend || d.isHoliday) && oncallKind(st) && slotIndex >= wdCount(st)) return true;
     return closedSet.has(d.day) || blockedHalf(d.day, st);
   };
   const planOpts = () => (multiOn ? {} : { weekend: Object.fromEntries(dayOrderedKeys.map((k) => [k, wkCount(k)])), rotation, oncall: Object.fromEntries(dayOrderedKeys.filter((k) => oncallKind(k)).map((k) => [k, { kind: oncallKind(k) }])) });
@@ -1968,24 +1973,57 @@ function LabShiftSchedulerInner() {
     setSavedSettingsSig(settingsSig); setSettingsState({ s: "saved", msg: "" });
   }
   const oncallKeys = dayOrderedKeys.filter((k) => oncallKind(k));
+  // Einsatz (29.11.2026): hours someone was called in to work during a Rufbereitschaft zu Hause, per month, person and
+  // Bereitschaft (planner_oncall_hours, script 73) – entered by the planner in „Zusammenfassung pro Mitarbeiter“
+  const [einsatz, setEinsatz] = useState({}); // "staffId|key" -> hours (this month)
+  const [einsatzMsg, setEinsatzMsg] = useState("");
+  useEffect(() => {
+    setEinsatz({});
+    if (!orgCtx) return undefined;
+    let alive = true;
+    (async () => {
+      const r = await orgCtx.supabase.from("planner_oncall_hours").select("staff_id, shift_key, hours").eq("org_id", orgCtx.orgId).eq("year", year).eq("month", monthIdx + 1);
+      if (!alive || r.error || !r.data) return; // table missing (script 73 not run): stays empty
+      setEinsatz(Object.fromEntries(r.data.map((x) => [`${x.staff_id}|${x.shift_key}`, Number(x.hours) || 0])));
+    })();
+    return () => { alive = false; };
+  }, [orgCtx, year, monthIdx]);
+  async function saveEinsatz(staffId, key, raw) {
+    const h = Math.max(0, Math.min(400, Math.round((Number(String(raw).replace(",", ".")) || 0) * 100) / 100));
+    setEinsatz((p) => ({ ...p, [`${staffId}|${key}`]: h }));
+    if (!orgCtx) return;
+    if (!/^[0-9a-f-]{36}$/i.test(String(staffId))) { setEinsatzMsg(tx("Einsatz-Stunden werden gespeichert, sobald die Person in der Datenbank ist („Personen in Datenbank speichern“).")); return; }
+    const sb = orgCtx.supabase;
+    const r = h > 0
+      ? await sb.from("planner_oncall_hours").upsert({ org_id: orgCtx.orgId, staff_id: staffId, year, month: monthIdx + 1, shift_key: key, hours: h }, { onConflict: "org_id,staff_id,year,month,shift_key" })
+      : await sb.from("planner_oncall_hours").delete().eq("org_id", orgCtx.orgId).eq("staff_id", staffId).eq("year", year).eq("month", monthIdx + 1).eq("shift_key", key);
+    setEinsatzMsg(r.error ? (/planner_oncall_hours/.test(r.error.message || "") ? tx("Bitte zuerst Skript 73 in Supabase ausführen.") : r.error.message || String(r.error)) : "");
+  }
   // shifts of the weekly rotation: Früh, Spät (if used), the first night-style shift (only if one is defined)
   const rotCycle = ["F", ...(useLate ? ["S"] : []), ...(restRequiringKeys.length ? [restRequiringKeys[0]] : [])];
   // per person: number of Bereitschaften (🏠 3 · 🛏 1) and the pay: paid hours (% mode) and € (flat mode)
   const oncallSumOf = (id) => {
-    const out = { parts: [], h: 0, eur: 0 };
+    const out = { parts: [], h: 0, eur: 0, home: [], work: 0 };
     if (!schedule) return out;
     oncallKeys.forEach((k) => {
       const n = schedule.days.filter((d) => (d.shifts[k] || []).includes(id)).length;
-      if (!n) return;
       const c = oncallCfg[k] || {};
+      const eh = c.kind === "home" ? (einsatz[`${id}|${k}`] || 0) : 0;
+      if (!n && !eh) return;
       out.parts.push(`${ocIcon(k).trim()} ${n}`);
       if (c.payMode === "flat") out.eur += n * (Number(c.payValue) || 0);
       else out.h += n * (shiftMeta[k] ? shiftMeta[k].hours : 0) * (Number(c.payValue) || 0) / 100;
+      if (c.kind === "home") {
+        out.home.push({ key: k, hours: eh });
+        const wp = c.calloutWorkPct ?? 100, pm = c.calloutPayMode || "pct", pv = c.calloutPayValue ?? 100;
+        out.work += eh * wp / 100; // Einsatz counts as working time
+        if (pm === "flat") out.eur += eh * (Number(pv) || 0); else out.h += eh * (Number(pv) || 0) / 100;
+      }
     });
     return out;
   };
   const ocIcon = (k) => (oncallKind(k) === "home" ? "🏠 " : oncallKind(k) === "site" ? "🛏 " : "");
-  const OC_DEFAULT = { home: { kind: "home", workPct: 0, payMode: "pct", payValue: 12.5 }, site: { kind: "site", workPct: 100, payMode: "pct", payValue: 100 } };
+  const OC_DEFAULT = { home: { kind: "home", workPct: 0, payMode: "pct", payValue: 12.5, calloutWorkPct: 100, calloutPayMode: "pct", calloutPayValue: 100 }, site: { kind: "site", workPct: 100, payMode: "pct", payValue: 100 } };
   const addOncallShift = (kind) => {
     const key = `oc${kind}${Date.now()}`;
     setDayShiftDefs((prev) => [...prev, { key, label: kind === "home" ? tx("Rufbereitschaft") : tx("Bereitschaftsdienst"), time: "16:00-08:00", frequency: "daily", requiresRestAfter: false }]);
@@ -2066,7 +2104,7 @@ function LabShiftSchedulerInner() {
       key: k, label: shiftMeta[k].label, time: shiftMeta[k].time, locationId: shiftMeta[k].locationId || null,
       frequency: def ? def.frequency : "daily", quotaCount: def ? def.quotaCount : null, preferLead: def ? !!def.preferLead : false,
       requiresRestAfter: restRequiringKeys.includes(k), runsOnWeekends: wkCount(k) > 0,
-      ...(multiOn ? {} : { countWeekday: Math.min(20, Math.max(0, perShiftCount[k] || 1)), countWeekend: Math.min(20, wkCount(k)) }),
+      ...(multiOn ? {} : { countWeekday: Math.min(20, wdCount(k)), countWeekend: Math.min(20, wkCount(k)) }),
     };
   });
   const loadStaffFromDb = (rows) => {
@@ -2138,7 +2176,7 @@ function LabShiftSchedulerInner() {
     rows.forEach((r) => { const day = days[Number(String(r.shift_date).slice(8, 10)) - 1]; if (day && day.shifts[r.shift_key]) day.shifts[r.shift_key].push(r.staff_id); });
     if (!multiOn) { // places keep their own numbers of people (place cards)
       const counts = {};
-      keysOrdered.forEach((k) => { counts[k] = 1; days.forEach((dd) => { if (!dd.isWeekend && !dd.isHoliday) counts[k] = Math.max(counts[k], dd.shifts[k].length); }); });
+      keysOrdered.filter((k) => !oncallCfg[k]).forEach((k) => { counts[k] = 1; days.forEach((dd) => { if (!dd.isWeekend && !dd.isHoliday) counts[k] = Math.max(counts[k], dd.shifts[k].length); }); });
       setPerShiftCount((prev) => ({ ...prev, ...counts }));
     }
     const leaveMap = {}; people.forEach((p) => { leaveMap[p.id] = new Set(); });
@@ -2171,7 +2209,7 @@ function LabShiftSchedulerInner() {
     const plan = [];
     dayOrderedKeys.forEach((st) => {
       const px = placeShiftByKey[st]; // Mehrere Standorte: as many columns as the larger number of people (weekday / weekend)
-      const want = px ? Math.max(1, px.count_weekday || 0, px.count_weekend || 0) : Math.max(perShiftCount[st] || 1, wkCount(st));
+      const want = px ? Math.max(1, px.count_weekday || 0, px.count_weekend || 0) : Math.max(1, wdCount(st), wkCount(st));
       const maxSlots = Math.max(want, ...schedule.days.map((d) => (d.shifts[st] || []).length));
       for (let i = 0; i < maxSlots; i++) plan.push({ shiftType: st, slotIndex: i });
     });
@@ -2670,7 +2708,7 @@ function LabShiftSchedulerInner() {
       // people per shift: Mo–Fr number, Sa/So/holiday the weekend number (settings „Besetzung & Regeln“)
       dayOrderedKeys.forEach((k) => {
         if (dayShiftDefs.some((def) => def.key === k && def.frequency === "quota")) return;
-        totalDemandHours += (shiftHours[k] || 0) * (reduced ? wkCount(k) : (perShiftCount[k] || 1));
+        totalDemandHours += (shiftHours[k] || 0) * (reduced ? wkCount(k) : wdCount(k));
       });
     });
     if (!multiOn) dayShiftDefs.forEach((def) => {
@@ -2734,12 +2772,12 @@ function LabShiftSchedulerInner() {
       weekdayShort: [0, 1, 2, 3, 4, 5, 6].map((i) => wdLong(i).slice(0, 2)),
       staff: staffList.map((s) => ({ id: s.id, name: s.name })),
       days: schedule.days.map((d) => ({ ...d, isClosed: closedSet.has(d.day), half: halfMap[d.day] || null, blockedKeys: Object.keys(shiftParts).filter((k) => blockedHalf(d.day, k)),
-        skipKeys: dayOrderedKeys.filter((k) => (multiOn ? wantOn(d, k) === 0 : (d.isWeekend || d.isHoliday) && wkCount(k) === 0)) })), // shift not needed that day
+        skipKeys: dayOrderedKeys.filter((k) => (multiOn ? wantOn(d, k) === 0 : (d.isWeekend || d.isHoliday) ? wkCount(k) === 0 : wdCount(k) === 0)) })), // shift not needed that day
       columns,
       shifts,
       skipKeys: new Set(dayOrderedKeys.filter((k) => !multiOn && wkCount(k) === 0)),
       quotaKeys: new Set(dayShiftDefs.filter((d) => d.frequency === "quota").map((d) => d.key)),
-      wanted: multiOn ? Object.fromEntries(placeShifts.map((x) => [x.key, Math.max(1, x.count_weekday || 0)])) : perShiftCount, // places per shift that are wanted; more people (filled up) is extra, not "unbesetzt"
+      wanted: multiOn ? Object.fromEntries(placeShifts.map((x) => [x.key, Math.max(1, x.count_weekday || 0)])) : Object.fromEntries(dayOrderedKeys.map((k) => [k, Math.max(1, wdCount(k))])), // places per shift that are wanted; more people (filled up) is extra, not "unbesetzt"
       weekendMax: multiOn ? Object.fromEntries(placeShifts.map((x) => [x.key, x.count_weekend || 0])) : Object.fromEntries(dayOrderedKeys.map((k) => [k, wkCount(k)])), // Sa/So/holiday
       matrix: staffDayMatrix,
       covers: new Set(staffList.flatMap((s) => schedule.days.filter((d) => (coverInfo(s.id, d.day, staffDayMatrix[s.id]?.[d.day]) || {}).kind === "rep").map((d) => `${s.id}|${d.day}`))), // red ↺ = eingesprungen (no reason on the board)
@@ -2963,14 +3001,14 @@ function LabShiftSchedulerInner() {
                         {["F", ...dayShiftDefs.filter((d) => d.frequency !== "quota").map((d) => d.key), ...(useLate ? ["S"] : [])].map((st) => (
                           <td key={st}>
                             <input
-                              type="number" min={row === "wd" ? 1 : 0} max={5}
+                              type="number" min={row === "wd" && !oncallKind(st) ? 1 : 0} max={5}
                               data-count={`${row}-${st}`}
                               aria-label={`${shiftMeta[st].label} ${rl}`}
-                              value={row === "wd" ? (perShiftCount[st] || 1) : wkCount(st)}
+                              value={row === "wd" ? wdCount(st) : wkCount(st)}
                               onChange={(e) => (row === "wd"
-                                ? setPerShiftCount((p) => ({ ...p, [st]: Math.max(1, Math.min(5, parseInt(e.target.value) || 1)) }))
+                                ? setPerShiftCount((p) => ({ ...p, [st]: oncallKind(st) ? Math.max(0, Math.min(5, parseInt(e.target.value) || 0)) : Math.max(1, Math.min(5, parseInt(e.target.value) || 1)) }))
                                 : setWeekendCount((p) => ({ ...p, [st]: Math.max(0, Math.min(5, parseInt(e.target.value) || 0)) })))}
-                              className={`w-14 border rounded-lg px-1 py-1.5 text-sm text-center focus:outline-none focus:ring-2 focus:ring-teal-500 ${row === "we" && wkCount(st) === 0 ? "border-slate-200 bg-slate-50 text-slate-400" : "border-slate-300"}`}
+                              className={`w-14 border rounded-lg px-1 py-1.5 text-sm text-center focus:outline-none focus:ring-2 focus:ring-teal-500 ${(row === "we" ? wkCount(st) : wdCount(st)) === 0 ? "border-slate-200 bg-slate-50 text-slate-400" : "border-slate-300"}`}
                             />
                           </td>
                         ))}
@@ -3150,6 +3188,25 @@ function LabShiftSchedulerInner() {
                           <span className="text-slate-400">{c.payMode === "pct" ? tx("% → {0} bezahlte Std. je Dienst", dec((raw * (c.payValue || 0) / 100).toFixed(2))) : tx("€ je Dienst")}</span>
                         </label>
                       </div>
+                      {c.kind === "home" && (
+                        <div className="mt-2 pt-2 border-t border-sky-100" data-callout>
+                          <div className="text-[11px] font-medium text-slate-700">{tx("Einsatz – zur Arbeit gerufen")}</div>
+                          <div className="mt-1 grid sm:grid-cols-2 gap-2 text-xs">
+                            <label className="flex items-center gap-1.5 text-slate-600">{tx("Zählt als Arbeitszeit")}
+                              <input type="number" min={0} max={100} value={c.calloutWorkPct ?? 100} onChange={(e) => setC({ calloutWorkPct: Math.max(0, Math.min(100, parseInt(e.target.value) || 0)) })} className="w-16 border border-slate-300 rounded-lg px-1.5 py-1 text-center" data-callout-workpct />%
+                            </label>
+                            <label className="flex flex-wrap items-center gap-1.5 text-slate-600">{tx("Vergütung")}
+                              <select value={c.calloutPayMode || "pct"} onChange={(e) => setC({ calloutPayMode: e.target.value })} className="border border-slate-300 rounded-lg px-1.5 py-1" data-callout-paymode>
+                                <option value="pct">{tx("% der Einsatzstunden")}</option>
+                                <option value="flat">{tx("€ je Einsatzstunde")}</option>
+                              </select>
+                              <input type="number" min={0} step={c.calloutPayMode === "flat" ? 0.5 : 5} value={c.calloutPayValue ?? 100} onChange={(e) => setC({ calloutPayValue: Math.max(0, Number(e.target.value) || 0) })} className="w-20 border border-slate-300 rounded-lg px-1.5 py-1 text-center" data-callout-payvalue />
+                              <span className="text-slate-400">{(c.calloutPayMode || "pct") === "pct" ? tx("% (z. B. 125 = mit 25 % Zuschlag)") : tx("€ je Std.")}</span>
+                            </label>
+                          </div>
+                          <p className="text-[11px] text-slate-400 mt-1">{tx("Die Stunden im Einsatz tragen Sie nach dem Monat unten in der „Zusammenfassung pro Mitarbeiter“ ein.")}</p>
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -3857,6 +3914,7 @@ function LabShiftSchedulerInner() {
             {/* Per-staff summary */}
             <section className="bg-white border border-slate-200 rounded-2xl shadow-sm p-4">
               <h2 className="text-sm font-semibold text-slate-700 mb-3">{tx("Zusammenfassung pro Mitarbeiter")}</h2>
+              {einsatzMsg && <p className="text-[11px] text-rose-700 mb-2">{einsatzMsg}</p>}
               <div className="overflow-x-auto">
                 <table className="w-full text-xs">
                   <thead>
@@ -3895,7 +3953,17 @@ function LabShiftSchedulerInner() {
                           <td className={`px-2 py-2 font-mono ${sunBad ? "text-amber-700 font-semibold" : ""}`}>{schedule.sunCount[s.id] || 0}</td>
                           {oncallKeys.length > 0 && (() => { const o = oncallSumOf(s.id); return (
                             <td className="px-2 py-2 whitespace-nowrap" data-oncall-sum>
-                              {o.parts.length ? <><span className="font-mono">{o.parts.join(" · ")}</span><div className="text-[10px] text-slate-500">{[o.h > 0 ? tx("{0} Std.", dec(o.h.toFixed(1))) : null, o.eur > 0 ? `${dec(o.eur.toFixed(2))} €` : null].filter(Boolean).join(" + ") || "—"}</div></> : <span className="text-slate-300">—</span>}
+                              {o.parts.length ? <><span className="font-mono">{o.parts.join(" · ")}</span>
+                                {o.home.map((x) => (
+                                  <label key={x.key} className="mt-1 flex items-center gap-1 text-[10px] text-slate-600" title={tx("Stunden, in denen die Person während „{0}“ zur Arbeit gerufen wurde", shiftMeta[x.key] ? shiftMeta[x.key].label : x.key)}>
+                                    {tx("Einsatz")}{o.home.length > 1 ? ` ${shiftMeta[x.key] ? shiftMeta[x.key].label : ""}` : ""}
+                                    <input key={`${x.key}-${x.hours}`} type="text" inputMode="decimal" defaultValue={x.hours ? dec(String(x.hours)) : ""} placeholder="0" onBlur={(e) => saveEinsatz(s.id, x.key, e.target.value)}
+                                      className="w-12 border border-slate-300 rounded px-1 py-0.5 text-center font-mono" data-einsatz={x.key} />{tx(" Std.")}
+                                  </label>
+                                ))}
+                                <div className="text-[10px] text-slate-500 mt-0.5">{tx("Vergütung")}: {[o.h > 0 ? tx("{0} Std.", dec(o.h.toFixed(1))) : null, o.eur > 0 ? `${dec(o.eur.toFixed(2))} €` : null].filter(Boolean).join(" + ") || "—"}</div>
+                                {o.work > 0 && <div className="text-[10px] text-teal-700">{tx("+{0} Std. Arbeitszeit (Einsatz)", dec(o.work.toFixed(1)))}</div>}
+                              </> : <span className="text-slate-300">—</span>}
                             </td>); })()}
                           <td className="px-2 py-2">
                             {s.email ? (
