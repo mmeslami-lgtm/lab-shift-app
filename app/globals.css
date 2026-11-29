@@ -32,7 +32,7 @@ html, body { background: var(--dg-page); }
 
 /* ---- Rahmen: Menü links, Inhalt rechts ---- */
 .dg-shell { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 20px; max-width: 1560px; margin: 0 auto; padding: 16px; }
-.dg-side { flex: 1 1 248px; max-width: 272px; position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto; }
+.dg-side { flex: 1 1 248px; max-width: 272px; position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto; z-index: 30; } /* 29.11.2026: sticky = eigener Stapel; Dialoge aus dem Menü (z. B. Anwesenheit) liegen sonst unter sticky Tabellenköpfen */
 .dg-main { flex: 999 1 640px; min-width: 0; display: flex; flex-direction: column; gap: 20px; padding: 6px 0 40px; }
 
 .dg-nav { background: var(--dg-surface); border: 1px solid var(--dg-line); border-radius: 20px; padding: 16px 10px; display: flex; flex-direction: column; gap: 16px; box-shadow: 0 10px 30px -20px rgba(27, 36, 51, 0.45); font-size: 14px; }
