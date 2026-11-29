@@ -865,6 +865,10 @@ function parseTimeRange(timeRange) {
   const endMin = parseInt(m[3], 10) * 60 + parseInt(m[4] || "0", 10);
   return { startMin, endMin };
 }
+// Bereitschaft: the whole time span, no 30-minute break deducted
+function oncallSpanHours(timeRange) {
+  return parseTimeRange(timeRange) ? computeShiftHours(timeRange) + 0.5 : computeShiftHours(timeRange);
+}
 function computeShiftHours(timeRange) {
   const t = parseTimeRange(timeRange);
   if (!t) return 8;
@@ -1829,13 +1833,13 @@ function LabShiftSchedulerInner() {
     });
     dayShiftDefs.forEach((def, i) => {
       meta[def.key] = {
-        label: def.label, time: def.time, hours: computeShiftHours(def.time),
+        label: def.label, time: def.time, hours: oncallCfg[def.key] && def.frequency !== "quota" ? oncallSpanHours(def.time) : computeShiftHours(def.time),
         frequency: def.frequency, quotaCount: def.quotaCount, preferLead: def.preferLead, requiresRestAfter: def.requiresRestAfter,
         ...SHIFT_COLOR_PALETTE[(i + 2) % SHIFT_COLOR_PALETTE.length],
       };
     });
     return meta;
-  }, [specialShifts, dayShiftDefs, multiOn, placeShifts, locations, locById]);
+  }, [specialShifts, dayShiftDefs, multiOn, placeShifts, locations, locById, oncallCfg]);
   // which part of a half day each shift belongs to: manual choice, else start before 12:00 = morning
   const shiftParts = useMemo(() => {
     const parts = {};
@@ -2149,7 +2153,7 @@ function LabShiftSchedulerInner() {
     // paid hours per shift kind: time span minus the 30 minute break (same rule as the planner)
     const toMin = (t) => { const [a, b] = String(t).split(":"); return (+a || 0) * 60 + (+b || 0); };
     const hoursByKey = {};
-    if (restore) defs.forEach((d) => { const s = toMin(d.start_time); let e = toMin(d.end_time); if (e <= s) e += 1440; hoursByKey[d.key] = Math.max(0, (e - s - 30) / 60); });
+    if (restore) defs.forEach((d) => { const s = toMin(d.start_time); let e = toMin(d.end_time); if (e <= s) e += 1440; const oc = oncallCfg[d.key]; hoursByKey[d.key] = Math.max(0, (e - s - (oc ? 0 : 30)) / 60) * (oc ? Math.max(0, Math.min(100, Number(oc.workPct) || 0)) / 100 : 1); });
     const useHours = restore ? hoursByKey : shiftHours;
     if (restore) {
       const specialOf = (k, prev) => { const d = defs.find((x) => x.key === k); return d ? { ...prev, label: d.label, time: `${hh(d.start_time)}-${hh(d.end_time)}` } : prev; };
@@ -3112,7 +3116,7 @@ function LabShiftSchedulerInner() {
                           <input type="checkbox" checked={!!def.preferLead} onChange={(e) => setDayShiftDefs((prev) => prev.map((d, i) => (i === idx ? { ...d, preferLead: e.target.checked } : d)))} />{tx("Leitung")}</label>
                       </div>
                     ) : (
-                      <span className="text-[11px] text-slate-400 font-mono">{computeShiftHours(def.time).toFixed(1)}{tx(" Std.")}</span>
+                      <span className="text-[11px] text-slate-400 font-mono">{(oncallKind(def.key) ? oncallSpanHours(def.time) : computeShiftHours(def.time)).toFixed(1)}{tx(" Std.")}</span>
                     )}
                     <button onClick={() => setDayShiftDefs((prev) => prev.filter((_, i) => i !== idx))} className="justify-self-end text-slate-400 hover:text-rose-600 p-1.5 rounded-lg hover:bg-rose-50" aria-label={tx("Entfernen")}>
                       <Trash2 size={15} />
@@ -3166,12 +3170,22 @@ function LabShiftSchedulerInner() {
                 {dayShiftDefs.filter((d) => oncallKind(d.key)).map((def) => {
                   const c = oncallCfg[def.key];
                   const setC = (patch) => setOncallCfg((p) => ({ ...p, [def.key]: { ...p[def.key], ...patch } }));
-                  const raw = computeShiftHours(def.time);
+                  const raw = oncallSpanHours(def.time);
                   return (
                     <div key={def.key} data-oncall={def.key} className={`rounded-xl border p-2.5 ${c.kind === "home" ? "border-sky-200 bg-sky-50/50" : "border-violet-200 bg-violet-50/50"}`}>
-                      <div className="flex flex-wrap items-baseline gap-x-2 text-sm">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
                         <span className="font-medium text-slate-800">{ocIcon(def.key)}{def.label}</span>
-                        <span className="text-[11px] text-slate-500 font-mono">{def.time} · {dec(raw.toFixed(1))}{tx(" Std.")}</span>
+                        {(() => { // Von / Bis (same field as under „Schichtzeiten“); end before start = until the next morning
+                          const [a0, b0] = String(def.time || "").split("-").map((x) => x.trim());
+                          const setT = (a1, b1) => setDayShiftDefs((prev) => prev.map((d) => (d.key === def.key ? { ...d, time: `${a1 || "00:00"}-${b1 || "00:00"}` } : d)));
+                          return (
+                            <span className="inline-flex items-center gap-1 text-xs text-slate-600" data-oncall-time>
+                              {tx("von")}<input type="time" value={a0 || ""} onChange={(e) => setT(e.target.value, b0)} className="border border-slate-300 rounded-lg px-1.5 py-0.5 font-mono" data-oc-from />
+                              {tx("bis")}<input type="time" value={b0 || ""} onChange={(e) => setT(a0, e.target.value)} className="border border-slate-300 rounded-lg px-1.5 py-0.5 font-mono" data-oc-to />
+                              <span className="text-[11px] text-slate-400 font-mono">= {dec(raw.toFixed(1))}{tx(" Std.")}{parseTimeRange(def.time) && parseTimeRange(def.time).endMin <= parseTimeRange(def.time).startMin ? tx(" (bis zum nächsten Tag)") : ""}</span>
+                            </span>
+                          );
+                        })()}
                         <span className="text-[11px] text-slate-500">{c.kind === "home" ? tx("zu Hause, erreichbar – darf zusätzlich zu einer Schicht am selben Tag sein") : tx("vor Ort im Ruheraum – wie eine eigene Schicht, am nächsten Morgen kein Frühdienst")}</span>
                       </div>
                       <div className="mt-2 grid sm:grid-cols-2 gap-2 text-xs">
