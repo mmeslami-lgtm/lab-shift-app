@@ -21,7 +21,7 @@ function isoWeek(y, m, d) {
 // rows: [{ key, label, time, solid (hex ohne #), slots: [slotIndex, …] }]
 // cell(dayIndex, key, slotIndex) → { skip, val, options, onChange, ring, notes: [node], empty }
 // nameOf(id) → Name; absent(dayNum) → [Text]; flags(d) → [kurzer Hinweis]; mark(d) → true = hervorheben (z. B. Krankmeldung)
-export default function WeekBoard({ days, year, monthIdx, rows, cell, nameOf, absent, flags, mark }) {
+export default function WeekBoard({ days, year, monthIdx, rows, cell, nameOf, absent, available, flags, mark }) {
   // Wochen (Mo–So) innerhalb des Monats
   const weeks = useMemo(() => {
     const out = [];
@@ -124,10 +124,30 @@ export default function WeekBoard({ days, year, monthIdx, rows, cell, nameOf, ab
                 })}
               </tr>
             ))}
+            {available && (
+              <tr data-week-free>
+                <th className="sticky left-0 z-10 border-r border-t-2 border-slate-200 border-t-emerald-300 bg-emerald-50 px-2 py-1.5 text-left align-top">
+                  <div className="pl-1.5 text-[12px] font-semibold text-emerald-800">{tx("Verfügbar")}</div>
+                  <div className="pl-1.5 text-[10px] font-normal text-emerald-700">{tx("frei, nicht krank, kein Urlaub")}</div>
+                </th>
+                {w.list.map(({ d, di }) => {
+                  const a = available(di) || [];
+                  return (
+                    <td key={d.day} className="border-r border-t-2 border-slate-200 border-t-emerald-300 bg-emerald-50/40 px-1.5 py-1.5 align-top last:border-r-0">
+                      {!a.length ? <span className="text-[10px] text-slate-400">{tx("niemand")}</span> : (
+                        <div className="space-y-1">
+                          {a.map((p) => <span key={p.id} className="block w-full rounded-md border border-emerald-300 bg-white px-1.5 py-0.5 text-[11px] font-semibold leading-tight text-emerald-800" title={p.note ? tx("Stunden diesen Monat: {0}", p.note) : ""}><span className="block truncate">{p.name}</span>{p.note && <span className="block text-[9.5px] font-normal text-emerald-600">{p.note}</span>}</span>)}
+                        </div>
+                      )}
+                    </td>
+                  );
+                })}
+              </tr>
+            )}
           </tbody>
         </table>
       </div>
-      <p className="mt-2 text-[11px] text-slate-500">{tx("Tipp: Karte antippen, um jemand anderen einzutragen oder den Platz zu leeren.")}</p>
+      <p className="mt-2 text-[11px] text-slate-500">{tx("Tipp: Karte antippen, um jemand anderen einzutragen oder den Platz zu leeren. Oben in der Liste stehen die Verfügbaren.")}</p>
     </div>
   );
 }

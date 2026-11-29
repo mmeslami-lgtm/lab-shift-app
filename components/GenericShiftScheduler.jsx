@@ -84,6 +84,9 @@ function contractMonthTarget(s, total, leaveMap) {
 // rest between the shifts of two days (replaces „kein Frühdienst nach Spätdienst“, which needs the fixed keys F/S),
 // and a shift at a place the person is not in the team of. times: key -> { s, e } minutes; inTeam(key, id, day).
 const multiCtx = { on: false, times: {}, inTeam: null };
+// Dienstplan Allgemein, Bereitschaft (29 Nov 2026): keys of „Rufbereitschaft (zu Hause)“ – may come on top of a normal
+// shift of that day, do not count as a working day (6-in-a-row rule) and not for the 2-Samstage/Sonntage rule
+const oncallCtx = { home: new Set() };
 const MIN_REST_MIN = 11 * 60;
 const FULLTIME_MONTHLY_CEILING = 190; // full-time: never planned above this
 // Cycled through for any shift column (built-in or custom) so everything gets a distinct,
@@ -113,7 +116,10 @@ function daysInMonth(year, monthIdx) {
 // now ANY shift (named whatever the supervisor wants) can be flagged this way, there can be
 // zero, one, or several such shifts, and the 2-4 day block + mandatory 2-day rest + cooldown +
 // Sat/Sun continuity logic runs independently for each one that's flagged.
-function generateSchedule(staffList, year, monthIdx, holidaySet, shiftHours, shiftLabels, dayShiftDefs, perShiftCount, leaveMap, carryOver, wishes, closedSet, openCount, lateOn, half) {
+function generateSchedule(staffList, year, monthIdx, holidaySet, shiftHours, shiftLabels, dayShiftDefs, perShiftCount, leaveMap, carryOver, wishes, closedSet, openCount, lateOn, half, opts) {
+  // opts (29 Nov 2026, settings „Besetzung & Regeln“): weekend = { key: people on Sa/So/holiday } (0 = not on those days),
+  // rotation "weekly" = Früh → Spät → Nacht week by week, oncall = { key: { kind: "home" | "site" } }
+  opts = opts || {};
   // half days: half.days = { 17: "am" } (open only in the morning) / "pm"; half.parts = { F: "am", M: "pm" }
   const halfDays = (half && half.days) || {};
   const halfParts = (half && half.parts) || {};
@@ -126,11 +132,33 @@ function generateSchedule(staffList, year, monthIdx, holidaySet, shiftHours, shi
   dayShiftDefs = dayShiftDefs || [];
   const total = daysInMonth(year, monthIdx);
 
-  const restDefs = dayShiftDefs.filter((d) => d.requiresRestAfter && d.frequency !== "quota");
+  const oncallOf = opts.oncall || {};
+  const homeKeys = dayShiftDefs.filter((d) => oncallOf[d.key] && oncallOf[d.key].kind === "home" && d.frequency !== "quota").map((d) => d.key);
+  const siteKeys = new Set(dayShiftDefs.filter((d) => oncallOf[d.key] && oncallOf[d.key].kind === "site" && d.frequency !== "quota").map((d) => d.key));
+  const restDefs = dayShiftDefs.filter((d) => d.requiresRestAfter && d.frequency !== "quota" && !oncallOf[d.key]);
   const restKeys = new Set(restDefs.map((d) => d.key));
-  const dailyKeys = dayShiftDefs.filter((d) => d.frequency !== "quota" && !d.requiresRestAfter).map((d) => d.key);
+  const dailyKeys = dayShiftDefs.filter((d) => d.frequency !== "quota" && !restKeys.has(d.key) && !homeKeys.includes(d.key)).map((d) => d.key);
   const quotaDefs = dayShiftDefs.filter((d) => d.frequency === "quota");
   const allKeys = ["F", ...dayShiftDefs.map((d) => d.key), "S"];
+  const workKeys = allKeys.filter((k) => !homeKeys.includes(k)); // „zu Hause“ is not a working day
+  // people per shift on Sa/So/holiday: setting, else as before (Früh/Spät/night-style 1, other daily shifts 0, Bereitschaft 1)
+  const wkOpt = opts.weekend || {};
+  const wkCount = (k) => (wkOpt[k] !== undefined && wkOpt[k] !== null && wkOpt[k] !== "" ? Math.max(0, Number(wkOpt[k]) || 0)
+    : (k === "F" || k === "S" || restKeys.has(k) || homeKeys.includes(k) || siteKeys.has(k)) ? 1 : 0);
+  const wantFor = (day, k) => ((day.isWeekend || day.isHoliday) ? wkCount(k) : Math.max(1, perShiftCount[k] || 1));
+  // weekly rotation: every person has a place in the cycle Früh → Spät → Nacht, one step per calendar week (Monday)
+  const nightKey = restDefs.length ? restDefs[0].key : null;
+  const rotOn = opts.rotation === "weekly";
+  const cycleOf = (s) => ["F", ...(lateOn === false ? [] : ["S"]), ...(nightKey && !s.nightExempt ? [nightKey] : [])];
+  const weekNo = (dayNum) => Math.floor((Date.UTC(year, monthIdx, dayNum) / 86400000 + 3) / 7); // weeks since 1970 (Monday start)
+  const rotIdx = {}; staffList.forEach((s, i) => { rotIdx[s.id] = i; });
+  const rotPref = (id, dayNum) => {
+    if (!rotOn) return null;
+    const s = staffList.find((x) => x.id === id); if (!s) return null;
+    const c = cycleOf(s); if (c.length < 2) return null;
+    return c[(rotIdx[id] + weekNo(dayNum)) % c.length];
+  };
+  const rotScore = (id, dayNum, key) => { const p = rotPref(id, dayNum); if (!p) return 0; return p === key ? -1 : 1; };
 
   const days = [];
   for (let d = 1; d <= total; d++) {
@@ -165,12 +193,12 @@ function generateSchedule(staffList, year, monthIdx, holidaySet, shiftHours, shi
   const validWishes = [];
   let droppedWishCount = 0;
   wishes.forEach((w) => {
-    if (!ids.includes(w.staffId) || !shiftHours[w.shiftType] || w.day < 1 || w.day > total) return;
+    if (!ids.includes(w.staffId) || shiftHours[w.shiftType] === undefined || w.day < 1 || w.day > total) return;
     if (isOnLeave(w.staffId, w.day)) { droppedWishCount++; return; }
     if (closedSet.has(w.day)) { droppedWishCount++; return; } // company closed that day
     if (blockedOn(w.day, w.shiftType)) { droppedWishCount++; return; } // half day: this shift does not take place
     const wDay = days[w.day - 1];
-    if (wDay && (wDay.isHoliday || wDay.isWeekend) && dailyKeys.includes(w.shiftType)) { droppedWishCount++; return; }
+    if (wDay && (wDay.isHoliday || wDay.isWeekend) && !quotaDefs.some((q) => q.key === w.shiftType) && wkCount(w.shiftType) === 0) { droppedWishCount++; return; }
     validWishes.push(w);
   });
   if (droppedWishCount > 0) notes.push(tx("{0} Schichtwunsch/-wünsche wurden wegen Urlaub/Krankheit oder Feiertagsregel ignoriert", droppedWishCount));
@@ -178,7 +206,7 @@ function generateSchedule(staffList, year, monthIdx, holidaySet, shiftHours, shi
   const nonRestWishes = validWishes.filter((w) => !restKeys.has(w.shiftType));
   nonRestWishes.forEach((w) => {
     const day = days[w.day - 1];
-    const desired = Math.max(1, perShiftCount[w.shiftType] || 1);
+    const desired = Math.max(1, wantFor(day, w.shiftType));
     if (day.shifts[w.shiftType].includes(w.staffId)) return;
     if (day.shifts[w.shiftType].length >= desired) {
       notes.push(tx("Tag {0}: Wunsch von {1} für {2} konnte nicht berücksichtigt werden (Schicht bereits voll)", w.day, nameOf(w.staffId), labelOf(w.shiftType)));
@@ -212,7 +240,7 @@ function generateSchedule(staffList, year, monthIdx, holidaySet, shiftHours, shi
       if (!restWishesByStaff[w.staffId].includes(w.day)) restWishesByStaff[w.staffId].push(w.day);
     });
 
-    const needed = Math.max(1, perShiftCount[RKEY] || 1);
+    const needed = Math.max(1, perShiftCount[RKEY] || 1, wkCount(RKEY));
     const of_ = Array.from({ length: total }, () => []);
     const usedToday = Array.from({ length: total }, () => new Set());
     let pool = staffList.filter((s) => !s.nightExempt).map((s) => s.id);
@@ -222,7 +250,7 @@ function generateSchedule(staffList, year, monthIdx, holidaySet, shiftHours, shi
       const day = days[dIdx];
       if (day.isClosed) return 0; // company closed: nobody
       if (blockedOn(day.day, RKEY)) return 0; // half day: this shift does not take place
-      return (day.isWeekend || day.isHoliday) ? 1 : needed;
+      return (day.isWeekend || day.isHoliday) ? wkCount(RKEY) : Math.max(1, perShiftCount[RKEY] || 1);
     }
 
     // Monatswechsel: a block of this shift running at the end of last month continues (at most 4 in a row in total),
@@ -338,7 +366,7 @@ function generateSchedule(staffList, year, monthIdx, holidaySet, shiftHours, shi
             const t = targetOf[c] > 0 ? targetOf[c] : 1;
             const expectedByNow = t * ((dayIdx + 1) / total);
             const pace = (cnt - (shareOf[c] || 0) * ((dayIdx + 1) / total)) / Math.max(1, shareOf[c] || 0); // behind on this shift = negative
-            const score = pace * 2 + (hours[c] - expectedByNow) / t + Math.random() * 0.01;
+            const score = pace * 2 + (hours[c] - expectedByNow) / t + rotScore(c, dayIdx + 1, RKEY) * 1.5 + Math.random() * 0.01;
             if (len >= 2 && score < bestScore) { best = c; bestFeasibleLen = len; bestScore = score; }
             if (score < fallbackScore) { fallback = c; fallbackFeasibleLen = len; fallbackScore = score; }
           }
@@ -428,7 +456,7 @@ function generateSchedule(staffList, year, monthIdx, holidaySet, shiftHours, shi
   const weekendExemptSet = new Set(staffList.filter((s) => s.weekendExempt).map((s) => s.id));
   const teamLeadSet = new Set(staffList.filter((s) => s.isTeamLead).map((s) => s.id));
 
-  function pickBest(pool, day) {
+  function pickBest(pool, day, shiftType) {
     if (pool.length === 0) return null;
     const scored = pool.map((id) => {
       const t = targetOf[id] > 0 ? targetOf[id] : 1;
@@ -439,6 +467,7 @@ function generateSchedule(staffList, year, monthIdx, holidaySet, shiftHours, shi
       score += (consecutiveWorkDays[id] || 0) * 0.05;
       if (fullTimeSet.has(id)) score += (shiftCount[id] || 0) * 0.01;
       score += Math.random() * 0.01;
+      if (shiftType) score += rotScore(id, day.day, shiftType) * 0.6; // weekly rotation: this week's shift of the person first
       if (!weekendExemptSet.has(id)) {
         const satNeed = 2 + (carry.satDeficit || 0);
         const sunNeed = 2 + (carry.sunDeficit || 0);
@@ -497,10 +526,11 @@ function generateSchedule(staffList, year, monthIdx, holidaySet, shiftHours, shi
 
   for (let d = 0; d < total; d++) {
     const day = days[d];
-    const todayAssigned = new Set(allKeys.flatMap((k) => day.shifts[k]));
+    const todayAssigned = new Set(workKeys.flatMap((k) => day.shifts[k]));
     const prevDay = d > 0 ? days[d - 1] : null;
-    const prevDayS = prevDay ? new Set(prevDay.shifts.S || []) : new Set((tail.length && tail[tail.length - 1].shifts.S) || []); // day 1: Spätdienst of last month
-    const neededShifts = (day.isClosed ? [] : (day.isHoliday || day.isWeekend) ? ["F", ...lateKeys] : ["F", ...dailyKeys, ...lateKeys]).filter((k) => !blockedOn(day.day, k));
+    const prevSrc = prevDay ? prevDay.shifts : ((tail.length && tail[tail.length - 1].shifts) || {});
+    const prevDayS = new Set([...(prevSrc.S || []), ...[...siteKeys].flatMap((k) => prevSrc[k] || [])]); // day 1: last month; Bereitschaft vor Ort = like Spätdienst (no Frühdienst next morning)
+    const neededShifts = (day.isClosed ? [] : ["F", ...dailyKeys, ...lateKeys]).filter((k) => !blockedOn(day.day, k) && wantFor(day, k) > 0);
     if (day.weekday === 6) weekendPairPick = {};
 
     quotaDefs.forEach((qd) => {
@@ -522,7 +552,7 @@ function generateSchedule(staffList, year, monthIdx, holidaySet, shiftHours, shi
     });
 
     for (const shiftType of neededShifts) {
-      const desired = (day.isWeekend || day.isHoliday) ? 1 : Math.max(1, perShiftCount[shiftType] || 1);
+      const desired = wantFor(day, shiftType);
       const minRequired = 1;
       let filled = day.shifts[shiftType].length;
 
@@ -580,7 +610,7 @@ function generateSchedule(staffList, year, monthIdx, holidaySet, shiftHours, shi
           const sunOk = pool.filter((id) => !isOnLeave(id, sun.day) && !forcedRest[id].has(d + 1) && (consecutiveWorkDays[id] || 0) + 1 < MAX_CONSECUTIVE_WORKDAYS && !allKeys.some((k) => (sun.shifts[k] || []).includes(id)) && hours[id] + 2 * shiftHours[shiftType] <= hardCapFor(id));
           if (sunOk.length > 0) pool = sunOk;
         }
-        const chosen = pickBest(pool, day);
+        const chosen = pickBest(pool, day, shiftType);
         if (relaxedNote) warnings.push(tx("Tag {0} ({1}): {2}", d + 1, labelOf(shiftType), relaxedNote));
         day.shifts[shiftType].push(chosen);
         todayAssigned.add(chosen);
@@ -600,8 +630,28 @@ function generateSchedule(staffList, year, monthIdx, holidaySet, shiftHours, shi
       }
     }
 
+    // ---- Rufbereitschaft (zu Hause): on top of the shifts of the day, fair by number of Bereitschaften ----
+    homeKeys.forEach((hk) => {
+      if (day.isClosed || blockedOn(day.day, hk)) return;
+      const want = wantFor(day, hk);
+      const nightToday = new Set([...restKeys].flatMap((k) => day.shifts[k] || []));
+      const nightPrev = new Set(prevDay ? [...restKeys].flatMap((k) => prevDay.shifts[k] || []) : []);
+      while (day.shifts[hk].length < want) {
+        let pool = ids.filter((id) => !day.shifts[hk].includes(id) && !isOnLeave(id, day.day) && !forcedRest[id].has(d) && !nightToday.has(id) && !nightPrev.has(id)
+          && !(day.isWeekend && weekendExemptSet.has(id)) && !miniSet.has(id));
+        if (!pool.length) pool = ids.filter((id) => !day.shifts[hk].includes(id) && !isOnLeave(id, day.day) && !forcedRest[id].has(d) && !nightToday.has(id) && !nightPrev.has(id));
+        if (!pool.length) { notes.push(tx("Tag {0}: {1} konnte nicht besetzt werden", d + 1, labelOf(hk))); break; }
+        const cnt = (id) => days.slice(0, d).filter((x) => (x.shifts[hk] || []).includes(id)).length;
+        const satPick = day.weekday === 0 && d > 0 && days[d - 1].weekday === 6 ? (days[d - 1].shifts[hk] || []).find((id) => pool.includes(id)) : null; // weekend stays together
+        pool.sort((a, b) => (cnt(a) - cnt(b)) || ((hours[a] / (targetOf[a] || 1)) - (hours[b] / (targetOf[b] || 1))) || (Math.random() - 0.5));
+        const chosen = satPick || pool[0];
+        day.shifts[hk].push(chosen);
+        hours[chosen] += shiftHours[hk] || 0;
+      }
+    });
+
     for (const id of ids) {
-      const workedToday = allKeys.some((k) => day.shifts[k].includes(id));
+      const workedToday = workKeys.some((k) => day.shifts[k].includes(id));
       if (workedToday) {
         consecutiveWorkDays[id] = (consecutiveWorkDays[id] || 0) + 1;
         if (consecutiveWorkDays[id] >= MAX_CONSECUTIVE_WORKDAYS) {
@@ -658,6 +708,7 @@ function computeStatsAndWarnings(days, staffList, leaveMap, shiftHours, allKeys,
       (day.shifts[st] || []).forEach((id) => {
         if (!(id in hours)) return;
         hours[id] += shiftHours[st] || 0;
+        if (oncallCtx.home.has(st)) return; // Rufbereitschaft zu Hause: not a worked Saturday/Sunday
         if (day.weekday === 6) satCount[id]++;
         if (day.weekday === 0) sunCount[id]++;
       });
@@ -743,7 +794,7 @@ function computeStatsAndWarnings(days, staffList, leaveMap, shiftHours, allKeys,
   staffList.forEach((s) => {
     let i = 0;
     while (i < days.length) {
-      const worksDay = (idx) => allKeys.some((st) => (days[idx].shifts[st] || []).includes(s.id));
+      const worksDay = (idx) => allKeys.some((st) => !oncallCtx.home.has(st) && (days[idx].shifts[st] || []).includes(s.id));
       if (worksDay(i)) {
         let j = i;
         while (j < days.length && worksDay(j)) j++;
@@ -1048,10 +1099,11 @@ function buildScheduleXlsx(input) {
     input.columns.forEach((col, i) => {
       const s = shiftByKey[col.key];
       const id = (d.shifts[col.key] || [])[col.slotIndex];
-      if (reduced && (input.skipKeys.has(col.key) || col.slotIndex >= 1)) xlsxSet(ws1, r, 3 + i, "–", sSkip); // weekends/holidays: 1 person per shift
+      const wMax = input.weekendMax ? (input.weekendMax[col.key] || 0) : 1;
+      if (!id && ((d.skipKeys && d.skipKeys.includes(col.key)) || (reduced && (input.skipKeys.has(col.key) || col.slotIndex >= wMax)))) xlsxSet(ws1, r, 3 + i, "–", sSkip); // weekends/holidays: weekend number of people
       else if (id) xlsxSet(ws1, r, 3 + i, input.nameOf[id] || "", shiftCell(s));
       else if (input.quotaKeys && input.quotaKeys.has(col.key)) xlsxSet(ws1, r, 3 + i, "–", sSkip); // monthly-quota shift: most days are simply not needed
-      else if (input.wanted && col.slotIndex >= (input.wanted[col.key] || 1)) xlsxSet(ws1, r, 3 + i, "–", sSkip); // extra place beyond the wanted number
+      else if (input.wanted && !reduced && col.slotIndex >= (input.wanted[col.key] || 1)) xlsxSet(ws1, r, 3 + i, "–", sSkip); // extra place beyond the wanted number
       else xlsxSet(ws1, r, 3 + i, "unbesetzt", sOpen);
     });
     xlsxSet(ws1, r, nCols, (input.absentByDay[d.day] || []).join(", "), sAbsent);
@@ -1254,6 +1306,11 @@ function LabShiftSchedulerInner() {
   const [sickCoverMsg, setSickCoverMsg] = useState("");
   const [sickInit, setSickInit] = useState(null); // { staffId, from, to } – pre-filled from the red box, rows highlighted
   const [perShiftCount, setPerShiftCount] = useState({ F: 2, S: 1 });
+  // Einstellungen „Besetzung & Regeln“ (29 Nov 2026, saved per company in planner_settings, script 72)
+  const [weekendCount, setWeekendCount] = useState({}); // key -> people on Sa/So/holiday (not set = as before)
+  const [rotation, setRotation] = useState("mixed"); // "mixed" = täglich gemischt, "weekly" = Früh → Spät → Nacht je Woche
+  const [oncallCfg, setOncallCfg] = useState({}); // key -> { kind: "home" | "site", workPct, payMode: "pct" | "flat", payValue }
+  const [settingsState, setSettingsState] = useState({ s: "idle", msg: "" }); // idle | saving | saved | error
   // F/S keep one special built-in rule between them (no Frühdienst the morning right after a
   // Spätdienst) — label/time fully editable, but the key/role stays fixed so that rule keeps
   // working. Night rotation is NOT tied to a fixed key anymore — see dayShiftDefs below.
@@ -1797,11 +1854,12 @@ function LabShiftSchedulerInner() {
     return map;
   }, [closedSet, monthAm, monthPm, halfWeekdays, totalDays, year, monthIdx]);
   const blockedHalf = (dayNum, key) => !!halfMap[dayNum] && !!shiftParts[key] && shiftParts[key] !== halfMap[dayNum];
+  // hours that count for the hour goal: Bereitschaft only with its „zählt als Arbeitszeit“ share
   const shiftHours = useMemo(() => {
     const h = {};
-    Object.keys(shiftMeta).forEach((k) => { h[k] = shiftMeta[k].hours; });
+    Object.keys(shiftMeta).forEach((k) => { const oc = !multiOn && oncallCfg[k]; h[k] = oc ? shiftMeta[k].hours * Math.max(0, Math.min(100, Number(oc.workPct) || 0)) / 100 : shiftMeta[k].hours; });
     return h;
-  }, [shiftMeta]);
+  }, [shiftMeta, oncallCfg, multiOn]);
   const shiftLabels = useMemo(() => {
     const l = {};
     Object.keys(shiftMeta).forEach((k) => { l[k] = shiftMeta[k].label; });
@@ -1811,10 +1869,14 @@ function LabShiftSchedulerInner() {
   // ones) in their own order, then Spätdienst.
   // Shifts flagged requiresRestAfter (night-style) go AFTER Spätdienst, like a night shift would
   // on a printed roster; every other custom shift sits between Früh and Spät.
-  const restRequiringKeys = useMemo(() => (multiOn ? placeShifts.filter((x) => x.requires_rest_after).map((x) => x.key) : dayShiftDefs.filter((d) => d.requiresRestAfter && d.frequency !== "quota").map((d) => d.key)), [dayShiftDefs, multiOn, placeShifts]);
+  const restRequiringKeys = useMemo(() => (multiOn ? placeShifts.filter((x) => x.requires_rest_after).map((x) => x.key) : dayShiftDefs.filter((d) => d.requiresRestAfter && d.frequency !== "quota" && !oncallCfg[d.key]).map((d) => d.key)), [dayShiftDefs, multiOn, placeShifts, oncallCfg]);
   const dayOrderedKeys = useMemo(
-    () => (multiOn ? placeShifts.map((x) => x.key) : ["F", ...dayShiftDefs.filter((d) => !restRequiringKeys.includes(d.key)).map((d) => d.key), ...(useLate ? ["S"] : []), ...restRequiringKeys]),
-    [dayShiftDefs, restRequiringKeys, useLate, multiOn, placeShifts]
+    () => {
+      if (multiOn) return placeShifts.map((x) => x.key);
+      const oc = dayShiftDefs.filter((d) => d.frequency !== "quota" && oncallCfg[d.key]).map((d) => d.key); // Bereitschaft at the end
+      return ["F", ...dayShiftDefs.filter((d) => !restRequiringKeys.includes(d.key) && !oc.includes(d.key)).map((d) => d.key), ...(useLate ? ["S"] : []), ...restRequiringKeys, ...oc];
+    },
+    [dayShiftDefs, restRequiringKeys, useLate, multiOn, placeShifts, oncallCfg]
   );
   // Short, unique display code per shift for the compact "nach Mitarbeiter" grid (F and S keep
   // their letters; custom shifts get a code derived from their name instead of their internal key).
@@ -1848,7 +1910,86 @@ function LabShiftSchedulerInner() {
   }, [dayShiftDefs, multiOn, placeShifts, locById]);
   // Which day-shift-def keys run every regular workday (not a monthly quota, not a rest-requiring
   // shift — those get their own column logic) — used to know which columns go blank on holidays.
-  const dailyDayShiftKeys = useMemo(() => (multiOn ? new Set() : new Set(dayShiftDefs.filter((d) => d.frequency !== "quota" && !d.requiresRestAfter).map((d) => d.key))), [dayShiftDefs, multiOn]); // places: wantOn() decides
+  const dailyDayShiftKeys = useMemo(() => (multiOn ? new Set() : new Set(dayShiftDefs.filter((d) => d.frequency !== "quota" && !restRequiringKeys.includes(d.key)).map((d) => d.key))), [dayShiftDefs, multiOn, restRequiringKeys]); // places: wantOn() decides
+  // Bereitschaft (only this planner, without places)
+  const oncallKind = (k) => (!multiOn && oncallCfg[k] && dayShiftDefs.some((d) => d.key === k && d.frequency !== "quota") ? oncallCfg[k].kind : null);
+  const homeKeySet = useMemo(() => new Set(multiOn ? [] : dayShiftDefs.filter((d) => d.frequency !== "quota" && oncallCfg[d.key] && oncallCfg[d.key].kind === "home").map((d) => d.key)), [dayShiftDefs, oncallCfg, multiOn]);
+  oncallCtx.home = homeKeySet;
+  // people per shift on Sa/So/holiday: setting, else as before (Früh/Spät/night-style 1, other daily shifts 0, Bereitschaft 1)
+  const wkCount = (k) => {
+    const v = weekendCount[k];
+    if (v !== undefined && v !== null && v !== "") return Math.max(0, Number(v) || 0);
+    if (dayShiftDefs.some((d) => d.key === k && d.frequency === "quota")) return 0;
+    return (k === "F" || k === "S" || restRequiringKeys.includes(k) || oncallKind(k)) ? 1 : 0;
+  };
+  // cell of this planner not needed: weekend/holiday beyond the weekend number, closed day, other half of the day (an entry stays editable)
+  const skipGen = (d, st, slotIndex, val) => {
+    if (val) return false;
+    if ((d.isWeekend || d.isHoliday) && slotIndex >= wkCount(st)) return true;
+    return closedSet.has(d.day) || blockedHalf(d.day, st);
+  };
+  const planOpts = () => (multiOn ? {} : { weekend: Object.fromEntries(dayOrderedKeys.map((k) => [k, wkCount(k)])), rotation, oncall: Object.fromEntries(dayOrderedKeys.filter((k) => oncallKind(k)).map((k) => [k, { kind: oncallKind(k) }])) });
+  // ---- load / save the settings of the company (planner_settings) ----
+  const settingsLoaded = useRef(false);
+  useEffect(() => {
+    if (!orgCtx || settingsLoaded.current) return undefined;
+    let alive = true;
+    (async () => {
+      const r = await orgCtx.supabase.from("planner_settings").select("data").eq("org_id", orgCtx.orgId).maybeSingle();
+      if (!alive || r.error || !r.data || !r.data.data) return; // table missing (script 72 not run) or nothing saved yet
+      settingsLoaded.current = true;
+      syncSettingsSig.current = true;
+      const x = r.data.data;
+      if (x.perShift && typeof x.perShift === "object") setPerShiftCount((p) => ({ ...p, ...x.perShift }));
+      if (x.weekend && typeof x.weekend === "object") setWeekendCount(x.weekend);
+      if (x.rotation === "weekly" || x.rotation === "mixed") setRotation(x.rotation);
+      if (x.oncall && typeof x.oncall === "object") setOncallCfg(x.oncall);
+      if (!schedule) { // the shifts themselves, unless a plan is already open
+        if (x.special && x.special.F) setSpecialShifts((p) => ({ ...p, ...x.special }));
+        if (Array.isArray(x.defs)) setDayShiftDefs(x.defs.filter((d) => d && d.key && d.label));
+        if (typeof x.useLate === "boolean") setUseLate(x.useLate);
+      }
+    })();
+    return () => { alive = false; };
+  }, [orgCtx]); // eslint-disable-line react-hooks/exhaustive-deps
+  const settingsData = { v: 1, perShift: perShiftCount, weekend: weekendCount, rotation, oncall: oncallCfg, special: specialShifts, defs: dayShiftDefs, useLate };
+  const settingsSig = JSON.stringify(settingsData);
+  const [savedSettingsSig, setSavedSettingsSig] = useState(null);
+  const syncSettingsSig = useRef(true); // next change of the settings = the stored state (first render, after loading)
+  useEffect(() => { if (syncSettingsSig.current) { syncSettingsSig.current = false; setSavedSettingsSig(settingsSig); } }, [settingsSig]);
+  const settingsDirty = savedSettingsSig !== null && settingsSig !== savedSettingsSig;
+  async function saveSettings() {
+    if (!orgCtx) { setSavedSettingsSig(settingsSig); setSettingsState({ s: "saved", msg: "" }); return; }
+    setSettingsState({ s: "saving", msg: "" });
+    const r = await orgCtx.supabase.from("planner_settings").upsert({ org_id: orgCtx.orgId, data: settingsData }, { onConflict: "org_id" });
+    if (r.error) { setSettingsState({ s: "error", msg: /planner_settings/.test(r.error.message || "") ? tx("Bitte zuerst Skript 72 in Supabase ausführen.") : (r.error.message || String(r.error)) }); return; }
+    settingsLoaded.current = true;
+    setSavedSettingsSig(settingsSig); setSettingsState({ s: "saved", msg: "" });
+  }
+  const oncallKeys = dayOrderedKeys.filter((k) => oncallKind(k));
+  // shifts of the weekly rotation: Früh, Spät (if used), the first night-style shift (only if one is defined)
+  const rotCycle = ["F", ...(useLate ? ["S"] : []), ...(restRequiringKeys.length ? [restRequiringKeys[0]] : [])];
+  // per person: number of Bereitschaften (🏠 3 · 🛏 1) and the pay: paid hours (% mode) and € (flat mode)
+  const oncallSumOf = (id) => {
+    const out = { parts: [], h: 0, eur: 0 };
+    if (!schedule) return out;
+    oncallKeys.forEach((k) => {
+      const n = schedule.days.filter((d) => (d.shifts[k] || []).includes(id)).length;
+      if (!n) return;
+      const c = oncallCfg[k] || {};
+      out.parts.push(`${ocIcon(k).trim()} ${n}`);
+      if (c.payMode === "flat") out.eur += n * (Number(c.payValue) || 0);
+      else out.h += n * (shiftMeta[k] ? shiftMeta[k].hours : 0) * (Number(c.payValue) || 0) / 100;
+    });
+    return out;
+  };
+  const ocIcon = (k) => (oncallKind(k) === "home" ? "🏠 " : oncallKind(k) === "site" ? "🛏 " : "");
+  const OC_DEFAULT = { home: { kind: "home", workPct: 0, payMode: "pct", payValue: 12.5 }, site: { kind: "site", workPct: 100, payMode: "pct", payValue: 100 } };
+  const addOncallShift = (kind) => {
+    const key = `oc${kind}${Date.now()}`;
+    setDayShiftDefs((prev) => [...prev, { key, label: kind === "home" ? tx("Rufbereitschaft") : tx("Bereitschaftsdienst"), time: "16:00-08:00", frequency: "daily", requiresRestAfter: false }]);
+    setOncallCfg((p) => ({ ...p, [key]: { ...OC_DEFAULT[kind] } }));
+  };
 
   // ---- connection to the shared database (only active when the page runs behind the login gate) ----
   // What the employees currently see for the shown month. Every difference of the plan on screen to this
@@ -1923,7 +2064,8 @@ function LabShiftSchedulerInner() {
     return {
       key: k, label: shiftMeta[k].label, time: shiftMeta[k].time, locationId: shiftMeta[k].locationId || null,
       frequency: def ? def.frequency : "daily", quotaCount: def ? def.quotaCount : null, preferLead: def ? !!def.preferLead : false,
-      requiresRestAfter: restRequiringKeys.includes(k), runsOnWeekends: !dailyDayShiftKeys.has(k),
+      requiresRestAfter: restRequiringKeys.includes(k), runsOnWeekends: wkCount(k) > 0,
+      ...(multiOn ? {} : { countWeekday: Math.min(20, Math.max(0, perShiftCount[k] || 1)), countWeekend: Math.min(20, wkCount(k)) }),
     };
   });
   const loadStaffFromDb = (rows) => {
@@ -2028,12 +2170,12 @@ function LabShiftSchedulerInner() {
     const plan = [];
     dayOrderedKeys.forEach((st) => {
       const px = placeShiftByKey[st]; // Mehrere Standorte: as many columns as the larger number of people (weekday / weekend)
-      const want = px ? Math.max(1, px.count_weekday || 0, px.count_weekend || 0) : (perShiftCount[st] || 1);
+      const want = px ? Math.max(1, px.count_weekday || 0, px.count_weekend || 0) : Math.max(perShiftCount[st] || 1, wkCount(st));
       const maxSlots = Math.max(want, ...schedule.days.map((d) => (d.shifts[st] || []).length));
       for (let i = 0; i < maxSlots; i++) plan.push({ shiftType: st, slotIndex: i });
     });
     return plan;
-  }, [schedule, perShiftCount, dayOrderedKeys, placeShiftByKey]);
+  }, [schedule, perShiftCount, dayOrderedKeys, placeShiftByKey, weekendCount, oncallCfg]); // eslint-disable-line react-hooks/exhaustive-deps
   // Mehrere Standorte: reiter „Alle“ or one place
   const visibleCols = useMemo(() => (multiOn && placeTab !== "all" ? columnPlan.filter((c) => shiftMeta[c.shiftType] && shiftMeta[c.shiftType].locationId === placeTab) : columnPlan), [multiOn, placeTab, columnPlan, shiftMeta]);
   // choices in a cell of a place: team of this place first, then the others; people who already have a shift that day cannot be chosen
@@ -2070,7 +2212,7 @@ function LabShiftSchedulerInner() {
     return map;
   }, [leaveEntries, sickEntries, totalDays, staffMap]);
   // planned although Urlaub / krank that day (also when entered after the plan was made) – red box + red cells
-  const conflicts = useMemo(() => absentConflicts(schedule, leaveEntries, sickEntries, totalDays, parseDayList, { wishEntries, staffList }), [schedule, leaveEntries, sickEntries, wishEntries, staffList, totalDays]);
+  const conflicts = useMemo(() => absentConflicts(schedule, leaveEntries, sickEntries, totalDays, parseDayList, { wishEntries, staffList, parallelKeys: homeKeySet }), [schedule, leaveEntries, sickEntries, wishEntries, staffList, totalDays, homeKeySet]);
   // why someone is "entfällt" / whom a person replaced (Krankmeldung / Ausfall) – shown in the plan and the print
   const offKind = useMemo(() => offKindMap(leaveEntries, sickEntries, totalDays, parseDayList, wishEntries), [leaveEntries, sickEntries, wishEntries, totalDays]);
   const [coverRows, setCoverRows] = useState([]);
@@ -2084,6 +2226,23 @@ function LabShiftSchedulerInner() {
   const reasonOff = (id, day) => (offKind[id] && offKind[id][day])
     || (cover.swapGone[`${id}|${day}`] ? tx("Tausch mit {0}", staffMap[cover.swapGone[`${id}|${day}`]] || "?") : "")
     || shortNote((cover.byReplaced[`${id}|${day}`] || {}).note);
+  // Wochenansicht (29.11.2026): wer ist an diesem Tag frei? – nicht schon eingeteilt, kein Urlaub/Krank/Wunsch-frei,
+  // nicht am Vortag im Nachtdienst (Ruhezeit). Minijob/Teilzeit zählen mit; Stunden „ist/Ziel“ helfen beim Auswählen.
+  const weekFree = (di) => {
+    const d = schedule && schedule.days[di]; if (!d) return [];
+    const prev = di > 0 ? schedule.days[di - 1] : null;
+    return staffList.filter((s) => !Object.entries(d.shifts || {}).some(([k, a]) => !homeKeySet.has(k) && (a || []).includes(s.id)) // Rufbereitschaft zu Hause: still free for a shift
+      && !(offKind[s.id] && offKind[s.id][d.day])
+      && !(prev && restRequiringKeys.some((k) => (prev.shifts[k] || []).includes(s.id))));
+  };
+  // free for a cell: Rufbereitschaft zu Hause also with a shift that day (not with a night shift that day or the day before)
+  const freeFor = (di, st) => {
+    if (!homeKeySet.has(st)) return weekFree(di);
+    const d = schedule && schedule.days[di]; if (!d) return [];
+    const prev = di > 0 ? schedule.days[di - 1] : null;
+    return staffList.filter((s) => !(d.shifts[st] || []).includes(s.id) && !(offKind[s.id] && offKind[s.id][d.day])
+      && !restRequiringKeys.some((k) => (d.shifts[k] || []).includes(s.id) || (prev && (prev.shifts[k] || []).includes(s.id))));
+  };
   // "Nach Mitarbeiter" + print: violet ⇄ = getauscht, red ↺ = eingesprungen (or a new draft change). { kind, text } | null
   const coverInfo = (id, day, code) => {
     if (!code || code === "U" || code === "K") return null;
@@ -2132,7 +2291,7 @@ function LabShiftSchedulerInner() {
     staffList.forEach((s) => { matrix[s.id] = {}; });
     schedule.days.forEach((d) => {
       dayOrderedKeys.forEach((st) => {
-        (d.shifts[st] || []).forEach((id) => { if (matrix[id]) matrix[id][d.day] = shiftCodes[st] || st; });
+        (d.shifts[st] || []).forEach((id) => { if (matrix[id] && !(homeKeySet.has(st) && matrix[id][d.day])) matrix[id][d.day] = shiftCodes[st] || st; }); // a shift wins over Rufbereitschaft zu Hause
       });
     });
     leaveEntries.forEach((e) => {
@@ -2149,7 +2308,7 @@ function LabShiftSchedulerInner() {
       parseDayList(e.days, totalDays).forEach((day) => { if (matrix[e.staffId] && !matrix[e.staffId][day]) matrix[e.staffId][day] = "FB"; });
     });
     return matrix;
-  }, [schedule, staffList, leaveEntries, sickEntries, wishEntries, totalDays, dayOrderedKeys, shiftCodes]);
+  }, [schedule, staffList, leaveEntries, sickEntries, wishEntries, totalDays, dayOrderedKeys, shiftCodes, homeKeySet]);
 
   function addStaff() {
     const id = `s${nextIdRef.current++}`;
@@ -2347,7 +2506,7 @@ function LabShiftSchedulerInner() {
       // "Beste von N Varianten" (lib/planScore.js): same rules for every variant, the best one is shown
       let result = null, stats = null, bestScore = Infinity;
       for (let v = 0; v < VARIANTS; v++) {
-        const r = generateSchedule(staffList, year, monthIdx, holidaySet, shiftHours, shiftLabels, dayShiftDefs, perShiftCount, leaveMap, carryOver, wishes, closedSet, openCount, useLate, { days: halfMap, parts: shiftParts });
+        const r = generateSchedule(staffList, year, monthIdx, holidaySet, shiftHours, shiftLabels, dayShiftDefs, perShiftCount, leaveMap, carryOver, wishes, closedSet, openCount, useLate, { days: halfMap, parts: shiftParts }, planOpts());
         const st = computeStatsAndWarnings(r.days, staffList, leaveMap, shiftHours, dayOrderedKeys, restRequiringKeys, shiftLabels, closedSet, openCount, carryMap(), halfMap, tailFor(year, monthIdx));
         const sc = scorePlan({ days: r.days, hours: st.hours, targetOf: st.targetOf, warnings: [...r.warnings, ...st.warnings], notes: r.notes }, staffList, restRequiringKeys, dayShiftDefs.filter((d) => d.frequency !== "quota" && !restRequiringKeys.includes(d.key)).map((d) => d.key));
         if (sc < bestScore) { bestScore = sc; result = r; stats = st; }
@@ -2503,13 +2662,10 @@ function LabShiftSchedulerInner() {
     else schedule.days.forEach((d) => {
       if (closedSet.has(d.day)) return; // company closed: no demand
       const reduced = d.isWeekend || d.isHoliday;
-      totalDemandHours += shiftHours.F * (reduced ? 1 : perShiftCount.F || 1) + (useLate ? shiftHours.S * (reduced ? 1 : perShiftCount.S || 1) : 0);
-      dayShiftDefs.forEach((def) => {
-        if (def.frequency === "quota") return;
-        // Rest-requiring (night-style) shifts run every day, including weekends/holidays (1 person
-        // then); other daily shifts only run on regular workdays.
-        if (def.requiresRestAfter) totalDemandHours += (shiftHours[def.key] || 0) * (reduced ? 1 : (perShiftCount[def.key] || 1));
-        else if (!reduced) totalDemandHours += (shiftHours[def.key] || 0) * (perShiftCount[def.key] || 1);
+      // people per shift: Mo–Fr number, Sa/So/holiday the weekend number (settings „Besetzung & Regeln“)
+      dayOrderedKeys.forEach((k) => {
+        if (dayShiftDefs.some((def) => def.key === k && def.frequency === "quota")) return;
+        totalDemandHours += (shiftHours[k] || 0) * (reduced ? wkCount(k) : (perShiftCount[k] || 1));
       });
     });
     if (!multiOn) dayShiftDefs.forEach((def) => {
@@ -2523,7 +2679,7 @@ function LabShiftSchedulerInner() {
       : 0;
     const suggestedStaff = avgTarget > 0 ? Math.round(totalDemandHours / avgTarget) : 0;
     return { totalDemandHours, avgActual, avgTarget, suggestedStaff };
-  }, [schedule, staffList, perShiftCount, shiftHours, dayShiftDefs, closedSet, useLate, multiOn, dayOrderedKeys, placeShiftByKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [schedule, staffList, perShiftCount, shiftHours, dayShiftDefs, closedSet, useLate, multiOn, dayOrderedKeys, placeShiftByKey, weekendCount, oncallCfg]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function buildScheduleText() {
     if (!schedule) return "";
@@ -2546,7 +2702,7 @@ function LabShiftSchedulerInner() {
         const row = [d.day, wdLong(d.weekday)];
         columnPlan.forEach((col) => {
           const id = (d.shifts[col.shiftType] || [])[col.slotIndex];
-          const isSkippedOnHoliday = multiOn ? (!id && col.slotIndex >= wantOn(d, col.shiftType)) : ((dailyDayShiftKeys.has(col.shiftType) && (d.isHoliday || d.isWeekend)) || closedSet.has(d.day) || blockedHalf(d.day, col.shiftType));
+          const isSkippedOnHoliday = multiOn ? (!id && col.slotIndex >= wantOn(d, col.shiftType)) : skipGen(d, col.shiftType, col.slotIndex, id);
           row.push(isSkippedOnHoliday ? "" : (staffMap[id] || ""));
         });
         row.push((absentByDay[d.day] || []).join("/"));
@@ -2562,7 +2718,7 @@ function LabShiftSchedulerInner() {
   // same data for the Excel file and the print view
   function exportInput() {
     const codeOf = (k) => (typeof shiftCodes !== "undefined" && shiftCodes[k]) || k;
-    const shifts = dayOrderedKeys.map((k) => ({ key: k, code: codeOf(k), label: shiftMeta[k].label, time: shiftMeta[k].time, hours: shiftMeta[k].hours, hex: shiftMeta[k].hex }));
+    const shifts = dayOrderedKeys.map((k) => ({ key: k, code: codeOf(k), label: shiftMeta[k].label, time: shiftMeta[k].time, hours: shiftHours[k], hex: shiftMeta[k].hex }));
     const columns = columnPlan.map((c) => ({ key: c.shiftType, label: shiftMeta[c.shiftType].label, time: shiftMeta[c.shiftType].time, slotIndex: c.slotIndex }));
     const now = new Date();
     return {
@@ -2573,12 +2729,13 @@ function LabShiftSchedulerInner() {
       weekdayShort: [0, 1, 2, 3, 4, 5, 6].map((i) => wdLong(i).slice(0, 2)),
       staff: staffList.map((s) => ({ id: s.id, name: s.name })),
       days: schedule.days.map((d) => ({ ...d, isClosed: closedSet.has(d.day), half: halfMap[d.day] || null, blockedKeys: Object.keys(shiftParts).filter((k) => blockedHalf(d.day, k)),
-        ...(multiOn ? { skipKeys: dayOrderedKeys.filter((k) => wantOn(d, k) === 0) } : {}) })), // places: shift not needed that day
+        skipKeys: dayOrderedKeys.filter((k) => (multiOn ? wantOn(d, k) === 0 : (d.isWeekend || d.isHoliday) && wkCount(k) === 0)) })), // shift not needed that day
       columns,
       shifts,
-      skipKeys: dailyDayShiftKeys,
+      skipKeys: new Set(dayOrderedKeys.filter((k) => !multiOn && wkCount(k) === 0)),
       quotaKeys: new Set(dayShiftDefs.filter((d) => d.frequency === "quota").map((d) => d.key)),
       wanted: multiOn ? Object.fromEntries(placeShifts.map((x) => [x.key, Math.max(1, x.count_weekday || 0)])) : perShiftCount, // places per shift that are wanted; more people (filled up) is extra, not "unbesetzt"
+      weekendMax: multiOn ? Object.fromEntries(placeShifts.map((x) => [x.key, x.count_weekend || 0])) : Object.fromEntries(dayOrderedKeys.map((k) => [k, wkCount(k)])), // Sa/So/holiday
       matrix: staffDayMatrix,
       covers: new Set(staffList.flatMap((s) => schedule.days.filter((d) => (coverInfo(s.id, d.day, staffDayMatrix[s.id]?.[d.day]) || {}).kind === "rep").map((d) => `${s.id}|${d.day}`))), // red ↺ = eingesprungen (no reason on the board)
       swaps: new Set(staffList.flatMap((s) => schedule.days.filter((d) => (coverInfo(s.id, d.day, staffDayMatrix[s.id]?.[d.day]) || {}).kind === "swap").map((d) => `${s.id}|${d.day}`))), // violet ⇄ = getauscht
@@ -2784,21 +2941,40 @@ function LabShiftSchedulerInner() {
             ) : (
             <div>
               <label className="text-sm font-medium text-slate-700 mb-1.5 block">{tx("Benötigte Personen je Schicht (gleichzeitig)")}</label>
-              <div className="grid grid-cols-4 gap-2">
-                {["F", ...dayShiftDefs.filter((d) => d.frequency !== "quota").map((d) => d.key), ...(useLate ? ["S"] : [])].map((st) => (
-                  <div key={st} className="text-center">
-                    <div className={`text-[11px] mb-1 ${shiftMeta[st].text}`}>{shiftMeta[st].label}</div>
-                    <input
-                      type="number"
-                      min={1}
-                      max={5}
-                      value={perShiftCount[st] || 1}
-                      onChange={(e) => setPerShiftCount((p) => ({ ...p, [st]: Math.max(1, parseInt(e.target.value) || 1) }))}
-                      className="w-full border border-slate-300 rounded-lg px-2 py-1.5 text-sm text-center focus:outline-none focus:ring-2 focus:ring-teal-500"
-                    />
-                  </div>
-                ))}
+              <div className="overflow-x-auto" data-people-table>
+                <table className="text-xs border-separate border-spacing-x-1 border-spacing-y-1">
+                  <thead>
+                    <tr>
+                      <th />
+                      {["F", ...dayShiftDefs.filter((d) => d.frequency !== "quota").map((d) => d.key), ...(useLate ? ["S"] : [])].map((st) => (
+                        <th key={st} className={`text-[11px] font-medium text-center px-0.5 max-w-[84px] truncate ${shiftMeta[st].text}`} title={shiftMeta[st].label}>{ocIcon(st)}{shiftMeta[st].label}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {[["wd", tx("Mo–Fr")], ["we", tx("Sa, So, Feiertag")]].map(([row, rl]) => (
+                      <tr key={row}>
+                        <td className="text-[11px] text-slate-500 pr-1 whitespace-nowrap">{rl}</td>
+                        {["F", ...dayShiftDefs.filter((d) => d.frequency !== "quota").map((d) => d.key), ...(useLate ? ["S"] : [])].map((st) => (
+                          <td key={st}>
+                            <input
+                              type="number" min={row === "wd" ? 1 : 0} max={5}
+                              data-count={`${row}-${st}`}
+                              aria-label={`${shiftMeta[st].label} ${rl}`}
+                              value={row === "wd" ? (perShiftCount[st] || 1) : wkCount(st)}
+                              onChange={(e) => (row === "wd"
+                                ? setPerShiftCount((p) => ({ ...p, [st]: Math.max(1, Math.min(5, parseInt(e.target.value) || 1)) }))
+                                : setWeekendCount((p) => ({ ...p, [st]: Math.max(0, Math.min(5, parseInt(e.target.value) || 0)) })))}
+                              className={`w-14 border rounded-lg px-1 py-1.5 text-sm text-center focus:outline-none focus:ring-2 focus:ring-teal-500 ${row === "we" && wkCount(st) === 0 ? "border-slate-200 bg-slate-50 text-slate-400" : "border-slate-300"}`}
+                            />
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
+              <p className="text-[11px] text-slate-400 mt-1">{tx("0 = an diesen Tagen keine Schicht.")}{settingsDirty && <> <button type="button" onClick={saveSettings} className="text-teal-700 font-medium underline">{tx("Als Standard speichern")}</button></>}</p>
               {dayShiftDefs.some((d) => d.frequency === "quota") && (
                 <p className="text-[11px] text-slate-400 mt-1.5">
                   {dayShiftDefs.filter((d) => d.frequency === "quota").map((d) => tx("{0} ({1}x/Monat)", d.label, d.quotaCount || 9)).join(", ")}{tx(" laufen separat, bevorzugt die Teamleitung, sonst wer am wenigsten Schichten hat.")}</p>
@@ -2859,12 +3035,25 @@ function LabShiftSchedulerInner() {
                       className="border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-teal-500"
                     />
                     <select
-                      value={def.frequency}
-                      onChange={(e) => setDayShiftDefs((prev) => prev.map((d, i) => (i === idx ? { ...d, frequency: e.target.value } : d)))}
+                      value={oncallKind(def.key) ? `oc_${oncallKind(def.key)}` : def.frequency}
+                      data-kind={def.key}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        if (v.startsWith("oc_")) { // Bereitschaft: runs every day, never night-style rest
+                          const kind = v.slice(3);
+                          setDayShiftDefs((prev) => prev.map((d, i) => (i === idx ? { ...d, frequency: "daily", requiresRestAfter: false } : d)));
+                          setOncallCfg((p) => ({ ...p, [def.key]: p[def.key] && p[def.key].kind === kind ? p[def.key] : { ...OC_DEFAULT[kind] } }));
+                        } else {
+                          setDayShiftDefs((prev) => prev.map((d, i) => (i === idx ? { ...d, frequency: v } : d)));
+                          setOncallCfg((p) => { const n = { ...p }; delete n[def.key]; return n; });
+                        }
+                      }}
                       className="border border-slate-300 rounded-lg px-2 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-teal-500"
                     >
                       <option value="daily">{tx("Täglich")}</option>
                       <option value="quota">{tx("Kontingent/Monat")}</option>
+                      <option value="oc_home">{tx("🏠 Rufbereitschaft (zu Hause)")}</option>
+                      <option value="oc_site">{tx("🛏 Bereitschaftsdienst (vor Ort)")}</option>
                     </select>
                     {def.frequency === "quota" ? (
                       <div className="flex items-center gap-1.5">
@@ -2886,7 +3075,7 @@ function LabShiftSchedulerInner() {
                       <Trash2 size={15} />
                     </button>
                   </div>
-                  {def.frequency !== "quota" && (
+                  {def.frequency !== "quota" && !oncallKind(def.key) && (
                     <label className="flex items-start gap-1.5 text-[11px] text-indigo-700 bg-indigo-50 border border-indigo-100 rounded-lg px-2 py-1.5">
                       <input
                         type="checkbox"
@@ -2907,6 +3096,89 @@ function LabShiftSchedulerInner() {
               className="dg-add mt-2 inline-flex items-center gap-1 text-sm text-teal-700 hover:text-teal-800 font-medium"
             >
               <Plus size={15} />{tx(" Schicht hinzufügen")}</button>
+          </div></Fold>
+
+          {/* Regeln & Bereitschaft (29 Nov 2026): weekly rotation, on-call kinds with own counting/pay, the fixed rules, save */}
+          <Fold title={tx("Regeln & Bereitschaft")} hint={[rotation === "weekly" ? tx("wochenweise") : tx("täglich gemischt"), dayShiftDefs.filter((d) => oncallKind(d.key)).length ? tx("{0}× Bereitschaft", dayShiftDefs.filter((d) => oncallKind(d.key)).length) : null].filter(Boolean).join(" · ")}><div className="space-y-4" data-rules>
+            <div>
+              <div className="text-sm font-medium text-slate-700 mb-1.5">{tx("Schichtwechsel")}</div>
+              <div className="grid sm:grid-cols-2 gap-2">
+                {[["mixed", tx("Täglich gemischt"), tx("Wie bisher: jeden Tag wird neu verteilt, nach Stunden und Wochenenden.")],
+                  ["weekly", tx("Wochenweise: {0}", rotCycle.map((k) => shiftMeta[k].label).join(" → ") || tx("Früh → Spät")),
+                    [tx("Jede Person hat pro Woche eine Hauptschicht und wechselt jeden Montag weiter."),
+                      restRequiringKeys.length ? tx("Nachtdienste bleiben in Blöcken von 2–4 Nächten. Wer vom Nachtdienst befreit ist, wechselt ohne Nachtdienst.") : tx("Ohne Nachtdienst: nur die Schichten oben. Eine Nachtschicht kommt erst dazu, wenn sie unter „Schichtzeiten“ angelegt ist."),
+                    ].join(" ")]].map(([v, l, h]) => (
+                  <label key={v} className={`flex items-start gap-2 rounded-xl border p-2.5 cursor-pointer ${rotation === v ? "border-teal-500 bg-teal-50/60" : "border-slate-200 hover:bg-slate-50"}`}>
+                    <input type="radio" name="dg-rotation" className="mt-1" checked={rotation === v} onChange={() => setRotation(v)} data-rotation={v} />
+                    <span><span className="block text-sm font-medium text-slate-800">{l}</span><span className="block text-[11px] text-slate-500 mt-0.5">{h}</span></span>
+                  </label>
+                ))}
+              </div>
+              {rotation === "weekly" && rotCycle.length < 2 && <p className="text-[11px] text-amber-700 mt-1">{tx("Für den Wechsel braucht es mindestens zwei Schichten: Frühdienst und Spätdienst (oder eine Nachtschicht mit 2 Tagen Pause danach). Sonst wird täglich gemischt verteilt.")}</p>}
+            </div>
+
+            <div>
+              <div className="text-sm font-medium text-slate-700 mb-1.5">{tx("Bereitschaft")}</div>
+              <div className="space-y-2">
+                {dayShiftDefs.filter((d) => oncallKind(d.key)).map((def) => {
+                  const c = oncallCfg[def.key];
+                  const setC = (patch) => setOncallCfg((p) => ({ ...p, [def.key]: { ...p[def.key], ...patch } }));
+                  const raw = computeShiftHours(def.time);
+                  return (
+                    <div key={def.key} data-oncall={def.key} className={`rounded-xl border p-2.5 ${c.kind === "home" ? "border-sky-200 bg-sky-50/50" : "border-violet-200 bg-violet-50/50"}`}>
+                      <div className="flex flex-wrap items-baseline gap-x-2 text-sm">
+                        <span className="font-medium text-slate-800">{ocIcon(def.key)}{def.label}</span>
+                        <span className="text-[11px] text-slate-500 font-mono">{def.time} · {dec(raw.toFixed(1))}{tx(" Std.")}</span>
+                        <span className="text-[11px] text-slate-500">{c.kind === "home" ? tx("zu Hause, erreichbar – darf zusätzlich zu einer Schicht am selben Tag sein") : tx("vor Ort im Ruheraum – wie eine eigene Schicht, am nächsten Morgen kein Frühdienst")}</span>
+                      </div>
+                      <div className="mt-2 grid sm:grid-cols-2 gap-2 text-xs">
+                        <label className="flex items-center gap-1.5 text-slate-600">{tx("Zählt als Arbeitszeit")}
+                          <input type="number" min={0} max={100} value={c.workPct} onChange={(e) => setC({ workPct: Math.max(0, Math.min(100, parseInt(e.target.value) || 0)) })} className="w-16 border border-slate-300 rounded-lg px-1.5 py-1 text-center" data-workpct />%
+                          <span className="text-slate-400">= {dec((raw * (c.workPct || 0) / 100).toFixed(1))}{tx(" Std. je Dienst")}</span>
+                        </label>
+                        <label className="flex flex-wrap items-center gap-1.5 text-slate-600">{tx("Vergütung")}
+                          <select value={c.payMode} onChange={(e) => setC({ payMode: e.target.value })} className="border border-slate-300 rounded-lg px-1.5 py-1" data-paymode>
+                            <option value="pct">{tx("% der Stunden")}</option>
+                            <option value="flat">{tx("€ pauschal je Dienst")}</option>
+                          </select>
+                          <input type="number" min={0} step={c.payMode === "pct" ? 0.5 : 1} value={c.payValue} onChange={(e) => setC({ payValue: Math.max(0, Number(e.target.value) || 0) })} className="w-20 border border-slate-300 rounded-lg px-1.5 py-1 text-center" data-payvalue />
+                          <span className="text-slate-400">{c.payMode === "pct" ? tx("% → {0} bezahlte Std. je Dienst", dec((raw * (c.payValue || 0) / 100).toFixed(2))) : tx("€ je Dienst")}</span>
+                        </label>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="flex flex-wrap gap-2 mt-2">
+                <button type="button" onClick={() => addOncallShift("home")} data-add-oncall="home" className="dg-add inline-flex items-center gap-1 text-sm text-sky-700 font-medium px-2 py-1.5 rounded-lg border border-dashed border-sky-300 hover:bg-sky-50"><Plus size={15} />{tx(" 🏠 Rufbereitschaft (zu Hause)")}</button>
+                <button type="button" onClick={() => addOncallShift("site")} data-add-oncall="site" className="dg-add inline-flex items-center gap-1 text-sm text-violet-700 font-medium px-2 py-1.5 rounded-lg border border-dashed border-violet-300 hover:bg-violet-50"><Plus size={15} />{tx(" 🛏 Bereitschaftsdienst (vor Ort)")}</button>
+              </div>
+              <p className="text-[11px] text-slate-400 mt-1">{tx("Name und Uhrzeit stehen oben unter „Schichtzeiten“. Wie viele Personen: in der Tabelle „Benötigte Personen je Schicht“. Verteilt wird gerecht nach Anzahl der Bereitschaften.")}</p>
+            </div>
+
+            <div>
+              <div className="text-sm font-medium text-slate-700 mb-1">{tx("Feste Regeln (gelten immer)")}</div>
+              <ul className="text-[11px] text-slate-600 list-disc pl-4 space-y-0.5">
+                <li>{tx("Höchstens 6 Arbeitstage am Stück, danach 2 freie Tage.")}</li>
+                <li>{tx("Nachtdienste in Blöcken von 2–4 Nächten, danach 2 Ruhetage.")}</li>
+                <li>{tx("Kein Frühdienst am Morgen nach einem Spätdienst oder Bereitschaftsdienst vor Ort.")}</li>
+                <li>{tx("Jede Person mindestens 2 Samstage und 2 Sonntage im Monat (außer „Wochenende befreit“).")}</li>
+                <li>{tx("Samstag und Sonntag bleiben möglichst bei derselben Person.")}</li>
+                <li>{tx("Urlaub, Krankheit und Wünsche „Frei“ werden nie verplant.")}</li>
+              </ul>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-100">
+              <button type="button" onClick={saveSettings} disabled={settingsState.s === "saving" || (!settingsDirty && settingsState.s !== "error")} data-save-settings
+                className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-teal-700 text-white text-sm font-medium px-3 py-1.5 hover:bg-teal-800 disabled:opacity-40 active:translate-y-px">
+                <Check size={15} />{settingsState.s === "saving" ? tx("Speichert …") : tx("Einstellungen speichern")}</button>
+              <span className="mt-2 text-[11px] text-slate-500">
+                {settingsState.s === "error" ? <span className="text-rose-700">{settingsState.msg}</span>
+                  : settingsDirty ? <span className="text-amber-700">{tx("Nicht gespeichert")}</span>
+                  : settingsState.s === "saved" ? <span className="text-emerald-700">{tx("Gespeichert ✓")}</span>
+                  : tx("Schichten, Besetzung, Schichtwechsel und Bereitschaft gelten dann für jeden neuen Plan.")}
+              </span>
+            </div>
           </div></Fold>
 
           </>)}
@@ -3434,9 +3706,10 @@ function LabShiftSchedulerInner() {
               {viewMode === "byWeek" ? (
                 <WeekBoard
                   days={schedule.days} year={year} monthIdx={monthIdx}
-                  rows={visibleCols.reduce((acc, c) => { const r = acc.find((x) => x.key === c.shiftType); if (r) r.slots.push(c.slotIndex); else acc.push({ key: c.shiftType, label: shiftMeta[c.shiftType].label, time: shiftMeta[c.shiftType].time, solid: shiftMeta[c.shiftType].hex && shiftMeta[c.shiftType].hex.solid, slots: [c.slotIndex] }); return acc; }, [])}
+                  rows={visibleCols.reduce((acc, c) => { const r = acc.find((x) => x.key === c.shiftType); if (r) r.slots.push(c.slotIndex); else acc.push({ key: c.shiftType, label: ocIcon(c.shiftType) + shiftMeta[c.shiftType].label, time: shiftMeta[c.shiftType].time, solid: shiftMeta[c.shiftType].hex && shiftMeta[c.shiftType].hex.solid, slots: [c.slotIndex] }); return acc; }, [])}
                   nameOf={(id) => (staffList.find((x) => x.id === id) || {}).name || "?"}
                   absent={(day) => absentByDay[day] || []}
+                  available={(di) => weekFree(di).map((s) => ({ id: s.id, name: s.name, note: `${Math.round(schedule.hours[s.id] || 0)}/${Math.round(schedule.targetOf[s.id] || 0)} h` }))}
                   flags={(d) => [closedSet.has(d.day) ? tx("geschlossen") : null, halfMap[d.day] ? (halfMap[d.day] === "am" ? tx("nur vormittags") : tx("nur nachmittags")) : null].filter(Boolean)}
                   mark={(d) => !!(sickInit && d.day >= sickInit.from && d.day <= sickInit.to)}
                   cell={(di, st, slotIndex) => {
@@ -3444,7 +3717,7 @@ function LabShiftSchedulerInner() {
                     const val = (d.shifts[st] || [])[slotIndex];
                     if (multiOn
                     ? (!val && slotIndex >= wantOn(d, st))
-                    : (dailyDayShiftKeys.has(st) && (d.isHoliday || d.isWeekend)) || ((closedSet.has(d.day) || blockedHalf(d.day, st)) && !val)) return { skip: true };
+                    : skipGen(d, st, slotIndex, val)) return { skip: true };
                     const baseIds = baseline ? (baseline[`${d.day}|${st}`] || []) : null;
                     const isNewHere = !!(baseIds && val && !baseIds.includes(val));
                     const saved = val && !isNewHere ? coverInfo(val, d.day, st) : null;
@@ -3452,7 +3725,7 @@ function LabShiftSchedulerInner() {
                     return {
                       val, empty: null,
                       onChange: (v) => updateSlot(di, st, slotIndex, v),
-                      options: <><option value="">{tx("— leer —")}</option>{multiOn ? placeOptions(d, st, val) : staffList.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</>,
+                      options: multiOn ? <><option value="">{tx("— leer —")}</option>{placeOptions(d, st, val)}</> : (() => { const free = freeFor(di, st).map((s) => s.id); return <><option value="">{tx("— leer —")}</option>{free.length > 0 && <optgroup label={tx("✓ Verfügbar")}>{staffList.filter((s) => free.includes(s.id)).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</optgroup>}<optgroup label={tx("Alle anderen")}>{staffList.filter((s) => !free.includes(s.id)).map((s) => <option key={s.id} value={s.id}>{s.name}{reasonOff(s.id, d.day) ? ` (${tx(reasonOff(s.id, d.day))})` : ""}</option>)}</optgroup></>; })(),
                       ring: conflict ? "ring-2 ring-rose-400" : isNewHere ? "ring-2 ring-amber-400" : saved ? (saved.kind === "swap" ? "ring-2 ring-violet-500" : "ring-2 ring-rose-500") : "",
                       notes: [
                         conflict ? <span className="text-rose-700">⚠ {tx(conflictMap[conflictKey(d.day, st, val)])}</span> : null,
@@ -3536,7 +3809,7 @@ function LabShiftSchedulerInner() {
                           const val = (d.shifts[st] || [])[slotIndex];
                           const isSkippedOnHoliday = multiOn
                             ? (!val && slotIndex >= wantOn(d, st)) // places: not needed that day (or more people than wanted); an entry stays editable
-                            : (dailyDayShiftKeys.has(st) && (d.isHoliday || d.isWeekend)) || ((closedSet.has(d.day) || blockedHalf(d.day, st)) && !val); // closed / other half of the day: nothing to fill (an old entry stays editable)
+                            : skipGen(d, st, slotIndex, val); // weekend number reached / closed / other half of the day: nothing to fill (an old entry stays editable)
                           // marks versus the published version (only when a saved month was opened for editing)
                           const baseIds = baseline ? (baseline[`${d.day}|${st}`] || []) : null;
                           const isNewHere = !!(baseIds && val && !baseIds.includes(val));
@@ -3545,7 +3818,7 @@ function LabShiftSchedulerInner() {
                           const goneHere = baseIds && slotIndex === 0 ? baseIds.filter((id) => !(d.shifts[st] || []).includes(id)) : [];
                           const nameById = (id) => (staffList.find((x) => x.id === id) || {}).name || "?";
                           return (
-                            <td key={ci} className={`px-2 py-1.5 align-top ${isNewHere || goneHere.length ? "bg-amber-50" : ""}`}>
+                            <td key={ci} data-cell={`${d.day}|${st}|${slotIndex}`} data-val={val || ""} className={`px-2 py-1.5 align-top ${isNewHere || goneHere.length ? "bg-amber-50" : ""}`}>
                               {isSkippedOnHoliday ? (
                                 <span className="text-slate-300">—</span>
                               ) : (
@@ -3593,6 +3866,7 @@ function LabShiftSchedulerInner() {
                       <th className="px-2 py-2 text-left font-medium">{tx("Differenz")}</th>
                       <th className="px-2 py-2 text-left font-medium">{tx("Samstage")}</th>
                       <th className="px-2 py-2 text-left font-medium">{tx("Sonntage")}</th>
+                      {oncallKeys.length > 0 && <th className="px-2 py-2 text-left font-medium" title={tx("Anzahl Bereitschaften und Vergütung nach den Einstellungen „Regeln & Bereitschaft“")}>{tx("Bereitschaft")}<div className="text-[10px] font-normal text-slate-400">{tx("Anzahl · Vergütung")}</div></th>}
                       <th className="px-2 py-2 text-left font-medium">{tx("E-Mail")}</th>
                     </tr>
                   </thead>
@@ -3617,6 +3891,10 @@ function LabShiftSchedulerInner() {
                           <td className={`px-2 py-2 font-mono ${bigDev ? "text-amber-700 font-semibold" : "text-slate-400"}`}>{diff >= 0 ? "+" : ""}{diff.toFixed(1)}</td>
                           <td className={`px-2 py-2 font-mono ${satBad ? "text-amber-700 font-semibold" : ""}`}>{schedule.satCount[s.id] || 0}</td>
                           <td className={`px-2 py-2 font-mono ${sunBad ? "text-amber-700 font-semibold" : ""}`}>{schedule.sunCount[s.id] || 0}</td>
+                          {oncallKeys.length > 0 && (() => { const o = oncallSumOf(s.id); return (
+                            <td className="px-2 py-2 whitespace-nowrap" data-oncall-sum>
+                              {o.parts.length ? <><span className="font-mono">{o.parts.join(" · ")}</span><div className="text-[10px] text-slate-500">{[o.h > 0 ? tx("{0} Std.", dec(o.h.toFixed(1))) : null, o.eur > 0 ? `${dec(o.eur.toFixed(2))} €` : null].filter(Boolean).join(" + ") || "—"}</div></> : <span className="text-slate-300">—</span>}
+                            </td>); })()}
                           <td className="px-2 py-2">
                             {s.email ? (
                               <a
