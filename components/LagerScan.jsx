@@ -44,12 +44,61 @@ function resolve(d, raw) {
   return { type: "unknown", p, code: p.gtin || p.code };
 }
 
+// ---------- Offline (29.11.2026): Buchungen ohne Internet auf dem Gerät merken und später senden ----------
+// Nur Buchungen (inv_book). Die Seite muss einmal mit Internet geöffnet worden sein (Artikel, Orte, Bestand).
+const isNetErr = (e) => (typeof navigator !== "undefined" && navigator.onLine === false) || /failed to fetch|networkerror|load failed|network request failed|fetch failed/i.test(String((e && (e.message || e.details)) || e || ""));
+function useInvQueue(sb, orgId, load) {
+  const key = `dg-inv-queue:${orgId}`;
+  const read = () => { try { return JSON.parse(window.localStorage.getItem(key) || "[]"); } catch (e) { return []; } };
+  const [queue, setQueue] = useState(() => (typeof window === "undefined" ? [] : read()));
+  const [failed, setFailed] = useState([]);
+  const [online, setOnline] = useState(() => (typeof navigator === "undefined" ? true : navigator.onLine !== false));
+  const syncing = useRef(false);
+  const save = (list) => { try { window.localStorage.setItem(key, JSON.stringify(list)); } catch (e) { /* voll */ } setQueue(list); };
+  const sync = useCallback(async () => {
+    if (syncing.current || navigator.onLine === false) return;
+    const list = read(); if (!list.length) return;
+    syncing.current = true;
+    let rest = [...list]; const bad = []; let sent = 0;
+    for (const job of list) {
+      const r = await sb.rpc("inv_book", job.args);
+      if (r.error && isNetErr(r.error)) break; // immer noch offline – später weiter
+      if (r.error) bad.push({ ...job, err: errText(r.error) }); else sent++;
+      rest = rest.filter((x) => x.id !== job.id); save(rest);
+    }
+    syncing.current = false;
+    if (bad.length) setFailed((f) => [...f, ...bad]);
+    if (sent || bad.length) await load();
+  }, [sb, key]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const on = () => { setOnline(true); sync(); };
+    const off = () => setOnline(false);
+    window.addEventListener("online", on); window.addEventListener("offline", off);
+    const t = setInterval(() => { if (read().length) sync(); }, 20000);
+    sync();
+    return () => { window.removeEventListener("online", on); window.removeEventListener("offline", off); clearInterval(t); };
+  }, [sync]); // eslint-disable-line react-hooks/exhaustive-deps
+  // wie sb.rpc("inv_book", args) – ohne Internet: { queued: true }
+  async function book(args, label) {
+    const enqueue = () => { save([...read(), { id: Math.random().toString(36).slice(2), args, label, at: new Date().toISOString() }]); setOnline(false); return { queued: true }; };
+    if (navigator.onLine === false) return enqueue();
+    let r;
+    try { r = await sb.rpc("inv_book", args); } catch (e) { return isNetErr(e) ? enqueue() : { error: e }; }
+    if (r.error && isNetErr(r.error)) return enqueue();
+    return r;
+  }
+  return { book, queue, failed, online, sync, dismiss: () => setFailed([]) };
+}
+
 // ---------- Kamera ----------
 
 // =====================================================================================
 export default function LagerScan({ ctx }) {
   const { org, sb, d, tree, load, canManage, mainId, mainPlaces } = ctx;
   const [mode, setMode] = useState("out");
+  // Handy/Tablet (29.11.2026): Feld bleibt für Handscanner aktiv, aber ohne Bildschirm-Tastatur; ⌨ schaltet sie ein
+  const touch = typeof window !== "undefined" && window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+  const [typing, setTyping] = useState(false);
   const [val, setVal] = useState("");
   const [cam, setCam] = useState(false);
   const [msg, setMsg] = useState(null);
@@ -61,6 +110,7 @@ export default function LagerScan({ ctx }) {
   const [plan, setPlan] = useState(null);     // Einlagerliste
   const [newItem, setNewItem] = useState(null);
   const [busy, setBusy] = useState(false);
+  const qb = useInvQueue(sb, org.orgId, load);
   const [fast, setFast] = useState(() => { try { return window.localStorage.getItem("dg-inv-fast") !== "0"; } catch (e) { return true; } });
   const [log, setLog] = useState([]); // Ausgang dieser Sitzung: { id, item, qty, loc, lot, expiry, rest, undone }
   const field = useRef(null);
@@ -74,6 +124,20 @@ export default function LagerScan({ ctx }) {
 
   function setModeClean(m) { setMode(m); setCur(null); setMsg(null); setToLoc(null); if (m !== "in") setPlan(null); }
 
+  // Wareneingang: Zeile hinzufügen (gleicher Artikel + Lot + Verfall = +1)
+  const addInLine = (it, p, rUnit) => setLines((ls) => {
+    const L = (p.lot || "").toUpperCase(), E = p.expiry || "";
+    const u = it.unit_mode === "both" ? rUnit || "pack" : "content";
+    const i = ls.findIndex((x) => x.item.id === it.id && (x.lot || "") === L && (x.expiry || "") === E && x.unit === u);
+    if (i >= 0) return ls.map((x, j) => (j === i ? { ...x, qty: x.qty + 1 } : x));
+    return [{ key: Math.random().toString(36).slice(2), item: it, lot: L, expiry: E, qty: 1, unit: u }, ...ls];
+  });
+  // „Kein Bestand“ im Ausgang: mit einem Tipp als Wareneingang buchen (29.11.2026)
+  function bookAsIn(a) {
+    setMode("in"); setCur(null); setToLoc(null); setPlan(null);
+    addInLine(a.it, a.p, a.unit);
+    say("ok", `${tx("Wareneingang")}: ${a.it.name}${a.p.lot ? ` · Lot ${a.p.lot}` : ""}${a.p.expiry ? ` · ${dmyIso(a.p.expiry)}` : ""}`);
+  }
   const handle = useCallback((raw) => {
     const r = resolve(d, raw);
     setVal("");
@@ -89,19 +153,18 @@ export default function LagerScan({ ctx }) {
     const it = r.item; const p = r.p; const unit = defUnit(it, r.unit);
     if (mode === "in") {
       setPlan(null);
-      setLines((ls) => {
-        const L = (p.lot || "").toUpperCase(), E = p.expiry || "";
-        const i = ls.findIndex((x) => x.item.id === it.id && (x.lot || "") === L && (x.expiry || "") === E && x.unit === (it.unit_mode === "both" ? r.unit || "pack" : "content"));
-        if (i >= 0) return ls.map((x, j) => (j === i ? { ...x, qty: x.qty + 1 } : x));
-        return [{ key: Math.random().toString(36).slice(2), item: it, lot: L, expiry: E, qty: 1, unit: it.unit_mode === "both" ? r.unit || "pack" : "content" }, ...ls];
-      });
+      addInLine(it, p, r.unit);
       say("ok", `${it.name}${p.lot ? ` · Lot ${p.lot}` : ""}${p.expiry ? ` · ${dmyIso(p.expiry)}` : ""}`); return;
     }
     if (mode === "info") { setCur({ item: it }); say("ok", it.name); return; }
     // Ausgang / Umlagern: gleicher Artikel nochmal = +1
     if (cur && cur.item.id === it.id && (!p.lot || (cur.lot || "") === p.lot.toUpperCase())) { setCur({ ...cur, qty: cur.qty + 1 }); say("ok", tx("{0}: Menge {1}", it.name, cur.qty + 1)); return; }
     const rows = stockOf(it.id, loc);
-    if (!rows.length) { say("err", loc ? tx("{0} liegt nicht an {1}.", it.name, tree.path(loc)) : tx("{0}: kein Bestand.", it.name)); setCur(null); return; }
+    if (!rows.length) {
+      say("err", loc ? tx("{0} liegt nicht an {1}.", it.name, tree.path(loc)) : tx("{0}: kein Bestand.", it.name)); setCur(null);
+      if (mode === "out" && !stockOf(it.id, null).length) setMsg((m) => ({ ...m, action: { it, p, unit: r.unit } })); // nirgends Bestand → evtl. neue Lieferung
+      return;
+    }
     const L = p.lot ? p.lot.toUpperCase() : null;
     const pick = (L && rows.find((s) => s.lot === L && (!p.expiry || s.expiry === p.expiry))) || rows[0];
     // Sofort buchen: jeder Scan = 1 – nur wenn eindeutig ist, von welchem Ort (Ort gescannt oder Artikel liegt nur an einem Ort)
@@ -116,19 +179,19 @@ export default function LagerScan({ ctx }) {
     const q = r2(1 * factor(it, unit));
     if (Number(row.qty) < q) { say("err", tx("Nicht genug Bestand an diesem Ort (vorhanden: {0}).", fmtQty(it, row.qty))); return; }
     setBusy(true);
-    const r = await sb.rpc("inv_book", { p_org: org.orgId, p_kind: "out", p_item: it.id, p_qty: q, p_from: row.location_id, p_to: null, p_lot: row.lot, p_expiry: row.expiry, p_supplier: null, p_delivery: null, p_note: null, p_delta: null });
+    const r = await qb.book({ p_org: org.orgId, p_kind: "out", p_item: it.id, p_qty: q, p_from: row.location_id, p_to: null, p_lot: row.lot, p_expiry: row.expiry, p_supplier: null, p_delivery: null, p_note: null, p_delta: null }, `− ${fmtQty(it, q)} ${it.name}`);
     setBusy(false);
     if (r.error) { say("err", errText(r.error)); return; }
-    await load();
-    const e = { id: Math.random().toString(36).slice(2), item: it, qty: q, loc: row.location_id, lot: row.lot, expiry: row.expiry, rest: r.data && r.data.qty, at: new Date() };
+    if (r.queued) row.qty = r2(Number(row.qty) - q); else await load(); // offline: Bestand auf dem Gerät mitzählen
+    const e = { id: Math.random().toString(36).slice(2), item: it, qty: q, loc: row.location_id, lot: row.lot, expiry: row.expiry, rest: r.queued ? row.qty : r.data && r.data.qty, at: new Date(), queued: !!r.queued };
     setLog((l) => [e, ...l].slice(0, 50));
     setCur(null);
-    say("ok", tx("− {0} {1} aus {2}{3} · Rest hier: {4}", fmtQty(it, q), it.name, tree.path(row.location_id), row.lot ? ` · Lot ${row.lot}` : "", fmtQty(it, e.rest)));
+    say(r.queued ? "warn" : "ok", (r.queued ? "📴 " : "") + tx("− {0} {1} aus {2}{3} · Rest hier: {4}", fmtQty(it, q), it.name, tree.path(row.location_id), row.lot ? ` · Lot ${row.lot}` : "", fmtQty(it, e.rest)));
     focus();
   }
   async function undo(e) {
     setBusy(true);
-    const r = await sb.rpc("inv_book", { p_org: org.orgId, p_kind: "in", p_item: e.item.id, p_qty: e.qty, p_from: null, p_to: e.loc, p_lot: e.lot, p_expiry: e.expiry, p_supplier: null, p_delivery: null, p_note: tx("Rückgängig (Scan)"), p_delta: null });
+    const r = await qb.book({ p_org: org.orgId, p_kind: "in", p_item: e.item.id, p_qty: e.qty, p_from: null, p_to: e.loc, p_lot: e.lot, p_expiry: e.expiry, p_supplier: null, p_delivery: null, p_note: tx("Rückgängig (Scan)"), p_delta: null }, `↩ ${e.item.name}`);
     setBusy(false);
     if (r.error) return say("err", errText(r.error));
     await load();
@@ -145,9 +208,10 @@ export default function LagerScan({ ctx }) {
     if (!(q > 0)) return say("err", tx("Bitte eine gültige Menge eintragen."));
     if (mode === "move" && !toLoc) return say("err", tx("Jetzt den Ziel-Ort scannen."));
     setBusy(true);
-    const r = await sb.rpc("inv_book", { p_org: org.orgId, p_kind: mode, p_item: it.id, p_qty: q, p_from: row.location_id, p_to: mode === "move" ? toLoc : null, p_lot: row.lot, p_expiry: row.expiry, p_supplier: null, p_delivery: null, p_note: null, p_delta: null });
+    const r = await qb.book({ p_org: org.orgId, p_kind: mode, p_item: it.id, p_qty: q, p_from: row.location_id, p_to: mode === "move" ? toLoc : null, p_lot: row.lot, p_expiry: row.expiry, p_supplier: null, p_delivery: null, p_note: null, p_delta: null }, `${mode === "move" ? "→" : "−"} ${fmtQty(it, q)} ${it.name}`);
     setBusy(false);
     if (r.error) return say("err", errText(r.error));
+    if (r.queued) { row.qty = r2(Number(row.qty) - q); setCur(null); setToLoc(null); say("warn", tx("📴 Ohne Internet gespeichert: {0} {1} – wird automatisch gesendet.", fmtQty(it, q), it.name)); focus(); return; }
     await load();
     if (mode === "out") setLog((l) => [{ id: Math.random().toString(36).slice(2), item: it, qty: q, loc: row.location_id, lot: row.lot, expiry: row.expiry, rest: r.data && r.data.qty, at: new Date() }, ...l].slice(0, 50));
     say("ok", mode === "move" ? tx("Umgelagert ✓ {0} → {1}", fmtQty(it, q), tree.path(toLoc)) : tx("− {0} {1} aus {2}{3} · Rest hier: {4}", fmtQty(it, q), it.name, tree.path(row.location_id), row.lot ? ` · Lot ${row.lot}` : "", fmtQty(it, r.data && r.data.qty)));
@@ -197,17 +261,21 @@ export default function LagerScan({ ctx }) {
   async function bookGroup(g) {
     if (!g.loc) return say("err", tx("Für diese Artikel ist kein Hauptlagerplatz festgelegt – bitte einen Ort wählen."));
     setBusy(true);
+    let queued = 0;
     for (const e of g.entries) {
-      const r = await sb.rpc("inv_book", { p_org: org.orgId, p_kind: "in", p_item: e.item.id, p_qty: e.base, p_from: null, p_to: g.loc, p_lot: e.lot, p_expiry: e.expiry || null, p_supplier: hdr.supplier || null, p_delivery: hdr.delivery || null, p_note: null, p_delta: null });
+      if (e.booked) continue;
+      const r = await qb.book({ p_org: org.orgId, p_kind: "in", p_item: e.item.id, p_qty: e.base, p_from: null, p_to: g.loc, p_lot: e.lot, p_expiry: e.expiry || null, p_supplier: hdr.supplier || null, p_delivery: hdr.delivery || null, p_note: null, p_delta: null }, `+ ${fmtQty(e.item, e.base)} ${e.item.name}`);
       if (r.error) { setBusy(false); return say("err", `${e.item.name}: ${errText(r.error)}`); }
+      if (r.queued) queued++;
       e.booked = true;
     }
     setBusy(false);
     const next = plan.map((x) => (x === g ? { ...x, done: true } : x));
     setPlan(next);
-    await load();
-    if (next.every((x) => x.done)) { say("ok", tx("Alles eingelagert ✓")); setLines([]); setHdr({ supplier: "", delivery: "" }); }
-    else say("ok", tx("Eingelagert ✓ {0}", tree.path(g.loc)));
+    if (!queued) await load();
+    const off = queued ? " · " + tx("📴 ohne Internet gespeichert – wird automatisch gesendet") : "";
+    if (next.every((x) => x.done)) { say(queued ? "warn" : "ok", tx("Alles eingelagert ✓") + off); setLines([]); setHdr({ supplier: "", delivery: "" }); }
+    else say(queued ? "warn" : "ok", tx("Eingelagert ✓ {0}", tree.path(g.loc)) + off);
     focus();
   }
   function csvPlan() {
@@ -244,6 +312,20 @@ export default function LagerScan({ ctx }) {
 
   return (
     <div className="max-w-3xl space-y-3" data-scan>
+      {(!qb.online || qb.queue.length > 0) && (
+        <div role="status" data-offline className={`flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-sm ${qb.online ? "border-sky-300 bg-sky-50 text-sky-900" : "border-amber-400 bg-amber-50 text-amber-900"}`}>
+          <span className="font-semibold">{qb.online ? "🔄 " + tx("Wird gesendet …") : "📴 " + tx("Ohne Internet")}</span>
+          <span className="flex-1">{qb.queue.length ? tx("{0} Buchungen auf diesem Gerät gespeichert – sie werden automatisch gesendet, sobald Internet da ist.", qb.queue.length) : tx("Scannen geht weiter. Buchungen werden auf dem Gerät gespeichert.")}</span>
+          {qb.online && qb.queue.length > 0 && <button type="button" className="text-xs underline" onClick={qb.sync}>{tx("Jetzt senden")}</button>}
+        </div>
+      )}
+      {qb.failed.length > 0 && (
+        <div role="alert" className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-sm text-rose-900" data-offline-failed>
+          <b>{tx("Diese Buchungen von unterwegs gingen nicht durch:")}</b>
+          <ul className="mt-1 list-disc pl-5">{qb.failed.map((f) => <li key={f.id}>{f.label} – {f.err}</li>)}</ul>
+          <button type="button" className="mt-1 text-xs underline" onClick={qb.dismiss}>{tx("Verstanden")}</button>
+        </div>
+      )}
       <div className="grid grid-cols-4 gap-1.5 sm:flex sm:flex-wrap" role="group" aria-label={tx("Art")}>
         {MODES.map(([k, l]) => <button key={k} type="button" aria-pressed={mode === k} onClick={() => setModeClean(k)} className={`min-h-[44px] rounded-full border px-1 text-sm font-semibold sm:px-4 ${mode === k ? "border-teal-600 bg-teal-600 text-white" : "border-slate-300 bg-white text-slate-700"}`}>{tx(l)}</button>)}
       </div>
@@ -251,12 +333,14 @@ export default function LagerScan({ ctx }) {
       <div className="rounded-xl border-2 border-teal-500 bg-white p-3">
         <div className="flex items-center gap-2">
           <ScanLine size={22} className="shrink-0 text-teal-600" aria-hidden="true" />
-          <input ref={field} data-scan-input className="min-w-0 flex-1 border-0 bg-transparent py-2 text-lg focus:outline-none" placeholder={tx("Hier scannen (Handscanner) oder Code tippen + Enter")} value={val} onChange={(e) => setVal(e.target.value)} onKeyDown={onKey} autoComplete="off" autoCapitalize="off" spellCheck={false} aria-label={tx("Code")} />
+          <input ref={field} data-scan-input inputMode={touch && !typing ? "none" : "text"} className="min-w-0 flex-1 border-0 bg-transparent py-2 text-lg focus:outline-none" placeholder={tx("Hier scannen (Handscanner) oder Code tippen + Enter")} value={val} onChange={(e) => setVal(e.target.value)} onKeyDown={onKey} autoComplete="off" autoCapitalize="off" spellCheck={false} aria-label={tx("Code")} />
+          {touch && <button type="button" data-kbd className={`rounded-lg border px-2.5 py-2 text-lg ${typing ? "border-teal-500 bg-teal-50" : "border-slate-300 bg-white"}`} aria-pressed={typing} aria-label={tx("Tastatur")} onMouseDown={(e) => e.preventDefault()} onClick={() => { setTyping((t) => !t); setTimeout(() => { if (field.current) { field.current.blur(); field.current.focus(); } }, 30); }}>⌨</button>}
           <button type="button" className={btnPrimary} onClick={() => setCam(true)}><Camera size={18} />{tx("Kamera")}</button>
         </div>
         <p className="mt-1 text-[11px] text-slate-500">{mode === "out" ? (fast ? tx("Ort scannen (QR am Schrank/Kühlschrank), dann jeden entnommenen Artikel scannen – fertig.") : tx("Erst den Ort scannen (QR am Schrank/Kühlschrank), dann den Artikel. Gleichen Artikel nochmal scannen = +1.")) : mode === "in" ? tx("Alle gelieferten Artikel nacheinander scannen. Gleicher Code = +1. Danach „Einlagerliste“.") : mode === "move" ? tx("Von-Ort scannen, dann Artikel, dann den Ziel-Ort.") : tx("Ort oder Artikel scannen.")}</p>
       </div>
-      {msg && <div role="status" className={`rounded-lg border px-3 py-2 text-sm font-medium ${tone[msg.kind]}`}>{msg.text}</div>}
+      {msg && <div role="status" className={`rounded-lg border px-3 py-2 text-sm font-medium ${tone[msg.kind]}`}>{msg.text}
+        {msg.action && <button type="button" data-book-as-in className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-400 bg-white px-3 py-2 text-sm font-semibold text-emerald-800 hover:bg-emerald-50" onClick={() => bookAsIn(msg.action)}><Plus size={15} />{tx("Stattdessen als Wareneingang buchen?")}</button>}</div>}
       {newItem && canManage && <button type="button" className={btnLight} onClick={() => setNewItem({ ...newItem, open: true })}><Plus size={15} />{tx("Neuen Artikel mit Code {0} anlegen", newItem.code)}</button>}
 
       {mode === "out" && (
@@ -350,7 +434,7 @@ export default function LagerScan({ ctx }) {
             </div>
           ))}
           {!lines.length && <p className="text-sm text-slate-500">{tx("Noch nichts gescannt.")}</p>}
-          {lines.length > 0 && <div className="flex justify-end"><button type="button" className={`${btnPrimary} min-h-[44px] px-5 text-base`} onClick={makePlan}>{tx("Einlagerliste ({0} Positionen)", lines.length)}</button></div>}
+          {lines.length > 0 && <div className="flex justify-end"><button type="button" className={`${btnPrimary} min-h-[44px] px-5 text-base`} onClick={makePlan}>{lines.length === 1 ? tx("Einlagerliste (1 Position)") : tx("Einlagerliste ({0} Positionen)", lines.length)}</button></div>}
         </div>
       )}
       {mode === "in" && plan && (

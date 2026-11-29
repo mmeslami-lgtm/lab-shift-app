@@ -114,9 +114,17 @@ export function useInvData(org) {
       sb.from("inv_item_units").select("*").eq("org_id", o),
     ]);
     const err = [l, i, c, p, s, st].find((x) => x.error);
-    if (err) { setLoadErr(errText(err.error)); setLoaded(true); return; }
-    setD({ locs: l.data || [], items: i.data || [], codes: c.data || [], places: p.data || [], stock: s.data || [], settings: st.data || null, orders: (oo.error ? [] : oo.data) || [],
-      units: (un.error ? [] : un.data) || [], itemUnits: (iu.error ? [] : iu.data) || [] });
+    const cacheKey = `dg-inv-cache:${o}`; // Offline (29.11.2026): letzter Stand auf dem Gerät
+    if (err) {
+      if (/failed to fetch|networkerror|load failed|network request failed|fetch failed/i.test(String(err.error && (err.error.message || err.error.details) || "")) || navigator.onLine === false) {
+        try { const c0 = JSON.parse(window.localStorage.getItem(cacheKey) || "null"); if (c0) { setD(c0); setLoadErr(null); setLoaded(true); return; } } catch (e) { /* kein Stand */ }
+      }
+      setLoadErr(errText(err.error)); setLoaded(true); return;
+    }
+    const next = { locs: l.data || [], items: i.data || [], codes: c.data || [], places: p.data || [], stock: s.data || [], settings: st.data || null, orders: (oo.error ? [] : oo.data) || [],
+      units: (un.error ? [] : un.data) || [], itemUnits: (iu.error ? [] : iu.data) || [] };
+    setD(next);
+    try { window.localStorage.setItem(cacheKey, JSON.stringify(next)); } catch (e) { /* zu groß – dann eben ohne */ }
     setLoadErr(null); setLoaded(true);
   }, [sb, org.orgId]);
   useEffect(() => { load(); }, [load]);
@@ -201,21 +209,83 @@ export function LocSelect({ tree, value, onChange, empty, filter }) {
 }
 
 // ---------- Etiketten drucken (QR + Text) ----------
-async function printLabels(org, entries) {
+// 29.11.2026: vor dem Drucken ein Fenster: Format (A4-Papier, Etikettenbögen, Etikettendrucker), Anzahl je Etikett,
+// auf Bögen „erste n überspringen“ (angebrochener Bogen). Wahl wird im Browser gemerkt.
+const LABEL_FORMATS = [
+  { k: "a4", l: "A4-Papier – 2 Spalten (zum Ausschneiden)", page: "A4", margin: "10mm", cols: 2, w: null, h: 34, gap: 4, qr: 28, sheet: false },
+  { k: "s24", l: "A4-Etikettenbogen – 24 Stück (70 × 37 mm)", page: "A4", margin: "0.5mm 0 0 0", cols: 3, w: 70, h: 37, gap: 0, qr: 27, sheet: true },
+  { k: "s40", l: "A4-Etikettenbogen – 40 Stück (48,5 × 25,4 mm)", page: "A4", margin: "21.5mm 8mm 0 8mm", cols: 4, w: 48.5, h: 25.4, gap: 0, qr: 19, sheet: true, small: true },
+  { k: "p57", l: "Etikettendrucker – 57 × 32 mm", page: "57mm 32mm", margin: "0", cols: 1, w: 57, h: 32, gap: 0, qr: 25, roll: true },
+  { k: "p62", l: "Etikettendrucker – 62 × 29 mm (z. B. Brother)", page: "62mm 29mm", margin: "0", cols: 1, w: 62, h: 29, gap: 0, qr: 23, roll: true },
+];
+function printLabels(org, entries) {
+  if (!entries || !entries.length) return;
+  window.dispatchEvent(new CustomEvent("dg-labels", { detail: { org, entries } }));
+}
+async function doPrintLabels(org, entries, fmt, copies, skip) {
+  const F = LABEL_FORMATS.find((x) => x.k === fmt) || LABEL_FORMATS[0];
   const w = window.open("", "_blank");
   if (!w) { window.alert(tx("Das Druckfenster wurde blockiert. Bitte Pop-ups für diese Seite erlauben.")); return; }
   const lh = await loadLetterhead(org.supabase, org.orgId);
   const esc = (v) => String(v == null ? "" : v).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-  const cells = entries.map((e) => `<div class="lab"><div class="qr">${qrSvg(e.code, 110)}</div><div class="tx"><div class="nm">${esc(e.title)}</div>${e.sub ? `<div class="sb">${esc(e.sub)}</div>` : ""}<div class="cd">${esc(e.code)}</div>${lh && lh.name ? `<div class="fm">${esc(lh.name)}</div>` : ""}</div></div>`).join("");
+  const one = (e) => `<div class="lab"><div class="qr">${qrSvg(e.code, 110)}</div><div class="tx"><div class="nm">${esc(e.title)}</div>${e.sub && !F.small ? `<div class="sb">${esc(e.sub)}</div>` : ""}<div class="cd">${esc(e.code)}</div>${lh && lh.name && !F.small && !F.roll ? `<div class="fm">${esc(lh.name)}</div>` : ""}</div></div>`;
+  const n = Math.max(1, Math.min(500, Math.round(copies) || 1));
+  const cells = (F.sheet ? Array.from({ length: Math.max(0, Math.round(skip) || 0) }, () => '<div class="lab empty"></div>').join("") : "") + entries.map((e) => Array.from({ length: n }, () => one(e)).join("")).join("");
+  const col = F.w ? `${F.w}mm` : "1fr";
   w.document.open();
   w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(tx("Etiketten"))}</title><style>
-    @page{size:A4;margin:10mm}body{margin:0;font:10pt Arial,sans-serif;color:#0f172a}
-    .grid{display:grid;grid-template-columns:repeat(2,1fr);gap:4mm}
-    .lab{display:flex;gap:4mm;align-items:center;border:1px dashed #94a3b8;border-radius:3mm;padding:3mm;break-inside:avoid;height:34mm;box-sizing:border-box}
-    .qr svg{width:28mm;height:28mm;display:block}.tx{min-width:0}.nm{font-weight:700;font-size:12pt;line-height:1.2}
-    .sb{color:#475569;font-size:8.5pt;margin-top:1mm}.cd{font:700 11pt monospace;margin-top:2mm;letter-spacing:.05em}.fm{color:#94a3b8;font-size:7.5pt;margin-top:1mm}
-    </style></head><body><div class="grid">${cells}</div><script>window.onload=function(){setTimeout(function(){window.print()},200)}</script></body></html>`);
+    @page{size:${F.page};margin:${F.margin}}*{box-sizing:border-box}body{margin:0;font:10pt Arial,sans-serif;color:#0f172a}
+    .grid{display:grid;grid-template-columns:repeat(${F.cols},${col});gap:${F.gap}mm}
+    .lab{display:flex;gap:${F.small ? 1.5 : 3}mm;align-items:center;${F.sheet || F.roll ? "" : "border:1px dashed #94a3b8;border-radius:3mm;"}padding:${F.small ? "1.5mm" : "2.5mm"};break-inside:avoid;page-break-inside:avoid;height:${F.h}mm;overflow:hidden;${F.roll ? "page-break-after:always;break-after:page;" : ""}}
+    .lab.empty{visibility:hidden}
+    .qr svg{width:${F.qr}mm;height:${F.qr}mm;display:block}.tx{min-width:0;overflow:hidden}
+    .nm{font-weight:700;font-size:${F.small ? 7.5 : 10.5}pt;line-height:1.15;max-height:${F.small ? 3 : 2.4}em;overflow:hidden}
+    .sb{color:#475569;font-size:7.5pt;margin-top:.8mm;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .cd{font:700 ${F.small ? 7 : 9.5}pt monospace;margin-top:1mm;letter-spacing:.03em}.fm{color:#94a3b8;font-size:6.5pt;margin-top:.8mm}
+    </style></head><body><div class="grid">${cells}</div><script>window.onload=function(){setTimeout(function(){window.print()},250)}</script></body></html>`);
   w.document.close();
+}
+function LabelHost() {
+  const [job, setJob] = useState(null);
+  const saved = (() => { try { return JSON.parse(window.localStorage.getItem("dg-inv-labels") || "{}"); } catch (e) { return {}; } })();
+  const [fmt, setFmt] = useState(saved.fmt || "a4");
+  const [copies, setCopies] = useState("1");
+  const [skip, setSkip] = useState("0");
+  useEffect(() => {
+    const on = (e) => { setJob(e.detail); setCopies("1"); setSkip("0"); };
+    window.addEventListener("dg-labels", on);
+    return () => window.removeEventListener("dg-labels", on);
+  }, []);
+  if (!job) return null;
+  const F = LABEL_FORMATS.find((x) => x.k === fmt) || LABEL_FORMATS[0];
+  const n = Math.max(1, Math.min(500, Math.round(num(copies)) || 1));
+  const total = job.entries.length * n;
+  function go() {
+    try { window.localStorage.setItem("dg-inv-labels", JSON.stringify({ fmt })); } catch (e) { /* ignore */ }
+    doPrintLabels(job.org, job.entries, fmt, n, F.sheet ? num(skip) : 0);
+    setJob(null);
+  }
+  return (
+    <Modal title={tx("Etiketten drucken")} onClose={() => setJob(null)}>
+      <div className="space-y-3" data-label-dialog>
+        <p className="text-sm text-slate-600">{job.entries.length === 1 ? tx("Etikett für: {0}", job.entries[0].title) : tx("{0} verschiedene Etiketten", job.entries.length)}</p>
+        <label className="block"><span className={lbl}>{tx("Format")}</span>
+          <select className={inp} value={fmt} onChange={(e) => setFmt(e.target.value)} data-label-format>
+            {LABEL_FORMATS.map((x) => <option key={x.k} value={x.k}>{tx(x.l)}</option>)}
+          </select></label>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="block"><span className={lbl}>{tx("Anzahl je Etikett")}</span><input type="number" min="1" max="500" className={inp} value={copies} onChange={(e) => setCopies(e.target.value)} data-label-copies /></label>
+          {F.sheet && <label className="block"><span className={lbl}>{tx("Angebrochener Bogen: erste … überspringen")}</span><input type="number" min="0" max={F.cols * 11} className={inp} value={skip} onChange={(e) => setSkip(e.target.value)} /></label>}
+        </div>
+        <p className="text-xs text-slate-500">{F.roll ? tx("Beim Drucken im Druckfenster den Etikettendrucker und die Papiergröße {0} wählen, Ränder: keine.", `${String(F.w).replace(".", ",")} × ${F.h} mm`) : F.sheet ? tx("Beim Drucken: Skalierung 100 % (nicht „an Seite anpassen“), Ränder: keine.") : tx("Auf normales Papier drucken und an der gestrichelten Linie ausschneiden.")}</p>
+        <div className="flex items-center justify-end gap-2">
+          <span className="mr-auto text-sm text-slate-600">{tx("Zusammen: {0} Etiketten", total)}</span>
+          <button type="button" className={btnLight} onClick={() => setJob(null)}>{tx("Abbrechen")}</button>
+          <button type="button" className={btnPrimary} onClick={go} data-label-print><Printer size={15} />{tx("Drucken")}</button>
+        </div>
+      </div>
+    </Modal>
+  );
 }
 
 // ---------- Bestandsliste: für einen Ort (mit Unter-Orten), einen Artikel oder alles – Drucken oder Excel (CSV) ----------
@@ -326,6 +396,7 @@ export default function LagerView() {
         <span className="min-w-0 flex-1 truncate text-sm text-slate-600"><b className="text-slate-800">Dienstigo</b> · {org.orgName} · {tx(ROLE_LABEL[org.role] || org.role)}</span>
         <button type="button" className="rounded-lg p-2 text-slate-500" onClick={() => sb.auth.signOut()} aria-label={tx("Abmelden")}><LogOut size={18} /></button>
       </div>
+      <LabelHost />
       <PlannerShell sidebar={sidebar}>
         <header className="dg-pagehead"><div><h1>{tx(h1)}</h1><p>{tx(sub)}</p></div></header>
         {loadErr && <div role="alert" className="rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-800">{loadErr}</div>}
@@ -1097,7 +1168,8 @@ function LocsView({ ctx }) {
         {tree.order.filter((l) => !unitF || locShow.has(l.id)).map((l) => (
           <div key={l.id} className={`flex flex-wrap items-center gap-2 border-b border-slate-100 py-2 pr-3 text-sm last:border-0 ${l.active ? "" : "opacity-50"} ${unitF && !locHit(l) ? "bg-slate-50 text-slate-400" : ""}`} style={{ paddingLeft: 12 + l.depth * 22 }}>
             <input type="checkbox" checked={sel.includes(l.id)} onChange={() => toggleSel(l.id)} aria-label={tx("Für Etiketten auswählen")} />
-            <span className="min-w-0 flex-1">
+            {/* Handy: Name in eigener Zeile, Knöpfe darunter (29.11.2026 – ▲▼ lagen sonst über dem Text) */}
+            <span className="min-w-[70%] flex-1 break-words sm:min-w-0">
               <button type="button" className="font-medium text-slate-800 hover:underline" onClick={() => canManage && setDlg({ loc: l })}>{l.name}</button>
               {COLD.includes(l.kind) && <Snowflake size={13} className="ml-1 inline-block align-[-2px] text-sky-600" aria-hidden="true" />}
               <span className="ml-2 text-xs text-slate-500">{tx((LOC_KINDS.find((k) => k[0] === l.kind) || ["", "Sonstiges"])[1])}</span>
@@ -1106,11 +1178,13 @@ function LocsView({ ctx }) {
               {d.settings && d.settings.main_location_id === l.id && <span className={`${chip} ml-2 border-teal-300 text-teal-800`}>{tx("Hauptlager")}</span>}
               {stockAt(l.id) > 0 && <span className="ml-2 text-xs text-slate-500">{tx("{0} Bestandszeilen", stockAt(l.id))}</span>}
             </span>
-            {canManage && <span className="flex items-center"><button type="button" className="rounded px-1.5 text-slate-500 hover:bg-slate-100 disabled:opacity-30" disabled={busy} onClick={() => shift(l, -1)} aria-label={tx("nach oben")}>▲</button><button type="button" className="rounded px-1.5 text-slate-500 hover:bg-slate-100 disabled:opacity-30" disabled={busy} onClick={() => shift(l, 1)} aria-label={tx("nach unten")}>▼</button></span>}
-            {canManage && <button type="button" className="text-xs text-teal-700 underline" onClick={() => setDlg({ parent: l.id })}>+ {tx("Unter-Ort")}</button>}
-            <button type="button" className="text-xs text-teal-700 underline" onClick={() => setRep(l.id)}>{tx("Bestand")}</button>
-            <button type="button" className="text-xs text-teal-700 underline" onClick={() => printLabels(org, labelsFor(sub(l.id)))}>{tx("Etiketten")}</button>
-            {canManage && <button type="button" className="text-xs text-rose-700 underline" onClick={() => setDel(l)}>{tx("Löschen")}</button>}
+            <span className="ml-auto flex flex-wrap items-center justify-end gap-x-3 gap-y-1" data-loc-actions>
+              {canManage && <span className="flex shrink-0 items-center gap-1"><button type="button" className="h-8 w-8 rounded border border-slate-200 text-slate-600 hover:bg-slate-100 disabled:opacity-30" disabled={busy} onClick={() => shift(l, -1)} aria-label={tx("nach oben")}>▲</button><button type="button" className="h-8 w-8 rounded border border-slate-200 text-slate-600 hover:bg-slate-100 disabled:opacity-30" disabled={busy} onClick={() => shift(l, 1)} aria-label={tx("nach unten")}>▼</button></span>}
+              {canManage && <button type="button" className="shrink-0 text-xs text-teal-700 underline" onClick={() => setDlg({ parent: l.id })}>+ {tx("Unter-Ort")}</button>}
+              <button type="button" className="shrink-0 text-xs text-teal-700 underline" onClick={() => setRep(l.id)}>{tx("Bestand")}</button>
+              <button type="button" className="shrink-0 text-xs text-teal-700 underline" onClick={() => printLabels(org, labelsFor(sub(l.id)))}>{tx("Etiketten")}</button>
+              {canManage && <button type="button" className="shrink-0 text-xs text-rose-700 underline" onClick={() => setDel(l)}>{tx("Löschen")}</button>}
+            </span>
           </div>
         ))}
         {!tree.order.length && <p className="px-4 py-3 text-sm text-slate-500">{tx("Noch keine Orte. Beginnen Sie z. B. mit „Hauptlager“ oder einem Gebäude.")}</p>}

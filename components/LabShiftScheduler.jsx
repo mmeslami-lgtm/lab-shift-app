@@ -10,11 +10,13 @@ import Fold from "./Fold";
 import SickCoverDialog from "./SickCoverDialog";
 import { scorePlan, VARIANTS } from "../lib/planScore";
 import PublishPanel from "./PublishPanel";
+import WeekBoard from "./WeekBoard";
 import { absentConflicts, conflictKey, offKindMap, loadCovers, coverIndex, draftPairs, shortNote } from "../lib/absentConflicts";
 import { fetchAll } from "../lib/fetchAll";
 import { computeChanges } from "../lib/planDiff";
 import { planSig, cloneDays, useUnsavedWarning, LEAVE_MSG } from "../lib/draftGuard";
 import { tailFor, tailKey, tailRun, loadMonthTail } from "../lib/monthTail";
+import { makeAvailability } from "../lib/availability";
 import { openPrintView } from "../lib/printPlan";
 import { Calendar, Users, AlertTriangle, RefreshCw, Plus, Trash2, Copy, Check, ClipboardList, Info, Printer } from "lucide-react";
 import { storage } from "../lib/storage";
@@ -1763,6 +1765,25 @@ function LabShiftSchedulerInner() {
   const reasonOff = (id, day) => (offKind[id] && offKind[id][day])
     || (cover.swapGone[`${id}|${day}`] ? `Tausch mit ${staffMap[cover.swapGone[`${id}|${day}`]] || "?"}` : "")
     || shortNote((cover.byReplaced[`${id}|${day}`] || {}).note);
+  // Wochenansicht (29.11.2026): wer ist an diesem Tag frei? – nicht schon eingeteilt, kein Urlaub/Krank/Wunsch-frei,
+  // nicht am Vortag im Nachtdienst (Ruhezeit). Minijob/Teilzeit zählen mit; Stunden „ist/Ziel“ helfen beim Auswählen.
+  // Verfügbar (29.11.2026) nach den Regeln des Plans (lib/availability.js): Urlaub/Krank/Wunsch-frei, 2 Ruhetage nach
+  // Nachtdienst, höchstens 6 Tage in Folge, Wochenende befreit; je Karte: kein Frühdienst nach Spätdienst, Nachtblock ≤ 4.
+  const avail = useMemo(() => makeAvailability({
+    days: schedule ? schedule.days : [], tail: tailFor(year, monthIdx), staffList, offKind,
+    restKeys: ["N"], homeKeys: [], lateKeys: ["S"], earlyKey: "F", labelOf: (k) => shiftLabels[k] || k,
+  }), [schedule, staffList, offKind, shiftLabels, year, monthIdx]); // eslint-disable-line react-hooks/exhaustive-deps
+  const byNeed = (a, b) => (((schedule && schedule.hours[a.id]) || 0) - ((schedule && schedule.targetOf[a.id]) || 0)) - (((schedule && schedule.hours[b.id]) || 0) - ((schedule && schedule.targetOf[b.id]) || 0));
+  const weekFree = (di) => staffList.filter((s) => !avail.dayWhy(s.id, di)).sort(byNeed);
+  const cellOptions = (di, st, val, emptyLabel) => {
+    const free = staffList.filter((s) => !avail.cellWhy(s.id, di, st)).sort(byNeed); const ids = new Set(free.map((s) => s.id));
+    const note = (s) => (schedule ? ` · ${Math.round(schedule.hours[s.id] || 0)}/${Math.round(schedule.targetOf[s.id] || 0)} h` : "");
+    return <>
+      <option value="">{emptyLabel || "— leer —"}</option>
+      {free.length > 0 && <optgroup label="✓ Verfügbar">{free.map((s) => <option key={s.id} value={s.id}>{s.name}{note(s)}</option>)}</optgroup>}
+      <optgroup label="Alle anderen">{staffList.filter((s) => !ids.has(s.id)).map((s) => { const why = s.id === val ? null : avail.cellWhy(s.id, di, st); return <option key={s.id} value={s.id}>{s.name}{why ? ` (${why})` : ""}</option>; })}</optgroup>
+    </>;
+  };
   // "Nach Mitarbeiter" + print: violet ⇄ = getauscht, red ↺ = eingesprungen (or a new draft change). { kind, text } | null
   const coverInfo = (id, day, code) => {
     if (!code || code === "U" || code === "K") return null;
@@ -1804,7 +1825,7 @@ function LabShiftSchedulerInner() {
   const conflictMap = useMemo(() => { const m = {}; conflicts.forEach((c) => { m[conflictKey(c.day, c.st, c.staffId)] = c.kind; }); return m; }, [conflicts]);
 
   // Staff × day matrix (one row per person, one column per day) — an alternate view of the same schedule.
-  const [viewMode, setViewMode] = useState("byDay"); // "byDay" | "byStaff"
+  const [viewMode, setViewMode] = useState("byWeek"); // "byWeek" (29.11.2026, Standard) | "byDay" | "byStaff"
   const staffDayMatrix = useMemo(() => {
     if (!schedule) return {};
     const matrix = {};
@@ -2948,6 +2969,11 @@ function LabShiftSchedulerInner() {
                     >
                       Nach Mitarbeiter
                     </button>
+                    <button
+                      onClick={() => setViewMode("byWeek")}
+                      data-view-week
+                      className={`px-2.5 py-1 ${viewMode === "byWeek" ? "bg-teal-600 text-white" : "bg-white text-slate-600 hover:bg-slate-50"}`}
+                    >Woche</button>
                   </div>
                 </div>
                 <div className="flex items-center gap-2 flex-wrap">
@@ -3001,7 +3027,38 @@ function LabShiftSchedulerInner() {
                   </div>
                 </div>
               )}
-              {viewMode === "byStaff" ? (
+              {viewMode === "byWeek" ? (
+                <WeekBoard
+                  days={schedule.days} year={year} monthIdx={monthIdx}
+                  rows={columnPlan.reduce((acc, c) => { const r = acc.find((x) => x.key === c.shiftType); if (r) r.slots.push(c.slotIndex); else acc.push({ key: c.shiftType, label: shiftMeta[c.shiftType].label, time: shiftMeta[c.shiftType].time, solid: shiftMeta[c.shiftType].hex && shiftMeta[c.shiftType].hex.solid, slots: [c.slotIndex] }); return acc; }, [])}
+                  nameOf={(id) => (staffList.find((x) => x.id === id) || {}).name || "?"}
+                  absent={(day) => absentByDay[day] || []}
+                  available={(di) => weekFree(di).map((s) => ({ id: s.id, name: s.name, note: `${Math.round(schedule.hours[s.id] || 0)}/${Math.round(schedule.targetOf[s.id] || 0)} h` }))}
+                  flags={null}
+                  mark={(d) => !!(sickInit && d.day >= sickInit.from && d.day <= sickInit.to)}
+                  cell={(di, st, slotIndex) => {
+                    const d = schedule.days[di];
+                    const val = (d.shifts[st] || [])[slotIndex];
+                    if (dailyDayShiftKeys.has(st) && !extraShiftRuns(dayShiftDefs.find((x) => x.key === st), d)) return { skip: true };
+                    const baseIds = baseline ? (baseline[`${d.day}|${st}`] || []) : null;
+                    const isNewHere = !!(baseIds && val && !baseIds.includes(val));
+                    const saved = val && !isNewHere ? coverInfo(val, d.day, st) : null;
+                    const conflict = val && conflictMap[conflictKey(d.day, st, val)];
+                    return {
+                      val, empty: slotIndex >= (perShiftCount[st] || 1) ? "Zusätzlich" : st === "F" && slotIndex >= 1 ? "Mangel" : null,
+                      onChange: (v) => updateSlot(di, st, slotIndex, v),
+                      options: cellOptions(di, st, val),
+                      ring: conflict ? "ring-2 ring-rose-400" : isNewHere ? "ring-2 ring-amber-400" : saved ? (saved.kind === "swap" ? "ring-2 ring-violet-500" : "ring-2 ring-rose-500") : "",
+                      notes: [
+                        conflict ? <span className="text-rose-700">⚠ {conflictMap[conflictKey(d.day, st, val)]}</span> : null,
+                        isNewHere ? <span className="text-amber-700">{"Geändert"}</span> : null,
+                        saved ? <span className={saved.kind === "swap" ? "text-violet-700" : "text-rose-700"}>{saved.kind === "swap" ? "⇄" : "↺"} {saved.text}</span> : null,
+                        
+                      ],
+                    };
+                  }}
+                />
+              ) : viewMode === "byStaff" ? (
               <div className="overflow-auto plan-scroll">
                 <table className="text-xs border-collapse">
                   <thead>
@@ -3086,10 +3143,7 @@ function LabShiftSchedulerInner() {
                                   onChange={(e) => updateSlot(di, st, slotIndex, e.target.value)}
                                   className={`w-full text-[11px] rounded-md border px-1.5 py-1 ${val ? shiftMeta[st].chip : "bg-slate-50 border-slate-200 text-slate-400"} ${isNewHere ? "ring-2 ring-amber-400" : saved ? (saved.kind === "swap" ? "ring-2 ring-violet-500" : "ring-2 ring-rose-500") : ""} ${val && conflictMap[conflictKey(d.day, st, val)] ? "!border-rose-500 ring-2 ring-rose-400" : ""}`}
                                 >
-                                  <option value="">{slotIndex >= (perShiftCount[st] || 1) ? "— (zusätzlich) —" : st === "F" && slotIndex >= 1 ? "— 1 Person (Mangel) —" : "— leer —"}</option>
-                                  {staffList.map((s) => (
-                                    <option key={s.id} value={s.id}>{s.name}</option>
-                                  ))}
+                                  {cellOptions(di, st, val, slotIndex >= (perShiftCount[st] || 1) ? "— (zusätzlich) —" : st === "F" && slotIndex >= 1 ? "— 1 Person (Mangel) —" : "— leer —")}
                                 </select>
                               )}
                               {val && conflictMap[conflictKey(d.day, st, val)] && <div className="mt-0.5 text-[10px] font-semibold text-rose-700">⚠ {conflictMap[conflictKey(d.day, st, val)]}</div>}
