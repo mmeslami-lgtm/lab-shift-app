@@ -18,6 +18,7 @@ import { fetchAll } from "../lib/fetchAll";
 import { computeChanges } from "../lib/planDiff";
 import { planSig, cloneDays, useUnsavedWarning, LEAVE_MSG } from "../lib/draftGuard";
 import { tailFor, tailKey, tailRun, loadMonthTail } from "../lib/monthTail";
+import { makeAvailability } from "../lib/availability";
 import { openPrintView } from "../lib/printPlan";
 import { scorePlan, VARIANTS } from "../lib/planScore";
 import { Calendar, Users, AlertTriangle, RefreshCw, Plus, Trash2, Copy, Check, ClipboardList, Info, Printer } from "lucide-react";
@@ -2226,22 +2227,26 @@ function LabShiftSchedulerInner() {
   const reasonOff = (id, day) => (offKind[id] && offKind[id][day])
     || (cover.swapGone[`${id}|${day}`] ? tx("Tausch mit {0}", staffMap[cover.swapGone[`${id}|${day}`]] || "?") : "")
     || shortNote((cover.byReplaced[`${id}|${day}`] || {}).note);
-  // Wochenansicht (29.11.2026): wer ist an diesem Tag frei? – nicht schon eingeteilt, kein Urlaub/Krank/Wunsch-frei,
-  // nicht am Vortag im Nachtdienst (Ruhezeit). Minijob/Teilzeit zählen mit; Stunden „ist/Ziel“ helfen beim Auswählen.
-  const weekFree = (di) => {
-    const d = schedule && schedule.days[di]; if (!d) return [];
-    const prev = di > 0 ? schedule.days[di - 1] : null;
-    return staffList.filter((s) => !Object.entries(d.shifts || {}).some(([k, a]) => !homeKeySet.has(k) && (a || []).includes(s.id)) // Rufbereitschaft zu Hause: still free for a shift
-      && !(offKind[s.id] && offKind[s.id][d.day])
-      && !(prev && restRequiringKeys.some((k) => (prev.shifts[k] || []).includes(s.id))));
-  };
-  // free for a cell: Rufbereitschaft zu Hause also with a shift that day (not with a night shift that day or the day before)
-  const freeFor = (di, st) => {
-    if (!homeKeySet.has(st)) return weekFree(di);
-    const d = schedule && schedule.days[di]; if (!d) return [];
-    const prev = di > 0 ? schedule.days[di - 1] : null;
-    return staffList.filter((s) => !(d.shifts[st] || []).includes(s.id) && !(offKind[s.id] && offKind[s.id][d.day])
-      && !restRequiringKeys.some((k) => (d.shifts[k] || []).includes(s.id) || (prev && (prev.shifts[k] || []).includes(s.id))));
+  // Verfügbar (29.11.2026, nach den Regeln des Plans – lib/availability.js): Urlaub/Krank/Wunsch-frei, Ruhetage nach
+  // Nachtdienst, höchstens 6 Tage in Folge, Wochenende befreit; je Karte zusätzlich: kein Frühdienst nach Spätdienst /
+  // Bereitschaft vor Ort, Nachtblock höchstens 4 + 2 Ruhetage, vom Nachtdienst befreit, schon eine andere Schicht.
+  const avail = useMemo(() => makeAvailability({
+    days: schedule ? schedule.days : [], tail: tailFor(year, monthIdx), staffList, offKind,
+    restKeys: restRequiringKeys, homeKeys: homeKeySet, lateKeys: ["S", ...dayOrderedKeys.filter((k) => oncallKind(k) === "site")], earlyKey: "F",
+    labelOf: (k) => shiftLabels[k] || k,
+  }), [schedule, staffList, offKind, restRequiringKeys, homeKeySet, dayOrderedKeys, shiftLabels, year, monthIdx, tailInfo]); // eslint-disable-line react-hooks/exhaustive-deps
+  const byNeed = (a, b) => (((schedule && schedule.hours[a.id]) || 0) - ((schedule && schedule.targetOf[a.id]) || 0)) - (((schedule && schedule.hours[b.id]) || 0) - ((schedule && schedule.targetOf[b.id]) || 0)); // most hours missing first
+  const weekFree = (di) => staffList.filter((s) => !avail.dayWhy(s.id, di)).sort(byNeed);
+  const freeFor = (di, st) => staffList.filter((s) => !avail.cellWhy(s.id, di, st)).sort(byNeed);
+  // list of a cell: „✓ Verfügbar“ (fits this cell, most missing hours first), then everybody else with the reason
+  const cellOptions = (di, st, val) => {
+    const free = freeFor(di, st); const ids = new Set(free.map((s) => s.id));
+    const note = (s) => (schedule ? ` · ${Math.round(schedule.hours[s.id] || 0)}/${Math.round(schedule.targetOf[s.id] || 0)} h` : "");
+    return <>
+      <option value="">{tx("— leer —")}</option>
+      {free.length > 0 && <optgroup label={tx("✓ Verfügbar")}>{free.map((s) => <option key={s.id} value={s.id}>{s.name}{note(s)}</option>)}</optgroup>}
+      <optgroup label={tx("Alle anderen")}>{staffList.filter((s) => !ids.has(s.id)).map((s) => { const why = s.id === val ? null : avail.cellWhy(s.id, di, st); return <option key={s.id} value={s.id}>{s.name}{why ? ` (${tx(why)})` : ""}</option>; })}</optgroup>
+    </>;
   };
   // "Nach Mitarbeiter" + print: violet ⇄ = getauscht, red ↺ = eingesprungen (or a new draft change). { kind, text } | null
   const coverInfo = (id, day, code) => {
@@ -3725,7 +3730,7 @@ function LabShiftSchedulerInner() {
                     return {
                       val, empty: null,
                       onChange: (v) => updateSlot(di, st, slotIndex, v),
-                      options: multiOn ? <><option value="">{tx("— leer —")}</option>{placeOptions(d, st, val)}</> : (() => { const free = freeFor(di, st).map((s) => s.id); return <><option value="">{tx("— leer —")}</option>{free.length > 0 && <optgroup label={tx("✓ Verfügbar")}>{staffList.filter((s) => free.includes(s.id)).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</optgroup>}<optgroup label={tx("Alle anderen")}>{staffList.filter((s) => !free.includes(s.id)).map((s) => <option key={s.id} value={s.id}>{s.name}{reasonOff(s.id, d.day) ? ` (${tx(reasonOff(s.id, d.day))})` : ""}</option>)}</optgroup></>; })(),
+                      options: multiOn ? <><option value="">{tx("— leer —")}</option>{placeOptions(d, st, val)}</> : cellOptions(di, st, val),
                       ring: conflict ? "ring-2 ring-rose-400" : isNewHere ? "ring-2 ring-amber-400" : saved ? (saved.kind === "swap" ? "ring-2 ring-violet-500" : "ring-2 ring-rose-500") : "",
                       notes: [
                         conflict ? <span className="text-rose-700">⚠ {tx(conflictMap[conflictKey(d.day, st, val)])}</span> : null,
@@ -3827,10 +3832,7 @@ function LabShiftSchedulerInner() {
                                   onChange={(e) => updateSlot(di, st, slotIndex, e.target.value)}
                                   className={`w-full text-[11px] rounded-md border px-1.5 py-1 ${val ? shiftMeta[st].chip : "bg-slate-50 border-slate-200 text-slate-400"} ${isNewHere ? "ring-2 ring-amber-400" : saved ? (saved.kind === "swap" ? "ring-2 ring-violet-500" : "ring-2 ring-rose-500") : ""} ${val && conflictMap[conflictKey(d.day, st, val)] ? "!border-rose-500 ring-2 ring-rose-400" : ""}`}
                                 >
-                                  <option value="">{tx("— leer —")}</option>
-                                  {multiOn ? placeOptions(d, st, val) : staffList.map((s) => (
-                                    <option key={s.id} value={s.id}>{s.name}</option>
-                                  ))}
+                                  {multiOn ? <><option value="">{tx("— leer —")}</option>{placeOptions(d, st, val)}</> : cellOptions(di, st, val)}
                                 </select>
                               )}
                               {multiOn && val && !inTeam(st, val, d.day) && <div className="mt-0.5 text-[10px] font-semibold text-rose-700">{tx("nicht im Team")}</div>}

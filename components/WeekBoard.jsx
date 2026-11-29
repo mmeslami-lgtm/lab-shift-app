@@ -128,7 +128,7 @@ export default function WeekBoard({ days, year, monthIdx, rows, cell, nameOf, ab
               <tr data-week-free>
                 <th className="sticky left-0 z-10 border-r border-t-2 border-slate-200 border-t-emerald-300 bg-emerald-50 px-2 py-1.5 text-left align-top">
                   <div className="pl-1.5 text-[12px] font-semibold text-emerald-800">{tx("Verfügbar")}</div>
-                  <div className="pl-1.5 text-[10px] font-normal text-emerald-700">{tx("frei, nicht krank, kein Urlaub")}</div>
+                  <div className="pl-1.5 text-[10px] font-normal text-emerald-700">{tx("nach den Regeln: frei, kein Urlaub/Krank, keine Ruhetage, nicht zu viele Tage in Folge")}</div>
                 </th>
                 {w.list.map(({ d, di }) => {
                   const a = available(di) || [];
