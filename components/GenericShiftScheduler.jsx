@@ -16,7 +16,7 @@ import Fold from "./Fold";
 import { periodStartOf, teamRangeStart, placeLabel } from "../lib/locations";
 import { fetchAll } from "../lib/fetchAll";
 import { computeChanges } from "../lib/planDiff";
-import { planSig, cloneDays, useUnsavedWarning, LEAVE_MSG } from "../lib/draftGuard";
+import { planSig, cloneDays, useUnsavedWarning, LEAVE_MSG, markMailto } from "../lib/draftGuard";
 import { tailFor, tailKey, tailRun, loadMonthTail } from "../lib/monthTail";
 import { makeAvailability } from "../lib/availability";
 import { openPrintView } from "../lib/printPlan";
@@ -3983,6 +3983,7 @@ function LabShiftSchedulerInner() {
                             {s.email ? (
                               <a
                                 href={buildMailtoUrl(s)}
+                                onClick={markMailto}
                                 title={tx("Dienstplan an {0} senden", s.email)}
                                 className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] border border-teal-200 bg-teal-50 text-teal-700 hover:bg-teal-100 no-underline"
                               >
