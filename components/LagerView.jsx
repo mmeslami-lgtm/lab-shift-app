@@ -11,8 +11,10 @@ import PlannerShell from "./PlannerShell";
 import { tx, dmy } from "../lib/i18n";
 import { useLang } from "../lib/useLang";
 import { qrSvg } from "../lib/qr";
+import { parseScan } from "../lib/gs1";
+import CameraScan from "./CameraScan";
 import { loadLetterhead } from "../lib/letterhead";
-import { Package, Boxes, MapPin, ArrowLeftRight, History, Settings, LogOut, Plus, X, Printer, Snowflake, Search, AlertTriangle, ScanLine } from "lucide-react";
+import { Package, Boxes, MapPin, ArrowLeftRight, History, Settings, LogOut, Plus, X, Printer, Snowflake, Search, AlertTriangle, ScanLine, Camera } from "lucide-react";
 import LagerScan from "./LagerScan";
 
 const ROLE_LABEL = { owner: "Inhaber", supervisor: "Leitung", office: "Büro", planner: "Schichtplaner", employee: "Mitarbeitende" };
@@ -933,7 +935,10 @@ export function ItemDialog({ ctx, item, onClose, preset, onSaved, onCopy }) {
     if (r.error) return setMsg({ kind: "err", text: errText(r.error) });
     await load(); onClose();
   }
-  const addCode = () => { const c = newCode.trim(); if (c.length < 3) return; if (!codes.some((x) => x.code === c)) setCodes([...codes, { code: c, unit: null }]); setNewCode(""); };
+  // GS1 (DataMatrix / GS1-128): nur die GTIN speichern – Lot und Verfall ändern sich je Packung
+  const addCodeValue = (raw) => { const p = parseScan(raw); const c = (p.gs1 && p.gtin ? p.gtin : p.code || "").trim(); if (c.length < 3) return; setCodes((prev) => (prev.some((x) => x.code === c) ? prev : [...prev, { code: c, unit: null }])); setNewCode(""); };
+  const addCode = () => addCodeValue(newCode);
+  const [cam, setCam] = useState(false);
   const toggle = (k, l, hint) => <label className="flex items-start gap-2 text-sm text-slate-700"><input type="checkbox" className="mt-0.5" checked={!!f[k]} disabled={ro} onChange={(e) => set(k, e.target.checked)} /><span>{tx(l)}{hint ? <span className="block text-xs text-slate-500">{tx(hint)}</span> : null}</span></label>;
   return (
     <Modal title={item ? tx("Artikel bearbeiten") : tx("Neuer Artikel")} onClose={onClose} wide>
@@ -954,7 +959,9 @@ export function ItemDialog({ ctx, item, onClose, preset, onSaved, onCopy }) {
                     {!ro && <button type="button" aria-label={tx("Entfernen")} onClick={() => setCodes(codes.filter((x) => x.code !== c.code))}><X size={12} /></button>}</span>
                 ))}
                 {!ro && <input className={`${inpBase} w-44 font-mono`} placeholder={tx("Barcode scannen oder tippen")} value={newCode} onChange={(e) => setNewCode(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addCode(); } }} />}
-                {!ro && <button type="button" className={btnLight} onClick={addCode}><Plus size={14} /></button>}
+                {!ro && <button type="button" className={btnLight} onClick={addCode} aria-label={tx("Hinzufügen")}><Plus size={14} /></button>}
+                {!ro && <button type="button" className={btnLight} onClick={() => setCam(true)} data-item-camera><Camera size={14} />{tx("Kamera")}</button>}
+                {cam && <CameraScan onClose={() => setCam(false)} onCode={(c) => { setCam(false); addCodeValue(c); }} />}
               </div>
             </div>
           </div>
