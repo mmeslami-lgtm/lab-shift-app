@@ -10,6 +10,7 @@ import Fold from "./Fold";
 import SickCoverDialog from "./SickCoverDialog";
 import { scorePlan, VARIANTS } from "../lib/planScore";
 import PublishPanel from "./PublishPanel";
+import WeekBoard from "./WeekBoard";
 import { absentConflicts, conflictKey, offKindMap, loadCovers, coverIndex, draftPairs, shortNote } from "../lib/absentConflicts";
 import { fetchAll } from "../lib/fetchAll";
 import { computeChanges } from "../lib/planDiff";
@@ -1804,7 +1805,7 @@ function LabShiftSchedulerInner() {
   const conflictMap = useMemo(() => { const m = {}; conflicts.forEach((c) => { m[conflictKey(c.day, c.st, c.staffId)] = c.kind; }); return m; }, [conflicts]);
 
   // Staff × day matrix (one row per person, one column per day) — an alternate view of the same schedule.
-  const [viewMode, setViewMode] = useState("byDay"); // "byDay" | "byStaff"
+  const [viewMode, setViewMode] = useState("byWeek"); // "byWeek" (29.11.2026, Standard) | "byDay" | "byStaff"
   const staffDayMatrix = useMemo(() => {
     if (!schedule) return {};
     const matrix = {};
@@ -2948,6 +2949,11 @@ function LabShiftSchedulerInner() {
                     >
                       Nach Mitarbeiter
                     </button>
+                    <button
+                      onClick={() => setViewMode("byWeek")}
+                      data-view-week
+                      className={`px-2.5 py-1 ${viewMode === "byWeek" ? "bg-teal-600 text-white" : "bg-white text-slate-600 hover:bg-slate-50"}`}
+                    >Woche</button>
                   </div>
                 </div>
                 <div className="flex items-center gap-2 flex-wrap">
@@ -3001,7 +3007,37 @@ function LabShiftSchedulerInner() {
                   </div>
                 </div>
               )}
-              {viewMode === "byStaff" ? (
+              {viewMode === "byWeek" ? (
+                <WeekBoard
+                  days={schedule.days} year={year} monthIdx={monthIdx}
+                  rows={columnPlan.reduce((acc, c) => { const r = acc.find((x) => x.key === c.shiftType); if (r) r.slots.push(c.slotIndex); else acc.push({ key: c.shiftType, label: shiftMeta[c.shiftType].label, time: shiftMeta[c.shiftType].time, solid: shiftMeta[c.shiftType].hex && shiftMeta[c.shiftType].hex.solid, slots: [c.slotIndex] }); return acc; }, [])}
+                  nameOf={(id) => (staffList.find((x) => x.id === id) || {}).name || "?"}
+                  absent={(day) => absentByDay[day] || []}
+                  flags={null}
+                  mark={(d) => !!(sickInit && d.day >= sickInit.from && d.day <= sickInit.to)}
+                  cell={(di, st, slotIndex) => {
+                    const d = schedule.days[di];
+                    const val = (d.shifts[st] || [])[slotIndex];
+                    if (dailyDayShiftKeys.has(st) && !extraShiftRuns(dayShiftDefs.find((x) => x.key === st), d)) return { skip: true };
+                    const baseIds = baseline ? (baseline[`${d.day}|${st}`] || []) : null;
+                    const isNewHere = !!(baseIds && val && !baseIds.includes(val));
+                    const saved = val && !isNewHere ? coverInfo(val, d.day, st) : null;
+                    const conflict = val && conflictMap[conflictKey(d.day, st, val)];
+                    return {
+                      val, empty: slotIndex >= (perShiftCount[st] || 1) ? "Zusätzlich" : st === "F" && slotIndex >= 1 ? "Mangel" : null,
+                      onChange: (v) => updateSlot(di, st, slotIndex, v),
+                      options: <><option value="">— leer —</option>{staffList.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</>,
+                      ring: conflict ? "ring-2 ring-rose-400" : isNewHere ? "ring-2 ring-amber-400" : saved ? (saved.kind === "swap" ? "ring-2 ring-violet-500" : "ring-2 ring-rose-500") : "",
+                      notes: [
+                        conflict ? <span className="text-rose-700">⚠ {conflictMap[conflictKey(d.day, st, val)]}</span> : null,
+                        isNewHere ? <span className="text-amber-700">{"Geändert"}</span> : null,
+                        saved ? <span className={saved.kind === "swap" ? "text-violet-700" : "text-rose-700"}>{saved.kind === "swap" ? "⇄" : "↺"} {saved.text}</span> : null,
+                        
+                      ],
+                    };
+                  }}
+                />
+              ) : viewMode === "byStaff" ? (
               <div className="overflow-auto plan-scroll">
                 <table className="text-xs border-collapse">
                   <thead>
