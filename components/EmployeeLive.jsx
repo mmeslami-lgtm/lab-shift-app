@@ -305,14 +305,19 @@ export default function EmployeeLive() {
       <style>{`.tn{font-variant-numeric:tabular-nums} button:focus-visible{outline:2px solid ${PRIMARY};outline-offset:2px}`}</style>
       <div style={{ maxWidth: 440, margin: "0 auto", padding: "20px 16px 0" }}>
 
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 14 }}>
-          <div>
-            <div style={{ fontSize: 13, color: MUTED }}>{org.orgName}</div>
-            <div style={{ fontSize: 22, fontWeight: 700, letterSpacing: -0.3 }}>{(people.find((p) => p.id === my) || {}).name || org.session.user.email}</div>
+        {/* 30.11.2026: name/e-mail may be long (account without a person) – it is cut with „…“, the buttons always stay on screen */}
+        <div data-emp-head style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8, marginBottom: 14 }}>
+          <div style={{ flex: "1 1 auto", minWidth: 0 }}>
+            <div style={{ fontSize: 13, color: MUTED, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{org.orgName}</div>
+            {(() => { const nm = (people.find((p) => p.id === my) || {}).name; const label = nm || org.session.user.email; return (
+              <div title={label} style={{ fontSize: nm ? 22 : 16, fontWeight: 700, letterSpacing: -0.3, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}</div>
+            ); })()}
           </div>
-          {org.switchArea && <button onClick={org.switchArea} data-switch-area aria-label={tx("Bereich wechseln")} style={{ border: "1.5px solid #9AAED0", borderRadius: 12, background: "#fff", color: INK, fontSize: 14, fontWeight: 600, padding: "9px 10px", cursor: "pointer", marginRight: 6 }}>⇄</button>}
-          <button onClick={() => setSchulung(true)} aria-label={tx("Schulung und Hilfe")} style={{ border: "1.5px solid #9AAED0", borderRadius: 12, background: "#fff", color: INK, fontSize: 14, fontWeight: 600, padding: "9px 12px", cursor: "pointer", marginRight: 6 }}>{tx("🎓 Hilfe")}</button>
-          <button onClick={() => sb.auth.signOut()} style={{ border: "1.5px solid #9AAED0", borderRadius: 12, background: "#fff", color: INK, fontSize: 14, fontWeight: 600, padding: "9px 14px", cursor: "pointer" }}>{tx("Abmelden")}</button>
+          <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+            {org.switchArea && <button onClick={org.switchArea} data-switch-area aria-label={tx("Bereich wechseln")} style={{ border: "1.5px solid #9AAED0", borderRadius: 12, background: "#fff", color: INK, fontSize: 14, fontWeight: 600, padding: "9px 10px", cursor: "pointer" }}>⇄</button>}
+            <button onClick={() => setSchulung(true)} aria-label={tx("Schulung und Hilfe")} style={{ border: "1.5px solid #9AAED0", borderRadius: 12, background: "#fff", color: INK, fontSize: 14, fontWeight: 600, padding: "9px 10px", cursor: "pointer", whiteSpace: "nowrap" }}>{tx("🎓 Hilfe")}</button>
+            <button onClick={() => sb.auth.signOut()} style={{ border: "1.5px solid #9AAED0", borderRadius: 12, background: "#fff", color: INK, fontSize: 14, fontWeight: 600, padding: "9px 10px", cursor: "pointer", whiteSpace: "nowrap" }}>{tx("Abmelden")}</button>
+          </div>
         </div>
 
         {error && <Card style={{ background: "#FCE5EA", color: "#8A2A3E", fontSize: 13, marginBottom: 12 }}>{tx("Fehler beim Laden:")} {tx(error)}</Card>}
