@@ -142,7 +142,7 @@ export default function GulfAccounting() {
       {(org.products || []).includes("touren") && (
         <div className="dg-group">
           <div className="dg-group-label">{tx("Weitere Bereiche")}</div>
-          <a href="/touren" className="dg-item" data-touren-link><MapPin size={18} strokeWidth={1.9} aria-hidden="true" /><span className="dg-item-label">Touren</span></a>
+          <a href="/touren" className="dg-item" data-touren-link><MapPin size={18} strokeWidth={1.9} aria-hidden="true" /><span className="dg-item-label">{tx("Touren")}</span></a>
         </div>
       )}
       <div className="dg-bottom">
@@ -169,7 +169,7 @@ export default function GulfAccounting() {
       <div className="ga-only-phone mb-1 items-center gap-2 px-1 pt-1">
         <span className="dg-mark" aria-hidden="true"><Receipt size={16} strokeWidth={2} /></span>
         <span className="min-w-0 flex-1 truncate text-sm text-slate-600"><b className="text-slate-800">Gulf Accounting</b> · {org.orgName}</span>
-        {(org.products || []).includes("touren") && <a href="/touren" className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-700" data-touren-link-phone><MapPin size={14} aria-hidden="true" />Touren</a>}
+        {(org.products || []).includes("touren") && <a href="/touren" className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-700" data-touren-link-phone><MapPin size={14} aria-hidden="true" />{tx("Touren")}</a>}
         <button type="button" className="rounded-lg p-2 text-slate-600" onClick={() => sb.auth.signOut()} aria-label={tx("Abmelden")}><LogOut size={18} /></button>
       </div>
       <PlannerShell sidebar={sidebar}>
@@ -391,6 +391,7 @@ function DocEditor({ ctx, doc, onClose, onOpen }) {
     <Modal title={`${title}${f.number ? ` ${f.number}` : ` – ${tx("Entwurf")}`}`} onClose={onClose} wide>
       <div className="space-y-3" data-doc-editor>
         <div className="flex flex-wrap items-center gap-2"><StateChip doc={f} />{refDoc && <span className="text-xs text-slate-600">{tx("zu Rechnung {0}", refDoc.number)}</span>}</div>
+        {f.kind === "quote" && draft && <p className="rounded-lg bg-sky-50 px-3 py-2 text-xs text-sky-900">{tx("Angebot = Preisvorschlag an den Kunden, bevor der Auftrag fest ist. Es zählt nicht für MwSt und Umsatz. Nimmt der Kunde an: „In Rechnung umwandeln“.")}</p>}
         <div className="grid gap-3 sm:grid-cols-3">
           <Field label={f.kind === "quote" ? tx("Kunde (optional)") : tx("Kunde")} className="sm:col-span-2">
             <div className="flex gap-2">
@@ -407,7 +408,8 @@ function DocEditor({ ctx, doc, onClose, onOpen }) {
             </select>
           </Field>
           <Field label={tx("Datum")}><input type="date" className={inp} disabled={ro} value={f.issue_date || ""} onChange={(e) => set("issue_date", e.target.value)} /></Field>
-          <Field label={tx("Leistungsdatum (wenn anders)")}><input type="date" className={inp} disabled={ro} value={f.supply_date || ""} onChange={(e) => set("supply_date", e.target.value)} /></Field>
+          {f.kind !== "quote" && <Field label={tx("Leistungsdatum (wenn anders)")}><input type="date" className={inp} disabled={ro} value={f.supply_date || ""} onChange={(e) => set("supply_date", e.target.value)} title={tx("Tag, an dem die Arbeit gemacht oder die Ware geliefert wurde – nur nötig, wenn er nicht dem Rechnungsdatum entspricht.")} /></Field>}
+          {f.kind === "quote" && <Field label={tx("Gültig bis")}><input type="date" className={inp} disabled={ro} value={f.due_date || ""} onChange={(e) => set("due_date", e.target.value)} data-valid-until /></Field>}
           {f.kind === "invoice" && <Field label={tx("Fällig am")}><input type="date" className={inp} disabled={ro} value={f.due_date || ""} placeholder={addDays(f.issue_date || isoToday(), (contact && contact.payment_days) ?? ctx.s.payment_days)} onChange={(e) => set("due_date", e.target.value)} /></Field>}
           <Field label={tx("Währung")}>
             <select className={inp} disabled={ro} value={f.currency || "AED"} onChange={(e) => set("currency", e.target.value)}>{["AED", "USD", "EUR", "GBP", "SAR", "OMR", "BHD", "QAR", "KWD", "INR"].map((c) => <option key={c}>{c}</option>)}</select>
@@ -422,7 +424,7 @@ function DocEditor({ ctx, doc, onClose, onOpen }) {
             <tbody>
               {f.lines.map((l, i) => { const c = lineCalc(l); return (
                 <tr key={i} className="align-top">
-                  <td className="py-1 pr-2"><textarea rows={1} className={`${inp} min-h-[34px]`} disabled={ro} value={l.description || ""} onChange={(e) => setLine(i, "description", e.target.value)} data-line-desc />{l.touren_job_id && <div className="text-[10px] text-teal-700">↳ Touren</div>}</td>
+                  <td className="py-1 pr-2"><textarea rows={1} className={`${inp} min-h-[34px]`} disabled={ro} value={l.description || ""} onChange={(e) => setLine(i, "description", e.target.value)} data-line-desc />{l.touren_job_id && <div className="text-[10px] text-teal-700">↳ {tx("Touren")}</div>}</td>
                   <td className="py-1 pr-2"><input className={inp} disabled={ro} inputMode="decimal" value={l.qty} onChange={(e) => setLine(i, "qty", e.target.value)} data-line-qty /></td>
                   <td className="py-1 pr-2"><input className={inp} disabled={ro} value={l.unit || ""} placeholder={tx("Std.")} onChange={(e) => setLine(i, "unit", e.target.value)} /></td>
                   <td className="py-1 pr-2"><input className={inp} disabled={ro} inputMode="decimal" value={l.unit_price} onChange={(e) => setLine(i, "unit_price", e.target.value)} data-line-price /></td>
@@ -442,7 +444,7 @@ function DocEditor({ ctx, doc, onClose, onOpen }) {
         {draft && (
           <div className="flex flex-wrap gap-2">
             <button type="button" className={btnLight} onClick={addLine} data-add-line><Plus size={15} />{tx("Position")}</button>
-            {ctx.hasTouren && f.kind !== "credit" && <button type="button" className={btnLight} onClick={() => setTourOpen(true)} data-from-touren><MapPin size={15} />{tx("Aus Touren übernehmen")}</button>}
+            {ctx.hasTouren && f.kind === "invoice" && <button type="button" className={btnLight} onClick={() => setTourOpen(true)} data-from-touren><MapPin size={15} />{tx("Aus Touren übernehmen")}</button>}
           </div>
         )}
 
@@ -640,7 +642,7 @@ function ContactsView({ ctx }) {
           <thead className="bg-slate-100 text-left text-xs text-slate-700"><tr><th className="px-3 py-2">{tx("Name")}</th><th className="px-3 py-2">{tx("Art")}</th><th className="px-3 py-2">TRN</th><th className="px-3 py-2">{tx("Emirat / Land")}</th><th className="px-3 py-2">{tx("E-Mail")}</th></tr></thead>
           <tbody>
             {!list.length && <tr><td colSpan={5} className="px-3 py-6 text-center text-slate-600">{tx("Noch keine Einträge.")}</td></tr>}
-            {list.map((c) => <tr key={c.id} className={`cursor-pointer border-t border-slate-300 hover:bg-slate-50 ${c.active ? "" : "opacity-50"}`} onClick={() => setEdit(c)}><td className="px-3 py-2 font-medium">{c.name}{c.name_ar ? <span className="ml-2 text-slate-600" dir="rtl">{c.name_ar}</span> : null}{c.touren_customer_id ? <span className={`${chip} ml-2 ${TONE.sky}`} title={tx("Mit Touren verbunden")}>Touren</span> : null}</td><td className="px-3 py-2">{tx(c.kind === "customer" ? "Kunde" : c.kind === "supplier" ? "Lieferant" : "Beides")}</td><td className="px-3 py-2 font-mono">{c.trn || "—"}</td><td className="px-3 py-2">{c.country === "AE" ? emirateName(c.emirate) || "AE" : c.country}</td><td className="px-3 py-2">{c.email || ""}</td></tr>)}
+            {list.map((c) => <tr key={c.id} className={`cursor-pointer border-t border-slate-300 hover:bg-slate-50 ${c.active ? "" : "opacity-50"}`} onClick={() => setEdit(c)}><td className="px-3 py-2 font-medium">{c.name}{c.name_ar ? <span className="ml-2 text-slate-600" dir="rtl">{c.name_ar}</span> : null}{c.touren_customer_id ? <span className={`${chip} ml-2 ${TONE.sky}`} title={tx("Mit Touren verbunden")}>{tx("Touren")}</span> : null}</td><td className="px-3 py-2">{tx(c.kind === "customer" ? "Kunde" : c.kind === "supplier" ? "Lieferant" : "Beides")}</td><td className="px-3 py-2 font-mono">{c.trn || "—"}</td><td className="px-3 py-2">{c.country === "AE" ? emirateName(c.emirate) || "AE" : c.country}</td><td className="px-3 py-2">{c.email || ""}</td></tr>)}
           </tbody>
         </table>
       </div>
