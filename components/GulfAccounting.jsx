@@ -343,7 +343,13 @@ function DocEditor({ ctx, doc, onClose, onOpen }) {
   const [tourOpen, setTourOpen] = useState(false);
   const draft = f.status === "draft";
   const set = (k, v) => setF((p) => ({ ...p, [k]: v }));
-  const setLine = (i, k, v) => setF((p) => ({ ...p, lines: p.lines.map((l, j) => (j === i ? { ...l, [k]: v } : l)) }));
+  // Personen × Stunden: sind beide gesetzt, ist die Menge = Stunden gesamt (Preis je Stunde); sonst Menge frei (pauschal)
+  const setLine = (i, k, v) => setF((p) => ({ ...p, lines: p.lines.map((l, j) => {
+    if (j !== i) return l;
+    const n = { ...l, [k]: v };
+    if ((k === "workers" || k === "hours") && num(n.workers) > 0 && num(n.hours) > 0) { n.qty = String(r2(num(n.workers) * num(n.hours))); if (!n.unit) n.unit = tx("Std."); }
+    return n;
+  }) }));
   const addLine = () => setF((p) => ({ ...p, lines: [...p.lines, { description: "", qty: 1, unit: "", unit_price: 0, discount_pct: 0, vat_cat: ctx.rate > 0 ? "S" : "O", vat_rate: ctx.rate }] }));
   useEffect(() => { if (draft && !f.lines.length) addLine(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const t = docTotals(f.lines);
@@ -361,7 +367,7 @@ function DocEditor({ ctx, doc, onClose, onOpen }) {
     if (id) { const r = await sb.from("acc_docs").update(row).eq("id", id); if (r.error) throw r.error; }
     else { const r = await sb.from("acc_docs").insert(row).select("id").single(); if (r.error) throw r.error; id = r.data.id; }
     const del = await sb.from("acc_doc_lines").delete().eq("doc_id", id); if (del.error) throw del.error;
-    const ins = await sb.from("acc_doc_lines").insert(lines.map((l, i) => ({ doc_id: id, org_id: org.orgId, pos: i, description: String(l.description).trim(), qty: num(l.qty) || 1, unit: l.unit || null, unit_price: num(l.unit_price), discount_pct: num(l.discount_pct), vat_cat: l.vat_cat || "S", vat_rate: l.vat_cat === "S" ? num(l.vat_rate) : 0, touren_job_id: l.touren_job_id || null })));
+    const ins = await sb.from("acc_doc_lines").insert(lines.map((l, i) => ({ doc_id: id, org_id: org.orgId, pos: i, description: String(l.description).trim(), qty: num(l.qty) || 1, unit: l.unit || null, unit_price: num(l.unit_price), discount_pct: num(l.discount_pct), vat_cat: l.vat_cat || "S", vat_rate: l.vat_cat === "S" ? num(l.vat_rate) : 0, touren_job_id: l.touren_job_id || null, workers: num(l.workers) > 0 && num(l.hours) > 0 ? num(l.workers) : null, hours: num(l.workers) > 0 && num(l.hours) > 0 ? num(l.hours) : null })));
     if (ins.error) throw ins.error;
     setF((p) => ({ ...p, id, lines }));
     return id;
@@ -380,8 +386,8 @@ function DocEditor({ ctx, doc, onClose, onOpen }) {
   });
   const onDelete = () => run(async () => { if (!f.id) { onClose(); return; } if (!window.confirm(tx("Entwurf löschen?"))) return; const r = await sb.from("acc_docs").delete().eq("id", f.id); if (r.error) throw r.error; await ctx.load(); onClose(); });
   const onVoid = () => run(async () => { if (!window.confirm(tx("Beleg stornieren? Er bleibt mit Nummer erhalten, zählt aber nicht mehr als offen. Für die MwSt bitte zusätzlich eine Gutschrift erstellen."))) return; const r = await sb.from("acc_docs").update({ status: "void" }).eq("id", f.id); if (r.error) throw r.error; await ctx.load(); set("status", "void"); });
-  const onCredit = () => onOpen({ kind: "credit", status: "draft", issue_date: isoToday(), currency: f.currency, fx_rate: f.fx_rate, contact_id: f.contact_id, place_emirate: f.place_emirate, ref_doc_id: f.id, reverse_charge: f.reverse_charge, notes: tx("Gutschrift zu {0}", f.number), lines: f.lines.map((l) => ({ description: l.description, qty: l.qty, unit: l.unit, unit_price: l.unit_price, discount_pct: l.discount_pct, vat_cat: l.vat_cat, vat_rate: l.vat_rate })) });
-  const onToInvoice = () => onOpen({ kind: "invoice", status: "draft", issue_date: isoToday(), currency: f.currency, fx_rate: f.fx_rate, contact_id: f.contact_id, place_emirate: f.place_emirate, notes: f.notes, lines: f.lines.map((l) => ({ description: l.description, qty: l.qty, unit: l.unit, unit_price: l.unit_price, discount_pct: l.discount_pct, vat_cat: l.vat_cat, vat_rate: l.vat_rate })) });
+  const onCredit = () => onOpen({ kind: "credit", status: "draft", issue_date: isoToday(), currency: f.currency, fx_rate: f.fx_rate, contact_id: f.contact_id, place_emirate: f.place_emirate, ref_doc_id: f.id, reverse_charge: f.reverse_charge, notes: tx("Gutschrift zu {0}", f.number), lines: f.lines.map((l) => ({ description: l.description, workers: l.workers, hours: l.hours, qty: l.qty, unit: l.unit, unit_price: l.unit_price, discount_pct: l.discount_pct, vat_cat: l.vat_cat, vat_rate: l.vat_rate })) });
+  const onToInvoice = () => onOpen({ kind: "invoice", status: "draft", issue_date: isoToday(), currency: f.currency, fx_rate: f.fx_rate, contact_id: f.contact_id, place_emirate: f.place_emirate, notes: f.notes, lines: f.lines.map((l) => ({ description: l.description, workers: l.workers, hours: l.hours, qty: l.qty, unit: l.unit, unit_price: l.unit_price, discount_pct: l.discount_pct, vat_cat: l.vat_cat, vat_rate: l.vat_rate })) });
   const onPrint = () => { if (!openHtml(invoiceHtml({ doc: f, lines: f.lines, seller: ctx.seller(), buyer: ctx.buyerOf(contact), lh: ctx.lh, refNumber: refDoc && refDoc.number }))) setMsg({ kind: "warn", text: tx("Bitte Pop-ups für diese Seite erlauben.") }); };
   const onXml = () => fileDownload(`${f.number}.xml`, buildUbl({ doc: { ...f, ref_number: refDoc && refDoc.number }, lines: f.lines, seller: ctx.seller(), buyer: ctx.buyerOf(contact) }), "application/xml");
   const payments = d.payments.filter((p) => p.doc_id === f.id);
@@ -419,13 +425,15 @@ function DocEditor({ ctx, doc, onClose, onOpen }) {
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[760px] text-sm" data-lines>
-            <thead className="text-left text-xs text-slate-700"><tr><th className="py-1 pr-2">{tx("Beschreibung")}</th><th className="w-20 py-1 pr-2">{tx("Menge")}</th><th className="w-20 py-1 pr-2">{tx("Einheit")}</th><th className="w-28 py-1 pr-2">{tx("Preis")}</th><th className="w-20 py-1 pr-2">{tx("Rabatt %")}</th><th className="w-36 py-1 pr-2">{tx("MwSt")}</th><th className="w-28 py-1 pr-2 text-right">{tx("Betrag")}</th><th className="w-8" /></tr></thead>
+          <table className="w-full min-w-[920px] text-sm" data-lines>
+            <thead className="text-left text-xs text-slate-700"><tr><th className="py-1 pr-2">{tx("Beschreibung")}</th><th className="w-20 py-1 pr-2" title={tx("Anzahl Arbeiter (leer = ohne)")}>{tx("Personen")}</th><th className="w-20 py-1 pr-2" title={tx("Stunden je Person")}>{tx("Std./Person")}</th><th className="w-20 py-1 pr-2">{tx("Menge")}</th><th className="w-20 py-1 pr-2">{tx("Einheit")}</th><th className="w-28 py-1 pr-2">{tx("Preis")}</th><th className="w-20 py-1 pr-2">{tx("Rabatt %")}</th><th className="w-36 py-1 pr-2">{tx("MwSt")}</th><th className="w-28 py-1 pr-2 text-right">{tx("Betrag")}</th><th className="w-8" /></tr></thead>
             <tbody>
               {f.lines.map((l, i) => { const c = lineCalc(l); return (
                 <tr key={i} className="align-top">
                   <td className="py-1 pr-2"><textarea rows={1} className={`${inp} min-h-[34px]`} disabled={ro} value={l.description || ""} onChange={(e) => setLine(i, "description", e.target.value)} data-line-desc />{l.touren_job_id && <div className="text-[10px] text-teal-700">↳ {tx("Touren")}</div>}</td>
-                  <td className="py-1 pr-2"><input className={inp} disabled={ro} inputMode="decimal" value={l.qty} onChange={(e) => setLine(i, "qty", e.target.value)} data-line-qty /></td>
+                  <td className="py-1 pr-2"><input className={inp} disabled={ro} inputMode="decimal" value={l.workers ?? ""} placeholder="–" onChange={(e) => setLine(i, "workers", e.target.value)} data-line-workers /></td>
+                  <td className="py-1 pr-2"><input className={inp} disabled={ro} inputMode="decimal" value={l.hours ?? ""} placeholder="–" onChange={(e) => setLine(i, "hours", e.target.value)} data-line-hours /></td>
+                  <td className="py-1 pr-2"><input className={`${inp} ${num(l.workers) > 0 && num(l.hours) > 0 ? "bg-slate-100" : ""}`} disabled={ro || (num(l.workers) > 0 && num(l.hours) > 0)} inputMode="decimal" value={l.qty} onChange={(e) => setLine(i, "qty", e.target.value)} title={num(l.workers) > 0 && num(l.hours) > 0 ? tx("= Personen × Std./Person") : undefined} data-line-qty /></td>
                   <td className="py-1 pr-2"><input className={inp} disabled={ro} value={l.unit || ""} placeholder={tx("Std.")} onChange={(e) => setLine(i, "unit", e.target.value)} /></td>
                   <td className="py-1 pr-2"><input className={inp} disabled={ro} inputMode="decimal" value={l.unit_price} onChange={(e) => setLine(i, "unit_price", e.target.value)} data-line-price /></td>
                   <td className="py-1 pr-2"><input className={inp} disabled={ro} inputMode="decimal" value={l.discount_pct} onChange={(e) => setLine(i, "discount_pct", e.target.value)} /></td>
@@ -520,7 +528,8 @@ function TourenJobsDialog({ ctx, doc, onClose, onAdd }) {
   const [from, setFrom] = useState(iso(pm));
   const [to, setTo] = useState(lastDayOf(pm.getFullYear(), pm.getMonth() + 1));
   const [onlyDone, setOnlyDone] = useState(true);
-  const [mode, setMode] = useState("hour"); // hour = Menge in Stunden, visit = 1 je Einsatz
+  const [mode, setMode] = useState("crew"); // crew = Personen × Stunden, hour = Stunden des Auftrags, visit = 1 je Einsatz
+  const [crew, setCrew] = useState({}); // jobId -> eingeteilte Personen
   const [price, setPrice] = useState("");
   const [group, setGroup] = useState("job"); // job = eine Position je Auftrag, service = je Leistungsart
   const [jobs, setJobs] = useState(null);
@@ -542,6 +551,7 @@ function TourenJobsDialog({ ctx, doc, onClose, onAdd }) {
       if (j.error) { setMsg({ kind: "err", text: errText(j.error) }); setJobs([]); return; }
       setSvc(Object.fromEntries((s.data || []).map((x) => [x.id, x.name])));
       const list = (j.data || []).filter((x) => x.status !== "cancelled");
+      if (list.length) { const js = await sb.from("job_staff").select("job_id, staff_id").eq("org_id", org.orgId).in("job_id", list.map((x) => x.id)); if (alive && !js.error) { const c = {}; (js.data || []).forEach((x) => { c[x.job_id] = (c[x.job_id] || 0) + 1; }); setCrew(c); } }
       setJobs(list);
       setPick(Object.fromEntries(list.map((x) => [x.id, free(x) && (x.status === "done" || !onlyDone)])));
     })();
@@ -549,16 +559,19 @@ function TourenJobsDialog({ ctx, doc, onClose, onAdd }) {
   }, [tc, from, to]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (jobs) setPick(Object.fromEntries(jobs.map((x) => [x.id, free(x) && (x.status === "done" || !onlyDone)]))); }, [onlyDone]); // eslint-disable-line react-hooks/exhaustive-deps
   const hrs = (x) => r2((Number(x.duration_min) || 0) / 60);
+  // Uhrzeit von–bis aus Beginn + Dauer (über Mitternacht: Uhrzeit des nächsten Tages)
+  const span = (x) => { if (!x.start_time) return ""; const [h, m] = String(x.start_time).split(":").map(Number); const e = ((h * 60 + (m || 0) + (Number(x.duration_min) || 0)) % 1440 + 1440) % 1440; return `${String(x.start_time).slice(0, 5)}–${String(Math.floor(e / 60)).padStart(2, "0")}:${String(e % 60).padStart(2, "0")}`; };
+  const ppl = (x) => crew[x.id] || Number(x.staff_needed) || 1;
   const chosen = (jobs || []).filter((x) => pick[x.id]);
   const add = () => {
     if (!chosen.length) { setMsg({ kind: "err", text: tx("Bitte mindestens einen Auftrag wählen.") }); return; }
     const p = num(price);
-    const base = { unit: mode === "hour" ? tx("Std.") : tx("Einsatz"), unit_price: p, discount_pct: 0, vat_cat: ctx.rate > 0 ? "S" : "O", vat_rate: ctx.rate };
+    const base = { unit: mode === "visit" ? tx("Einsatz") : tx("Std."), unit_price: p, discount_pct: 0, vat_cat: ctx.rate > 0 ? "S" : "O", vat_rate: ctx.rate };
     let lines;
-    if (group === "job") lines = chosen.map((x) => ({ ...base, description: `${svc[x.service_type_id] || tx("Einsatz")} – ${ymd(x.work_date)}${x.start_time ? ` ${String(x.start_time).slice(0, 5)}` : ""} (#${x.job_no})`, qty: mode === "hour" ? hrs(x) || 1 : 1, touren_job_id: x.id }));
+    if (group === "job") lines = chosen.map((x) => ({ ...base, description: `${svc[x.service_type_id] || tx("Einsatz")} – ${ymd(x.work_date)}${x.start_time ? ` ${span(x)}` : ""} (#${x.job_no})`, qty: mode === "crew" ? r2(ppl(x) * (hrs(x) || 1)) : mode === "hour" ? hrs(x) || 1 : 1, ...(mode === "crew" ? { workers: ppl(x), hours: hrs(x) || 1 } : {}), touren_job_id: x.id }));
     else {
       const g = {}; chosen.forEach((x) => { const k = x.service_type_id || "-"; (g[k] = g[k] || []).push(x); });
-      lines = Object.entries(g).map(([k, xs]) => ({ ...base, description: `${svc[k] || tx("Einsätze")} – ${ymd(from)}–${ymd(to)} (${tx("{0} Einsätze", xs.length)})`, qty: mode === "hour" ? r2(xs.reduce((a, x) => a + hrs(x), 0)) || xs.length : xs.length, touren_job_id: xs.length === 1 ? xs[0].id : null }));
+      lines = Object.entries(g).map(([k, xs]) => ({ ...base, description: `${svc[k] || tx("Einsätze")} – ${ymd(from)}–${ymd(to)} (${tx("{0} Einsätze", xs.length)})`, qty: mode === "crew" ? r2(xs.reduce((a, x) => a + ppl(x) * hrs(x), 0)) || xs.length : mode === "hour" ? r2(xs.reduce((a, x) => a + hrs(x), 0)) || xs.length : xs.length, touren_job_id: xs.length === 1 ? xs[0].id : null }));
     }
     onAdd(lines);
   };
@@ -581,9 +594,9 @@ function TourenJobsDialog({ ctx, doc, onClose, onAdd }) {
                 <tbody>{jobs.map((x) => { const billed = billedOf(x); return (
                   <tr key={x.id} className={`border-t border-slate-300 first:border-0 ${billed ? "opacity-50" : ""}`}>
                     <td className="w-8 px-2 py-1.5"><input type="checkbox" disabled={!!billed} checked={!!pick[x.id]} onChange={(e) => setPick((p) => ({ ...p, [x.id]: e.target.checked }))} data-tj-pick /></td>
-                    <td className="py-1.5 pr-2 whitespace-nowrap">{ymd(x.work_date)} {x.start_time ? String(x.start_time).slice(0, 5) : ""}</td>
+                    <td className="py-1.5 pr-2 whitespace-nowrap">{ymd(x.work_date)} {span(x)}</td>
                     <td className="py-1.5 pr-2">#{x.job_no} · {svc[x.service_type_id] || tx("Einsatz")}</td>
-                    <td className="py-1.5 pr-2 text-right font-mono">{hrs(x)} {tx("Std.")}</td>
+                    <td className="py-1.5 pr-2 text-right font-mono whitespace-nowrap">{mode === "crew" ? `${ppl(x)} × ` : ""}{hrs(x)} {tx("Std.")}</td>
                     <td className="py-1.5 pr-2">{billed ? <span className="text-xs text-slate-600">{tx("schon in {0}", billed.number)}</span> : x.status !== "done" ? <span className={`${chip} ${TONE.amber}`}>{tx("nicht erledigt")}</span> : null}</td>
                   </tr>
                 ); })}</tbody>
@@ -591,11 +604,11 @@ function TourenJobsDialog({ ctx, doc, onClose, onAdd }) {
             </div>
           )}
           <div className="grid gap-3 sm:grid-cols-3">
-            <Field label={tx("Abrechnen")}><select className={inp} value={mode} onChange={(e) => setMode(e.target.value)} data-tj-mode><option value="hour">{tx("nach Stunden")}</option><option value="visit">{tx("je Einsatz")}</option></select></Field>
-            <Field label={mode === "hour" ? tx("Preis je Stunde") : tx("Preis je Einsatz")}><input className={inp} inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} data-tj-price /></Field>
+            <Field label={tx("Abrechnen")}><select className={inp} value={mode} onChange={(e) => setMode(e.target.value)} data-tj-mode><option value="crew">{tx("Personen × Stunden")}</option><option value="hour">{tx("nach Stunden (ohne Personen)")}</option><option value="visit">{tx("je Einsatz (pauschal)")}</option></select></Field>
+            <Field label={mode === "visit" ? tx("Preis je Einsatz") : mode === "crew" ? tx("Preis je Person und Stunde") : tx("Preis je Stunde")}><input className={inp} inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} data-tj-price /></Field>
             <Field label={tx("Positionen")}><select className={inp} value={group} onChange={(e) => setGroup(e.target.value)}><option value="job">{tx("eine je Auftrag")}</option><option value="service">{tx("zusammen je Leistungsart")}</option></select></Field>
           </div>
-          <div className="text-sm text-slate-600">{tx("{0} Aufträge gewählt · {1} Std.", chosen.length, r2(chosen.reduce((a, x) => a + hrs(x), 0)))}</div>
+          <div className="text-sm text-slate-600">{tx("{0} Aufträge gewählt · {1} Std.", chosen.length, r2(chosen.reduce((a, x) => a + (mode === "crew" ? ppl(x) : 1) * hrs(x), 0)))}{num(price) > 0 && mode !== "visit" ? ` · ${money(r2(chosen.reduce((a, x) => a + (mode === "crew" ? ppl(x) : 1) * hrs(x), 0) * num(price)))}` : ""}</div>
           {group === "service" && <p className="text-[11px] text-amber-700">{tx("Bei „zusammen“ merkt sich Dienstigo die einzelnen Aufträge nicht – sie können später noch einmal gewählt werden. Für sichere Kontrolle „eine je Auftrag“ wählen.")}</p>}
         </div>
       )}
