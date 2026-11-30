@@ -744,6 +744,7 @@ function ExpensesView({ ctx }) {
 }
 function ExpenseDialog({ ctx, exp, onClose }) {
   const [f, setF] = useState(exp);
+  const [newS, setNewS] = useState(false);
   const [rec, setRec] = useState(null);
   const [msg, setMsg] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -771,7 +772,12 @@ function ExpenseDialog({ ctx, exp, onClose }) {
       <div className="grid gap-3 sm:grid-cols-2" data-expense-dialog>
         <Field label={tx("Datum")}><input type="date" className={inp} value={f.exp_date} onChange={(e) => set("exp_date", e.target.value)} /></Field>
         <Field label={tx("Kategorie")}><select className={inp} value={f.category} onChange={(e) => set("category", e.target.value)} data-exp-cat>{EXPENSE_CATS.map(([k, n]) => <option key={k} value={k}>{tx(n)}</option>)}</select></Field>
-        <Field label={tx("Lieferant")}><select className={inp} value={f.contact_id || ""} onChange={(e) => set("contact_id", e.target.value)}><option value="">–</option>{suppliers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
+        <Field label={tx("Lieferant")}>
+          <div className="flex gap-2">
+            <select className={inp} value={f.contact_id || ""} onChange={(e) => set("contact_id", e.target.value)} data-exp-supplier><option value="">{suppliers.length ? "–" : tx("– noch keine Lieferanten –")}</option>{suppliers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
+            <button type="button" className={btnLight} onClick={() => setNewS(true)} title={tx("Neuer Lieferant")} aria-label={tx("Neuer Lieferant")} data-new-supplier><Plus size={15} /></button>
+          </div>
+        </Field>
         <Field label={tx("Belegnummer")}><input className={inp} value={f.ref_no || ""} onChange={(e) => set("ref_no", e.target.value)} /></Field>
         <Field label={tx("Beschreibung")} className="sm:col-span-2"><input className={inp} value={f.description || ""} onChange={(e) => set("description", e.target.value)} /></Field>
         <Field label={tx("Netto")}><input className={inp} inputMode="decimal" value={f.net} onChange={(e) => fromNet(e.target.value)} data-exp-net /></Field>
@@ -791,6 +797,7 @@ function ExpenseDialog({ ctx, exp, onClose }) {
       </div>
       <Msg msg={msg} />
       <div className="mt-3 flex flex-wrap justify-end gap-2">{f.id && <button type="button" className={`${btnDanger} mr-auto`} onClick={del}><Trash2 size={15} />{tx("Löschen")}</button>}<button type="button" className={btnLight} onClick={onClose}>{tx("Abbrechen")}</button><button type="button" className={btnPrimary} disabled={busy} onClick={save} data-save-expense>{tx("Speichern")}</button></div>
+      {newS && <ContactDialog ctx={ctx} contact={{ kind: "supplier", country: "AE", emirate: ctx.s.emirate }} onClose={() => setNewS(false)} onSaved={(c) => { setNewS(false); set("contact_id", c.id); }} />}
     </Modal>
   );
 }
