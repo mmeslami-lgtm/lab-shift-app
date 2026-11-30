@@ -11,7 +11,8 @@ const LEGAL_LABEL = { testphase: "Nutzungsbedingungen", avv: "AVV", fiktive_date
 const LEGAL_HREF = Object.fromEntries(LEGAL_DOCS.filter((d) => d.href).map((d) => [d.key, d.href]));
 
 const INK = "#1B2433", PRIMARY = "#243B6B", PAPER = "#E9EEF8", MUTED = "#6B7588", LINE = "#D9DEE7";
-const PRODUCT_LABEL = { lab_planner: "Dienstplaner Labor", generic_planner: "Dienstplaner allgemein", employee_app: "Mitarbeiter-App", time_tracking: "Zeiterfassung", touren: "Touren", inventory: "Lagerverwaltung" };
+const GULF = ["AE", "SA", "OM", "BH", "QA", "KW"]; // Gulf Accounting (30.11.2026): erst Land der Firma auf einen Golfstaat stellen
+const PRODUCT_LABEL = { lab_planner: "Dienstplaner Labor", generic_planner: "Dienstplaner allgemein", employee_app: "Mitarbeiter-App", time_tracking: "Zeiterfassung", touren: "Touren", inventory: "Lagerverwaltung", gulf_accounting: "Gulf Accounting" };
 const ROLE_LABEL = { owner: "Inhaber", supervisor: "Leitung", planner: "Schichtplaner", employee: "Mitarbeitende", office: "Büro" };
 const card = { background: "#fff", borderRadius: 18, padding: 16, marginBottom: 12 };
 const btn = { border: 0, borderRadius: 12, background: PRIMARY, color: "#fff", fontSize: 15, fontWeight: 650, padding: "10px 14px", cursor: "pointer" };
@@ -354,7 +355,7 @@ export default function AdminDashboard({ view = "admin" }) {
           <label style={{ fontSize: 12, color: MUTED }}>Passwort (leer = wird erzeugt)<input type="text" autoComplete="off" value={nf.password} onChange={(e) => setNf({ ...nf, password: e.target.value })} style={fld} /></label>
         </div>
         <div style={{ display: "flex", gap: 14, flexWrap: "wrap", margin: "10px 0" }}>
-          {Object.keys(PRODUCT_LABEL).map((k) => <label key={k} style={{ fontSize: 14, display: "flex", gap: 6, alignItems: "center" }}><input type="checkbox" checked={!!nf.products[k]} onChange={() => toggleProducts(k)} />{PRODUCT_LABEL[k]}</label>)}
+          {Object.keys(PRODUCT_LABEL).filter((k) => k !== "gulf_accounting").map((k) => <label key={k} style={{ fontSize: 14, display: "flex", gap: 6, alignItems: "center" }}><input type="checkbox" checked={!!nf.products[k]} onChange={() => toggleProducts(k)} />{PRODUCT_LABEL[k]}</label>)}
         </div>
         <button style={btn} disabled={busy} onClick={async () => {
           const ok = await act({ action: "create_org", name: nf.name, ownerEmail: nf.ownerEmail, password: nf.password, products: Object.keys(nf.products).filter((k) => nf.products[k]) }, { title: "Zugang des Inhabers", key: "newfirm", okText: `Firma „${nf.name.trim()}“ angelegt.`, onError: setNErr });
@@ -383,7 +384,7 @@ export default function AdminDashboard({ view = "admin" }) {
             <button style={ghost} disabled={busy} onClick={() => { if (f.active && !window.confirm(`„${f.name}“ deaktivieren? Niemand aus dieser Firma kann sich dann noch anmelden. Daten bleiben erhalten.`)) return; act({ action: "set_org_active", orgId: f.id, active: !f.active }, { key: "act" + f.id, okText: f.active ? `„${f.name}“ deaktiviert.` : `„${f.name}“ aktiviert.` }); }}>{label("act" + f.id, f.active ? "Deaktivieren" : "Aktivieren")}</button>
           </div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "10px 0" }}>
-            {Object.keys(PRODUCT_LABEL).map((k) => (
+            {Object.keys(PRODUCT_LABEL).filter((k) => k !== "gulf_accounting" || GULF.includes(((f.land || {}).country || "").toUpperCase()) || f.products[k]).map((k) => ( // Gulf Accounting: nur Golfstaaten
               <button key={k} disabled={busy} onClick={() => act({ action: "set_product", orgId: f.id, product: k, enabled: !f.products[k] }, { key: "p" + f.id + k, okText: `${PRODUCT_LABEL[k]} für „${f.name}“ ${f.products[k] ? "ausgeschaltet" : "eingeschaltet"}.` })}
                 style={{ ...ghost, background: f.products[k] ? "#DDF2E8" : "#fff", color: f.products[k] ? "#1F6347" : MUTED, borderColor: f.products[k] ? "#B7E1CB" : LINE }}>
                 {busyKey === "p" + f.id + k ? "Moment …" : (f.products[k] ? "✓ " : "+ ") + PRODUCT_LABEL[k]}

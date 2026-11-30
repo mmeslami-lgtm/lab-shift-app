@@ -32,7 +32,8 @@ function tx(...a) {
 }
 const DEFAULT_SETTINGS = { industry: "general", near_km: 3, fairness_pp: 10, travel_min: 30, work_from: "07:00", work_to: "20:00", work_days: [0, 1, 2, 3, 4, 5, 6] };
 const INDUSTRY = { cleaning: "Reinigung", care: "Pflege & Betreuung", facility: "Hausmeister & Technik", general: "Allgemein" };
-import { CalendarDays, ClipboardList, Users, Settings, LogOut, MapPin, Plus, X, ChevronLeft, ChevronRight, Phone, KeyRound, UserCog, MoreHorizontal, FileText, Printer, BookOpen } from "lucide-react";
+import { CalendarDays, ClipboardList, Users, Settings, LogOut, MapPin, Plus, X, ChevronLeft, ChevronRight, Phone, KeyRound, UserCog, MoreHorizontal, FileText, Printer, BookOpen, Receipt } from "lucide-react";
+import AccountingLink, { hasAccounting } from "./AccountingLink";
 
 const SOURCES = [["phone", "Telefon"], ["whatsapp", "WhatsApp"], ["website", "Website"], ["email", "E-Mail"], ["in_person", "Persönlich"], ["referral", "Empfehlung"], ["other", "Sonstiges"]];
 const STATUS = {
@@ -3086,6 +3087,7 @@ export default function TourenView() {
         </div>
       )}
       {flash && <div className="dg-group" role="status"><div className="dg-msg dg-msg-ok">{flash}</div></div>}
+      <AccountingLink org={org} />
       <div className="dg-bottom">
         <a href="/touren/guide" className="dg-item"><BookOpen size={18} strokeWidth={1.9} aria-hidden="true" /><span className="dg-item-label">{tx("Anleitung")}</span></a>
         <button type="button" className="dg-item" onClick={() => sb.auth.signOut()}><LogOut size={18} strokeWidth={1.9} aria-hidden="true" /><span className="dg-item-label">{tx("Abmelden")}</span></button>
@@ -3130,6 +3132,7 @@ export default function TourenView() {
             {isLeader && <button type="button" onClick={() => { setReqOpen(true); setMoreOpen(false); }}><FileText size={18} aria-hidden="true" />{tx("Anträge")}{reqCount ? <span className="ml-auto rounded-full bg-rose-600 px-2 text-xs font-bold text-white">{reqCount}</span> : null}</button>}
             {isLeader && <button type="button" onClick={() => { setZugOpen(true); setMoreOpen(false); }}><KeyRound size={18} aria-hidden="true" />{tx("Zugänge")}</button>}
             {hasPlanner && <a href={plannerHref}><CalendarDays size={18} aria-hidden="true" />{tx("Dienstplan")}</a>}
+            {hasAccounting(org) && <a href="/buchhaltung" data-acc-link-phone><Receipt size={18} aria-hidden="true" />Gulf Accounting</a>}
             <a href="/touren/guide"><BookOpen size={18} aria-hidden="true" />{tx("Anleitung")}</a>
             <button type="button" onClick={() => sb.auth.signOut()}><LogOut size={18} aria-hidden="true" />{tx("Abmelden")}</button>
           </div>
