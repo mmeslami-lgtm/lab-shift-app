@@ -13,7 +13,7 @@ import { useLang } from "../lib/useLang";
 import { qrSvg } from "../lib/qr";
 import { parseScan } from "../lib/gs1";
 import CameraScan from "./CameraScan";
-import { loadLetterhead } from "../lib/letterhead";
+import { loadLetterhead, footerParts } from "../lib/letterhead";
 import { Package, Boxes, MapPin, ArrowLeftRight, History, Settings, LogOut, Plus, X, Printer, Snowflake, Search, AlertTriangle, ScanLine, Camera, BarChart3 } from "lucide-react";
 import LagerScan from "./LagerScan";
 
@@ -1656,6 +1656,50 @@ function StatsView({ ctx, alerts }) {
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `${tx("Statistik")}-${level === "item" && it ? it.name.replace(/[^\w\-äöüÄÖÜß]+/g, "_").slice(0, 30) : unitName ? unitName.replace(/[^\w\-äöüÄÖÜß]+/g, "_") : level}-${per}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   }
 
+  // Druck mit Briefkopf (Logo, Firmenname, Fußzeile) – wie Bestandsliste
+  async function printStats() {
+    if (!rows) return;
+    const w = window.open("", "_blank"); if (!w) return;
+    const lh = await loadLetterhead(org.supabase, org.orgId);
+    const esc = (v) => String(v == null ? "" : v).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    const t = new Date(); const stamp = `${dmy(t)} ${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
+    const bars = (vals, fmt) => { const max = Math.max(1, ...vals); return `<div class="bars">${vals.map((v, i) => `<div class="bc"><span>${v > 0 ? esc(fmt ? fmt(v) : v) : ""}</span><div class="b" style="height:${Math.round((v / max) * 34)}mm"></div><em>${esc(buckets[i].label)}</em></div>`).join("")}</div>`; };
+    const cards = (list) => `<div class="cards">${list.map(([l, v, cls]) => `<div class="cd ${cls || ""}"><small>${esc(l)}</small><b>${esc(v)}</b></div>`).join("")}</div>`;
+    const per2 = days <= 31 ? tx("Woche") : tx("Monat");
+    let title, sub, body = "";
+    if (level === "units") {
+      title = tx("Statistik") + " – " + tx("Untereinheiten"); sub = perLabel;
+      body = `<table><tr class="h"><td>${esc(tx("Untereinheit"))}</td><td>${esc(tx("Artikel"))}</td><td class="r">${esc(tx("Entnahmen"))}</td><td class="r">${esc(tx("Eingänge"))}</td><td class="r">${esc(tx("Unter Mindestmenge"))}</td><td class="r">${esc(tx("Abgelaufen"))}</td></tr>${unitRows.map((u) => `<tr><td><b>${esc(u.name)}</b></td><td>${u.ids.length}</td><td class="r">${u.s.outN}</td><td class="r">${u.s.inN}</td><td class="r">${u.s.low}</td><td class="r">${u.s.expired.length}</td></tr>`).join("")}</table><p class="nt">${esc(tx("Artikel in mehreren Untereinheiten zählen in jeder mit."))}</p>`;
+    } else if (level === "item" && it) {
+      const l = lasts(it, IT.out);
+      title = tx("Statistik") + " – " + it.name; sub = `${perLabel}${it.code ? " · " + it.code : ""}`;
+      body = cards([[tx("Verbrauch ({0})", perLabel), fmtQty(it, IT.out)], [tx("Im Schnitt pro Woche"), fmtQty(it, Math.round((IT.out / days) * 70) / 10)], [tx("Bestand jetzt"), fmtQty(it, stockOf(it.id))], [tx("Reicht noch"), lastsTxt(l), l != null && l < 7 ? "red" : ""]])
+        + `<h2>${esc(tx("Verbrauch je {0}", per2))} (${esc(tx(it.content_name))})</h2>${bars(IT.outB.map(r2))}`
+        + `<p>${esc(tx("Eingang"))}: <b>${esc(fmtQty(it, IT.in))}</b> · ${esc(tx("Entnahmen"))}: <b>${IT.outN}</b>${IT.minus ? ` · ${esc(tx("Minus-Korrekturen"))}: <b>${esc(fmtQty(it, IT.minus))}</b>` : ""}</p>`;
+      const lots = d.stock.filter((x) => x.item_id === it.id && Number(x.qty) > 0);
+      if (lots.length) body += `<h2>${esc(tx("Lots im Lager"))}</h2><table>${lots.map((x) => `<tr><td>Lot ${esc(x.lot || "–")}</td><td>${esc(x.expiry ? dmyIso(x.expiry) : "")}</td><td>${esc(tree.path(x.location_id))}</td><td class="r">${esc(fmtQty(it, x.qty))}</td></tr>`).join("")}</table>`;
+    } else if (S) {
+      title = tx("Statistik") + " – " + (unitName || tx("Gesamtes Labor")); sub = perLabel;
+      body = cards([[tx("Entnahmen"), S.outN], [tx("Eingänge"), S.inN], [tx("Abgelaufen im Lager"), S.expired.length, S.expired.length ? "red" : ""], [tx("Unter Mindestmenge"), tx("{0} Artikel", S.low), S.low ? "amb" : ""]])
+        + `<h2>${esc(tx("Entnahmen je {0}", per2))}</h2>${bars(S.outB)}`
+        + `<h2>${esc(tx("Am meisten verbraucht"))}</h2>${S.top.length ? `<table><tr class="h"><td>${esc(tx("Artikel"))}</td><td class="r">${esc(tx("Entnahmen"))}</td><td class="r">${esc(tx("Verbraucht"))}</td><td class="r">${esc(tx("Reicht noch"))}</td></tr>${S.top.slice(0, 25).map((x) => `<tr><td>${esc(x.it.name)}</td><td class="r">${x.outN}</td><td class="r">${esc(fmtQty(x.it, x.out))}</td><td class="r">${esc(lastsTxt(lasts(x.it, x.out)))}</td></tr>`).join("")}</table>` : `<p>${esc(tx("Keine Entnahmen in diesem Zeitraum."))}</p>`}`;
+      if (S.expired.length || S.minus.length) body += `<h2>${esc(tx("Verlust"))}</h2><table>${S.expired.map((x) => { const y = itemOf(x.item_id); return y ? `<tr><td>${esc(y.name)}</td><td>Lot ${esc(x.lot || "–")}</td><td>${esc(tx("abgelaufen {0}", dmyIso(x.expiry)))}</td><td class="r">${esc(fmtQty(y, x.qty))}</td></tr>` : ""; }).join("")}${S.minus.slice(0, 40).map((m) => { const y = itemOf(m.item_id); return y ? `<tr><td>${esc(y.name)}</td><td>${esc(dmy(new Date(m.at)))}</td><td>${esc(m.note || "")}</td><td class="r">−${esc(fmtQty(y, -Number(m.delta)))}</td></tr>` : ""; }).join("")}</table>`;
+    } else { w.close(); return; }
+    const foot = footerParts(lh, org.orgName).map(esc).join(" · ");
+    w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>
+      @page{size:A4;margin:14mm 14mm 12mm}body{font:10pt Arial,sans-serif;color:#0f172a;margin:0;padding-bottom:10mm}
+      .hd{display:flex;justify-content:space-between;align-items:center;gap:12px;border-bottom:2px solid #243B6B;padding-bottom:6px;margin-bottom:10px}.hd img{max-height:16mm;max-width:50mm}
+      h1{font-size:15pt;margin:0;color:#243B6B}.sub{color:#475569;margin-top:2px}.fm{font-weight:700;font-size:11pt}
+      h2{font-size:11pt;margin:14px 0 6px;color:#243B6B}
+      .cards{display:flex;gap:6px;margin:6px 0}.cd{flex:1;background:#f1f5f9;border-radius:6px;padding:6px 8px}.cd small{display:block;color:#475569;font-size:8pt}.cd b{font-size:12pt}.cd.red{background:#fff1f2;color:#9f1239}.cd.amb{background:#fffbeb;color:#92400e}
+      .bars{display:flex;align-items:flex-end;gap:4px;height:44mm;border-bottom:1px solid #94a3b8}.bc{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;position:relative}.bc span{font-size:7.5pt;color:#475569}.bc .b{width:100%;background:#2F5FA8;border-radius:2px 2px 0 0;-webkit-print-color-adjust:exact;print-color-adjust:exact}.bc em{position:absolute;bottom:-12px;font-style:normal;font-size:7.5pt;color:#64748b}
+      .bars{margin-bottom:18px}table{width:100%;border-collapse:collapse}td{padding:4px 6px;border-bottom:1px solid #e2e8f0}tr.h td{background:#f1f5f9;font-weight:700;border-bottom:1.5px solid #94a3b8}.r{text-align:right;white-space:nowrap}.nt{color:#64748b;font-size:8.5pt}
+      .ft{position:fixed;bottom:0;left:0;right:0;background:#fff;text-align:center;font-size:8pt;color:#64748b;border-top:1px solid #cbd5e1;padding-top:3px}
+      *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    </style></head><body><div class="hd"><div><h1>${esc(title)}</h1><div class="sub">${esc(sub)} · ${esc(tx("Stand"))}: ${esc(stamp)}</div></div>${lh && lh.logo ? `<img src="${lh.logo}" alt="">` : `<div class="fm">${esc((lh && lh.name) || org.orgName)}</div>`}</div>${body}<div class="ft">${foot}</div><script>window.onload=function(){setTimeout(function(){window.print()},250)}</script></body></html>`);
+    w.document.close();
+  }
+
   const seg = (k, l) => <button key={k} type="button" aria-pressed={level === k} onClick={() => setLevel(k)} className={`rounded-full border px-4 py-1.5 text-sm font-semibold ${level === k ? "border-[#243B6B] bg-[#243B6B] text-white" : "border-slate-300 bg-white text-slate-700"}`}>{tx(l)}</button>;
   return (
     <div className="space-y-4" data-stats>
@@ -1668,7 +1712,7 @@ function StatsView({ ctx, alerts }) {
           <option value="">{tx("– Artikel wählen –")}</option>{d.items.filter((x) => x.active).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>}
         <span className="ml-auto flex gap-2" data-stat-tools>
         <button type="button" className={btnLight} onClick={csv} disabled={!rows || (level === "item" && !it)}>{tx("Excel (CSV)")}</button>
-        <button type="button" className={btnLight} onClick={() => window.print()}><Printer size={15} />{tx("Drucken / PDF")}</button></span>
+        <button type="button" className={btnLight} onClick={printStats} disabled={!rows || (level === "item" && !it)} data-stat-print><Printer size={15} />{tx("Drucken / PDF")}</button></span>
       </div>
       {err && <div role="alert" className="rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-800">{err}</div>}
       {!rows && !err && <p className="text-sm text-slate-500">{tx("Lädt …")}</p>}
