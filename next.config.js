@@ -4,7 +4,8 @@
 // connect-src: only our own server and the Supabase database (region Frankfurt).
 const CSP = [
   "default-src 'self'",
-  "script-src 'self' 'unsafe-inline'",
+  // 'wasm-unsafe-eval': nur WebAssembly erlauben (Barcode-Leser ZXing-C++, Datei von der eigenen Seite /zxing/), kein eval()
+  "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "font-src 'self' data:",
@@ -31,6 +32,11 @@ const securityHeaders = [
 const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  // barcode-detector/zxing-wasm (Scanner): Node-Teile im Browser-Bundle ignorieren
+  webpack(config, { isServer }) {
+    if (!isServer) config.resolve.fallback = { ...(config.resolve.fallback || {}), fs: false, module: false, worker_threads: false };
+    return config;
+  },
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },
