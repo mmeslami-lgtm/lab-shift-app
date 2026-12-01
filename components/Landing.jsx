@@ -35,10 +35,10 @@ const T = {
       ["Fertig für die Lohnabrechnung", "Ein Klick, und für jede Person liegt ein Stundenzettel bereit: Netto- und Sollzeit, Zeitkonto, Urlaub, Krankheit sowie Nacht-, Sonntags- und Feiertagsstunden."],
       ["Ihre Daten bleiben in Deutschland", "Die Datenbank steht in Frankfurt am Main. Die Daten jeder Firma sind strikt getrennt, und jede Person sieht nur, was sie sehen darf."],
     ],
-    tourKicker: "Touren", tourH: "Einsätze beim Kunden – geplant in Minuten",
-    tourLead: "Für Reinigung, Pflege, Hausmeisterdienste und alle, deren Team zum Kunden fährt.",
-    tourList: ["Auftrag eintragen: Kunde, Adresse, Uhrzeit, Dauer und Anzahl Personal.", "Touren schlägt das passende Personal vor: in der Nähe, fair verteilt, mit den nötigen Fähigkeiten.", "Das Team sieht den Einsatz mit Route auf dem Handy, tippt „Ich bin da“ und „Fertig“ – das Büro sieht alles live.", "Regelmäßige Kunden, Krankheit und Ersatz, Fahrten und Druck sind schon eingebaut."],
-    tourImg: "/demo/touren-woche-de.webp", tourAlt: "Touren: Wochenansicht mit Aufträgen und Personal", tourBtn: "Touren im Rundgang ansehen",
+    tourKicker: "Touren", tourH: "Für mobile Pflegedienste und Teams an vielen Orten",
+    tourLead: "Für ambulante Pflegedienste und alle Firmen, deren Team jeden Tag zu verschiedenen Adressen fährt – Reinigung, Hausmeister, Betreuung und Handwerk.",
+    tourList: ["Einsatz eintragen: Klient oder Kunde, Adresse, Uhrzeit, Dauer und Leistung – zum Beispiel Grundpflege, Behandlungspflege oder Hauswirtschaft.", "Morgen- und Abendtouren wiederholen sich jede Woche von selbst, mit festen Bezugspersonen.", "Touren schlägt das passende Personal vor: in der Nähe, fair verteilt und nur mit der nötigen Qualifikation.", "Fällt jemand aus, zeigt „Bitte prüfen“ sofort alle betroffenen Einsätze – Ersatz mit einem Klick.", "Das Team sieht den Einsatz mit Route und Hinweisen auf dem Handy, tippt „Ich bin da“ und „Fertig“ – das Büro sieht alles live."],
+    tourImg: "/demo/pflege-woche-de.webp", tourAlt: "Touren: Wochenansicht eines Pflegedienstes mit Einsätzen, Personal und Krankmeldung", tourBtn: "Mehr über Touren", tourHref: "/produkte/touren",
     stepsH: "So läuft ein Monat mit Dienstigo",
     steps: [["Planen", "Monat wählen, genehmigter Urlaub ist schon eingetragen, Dienstplan erstellen."], ["Veröffentlichen", "Alle sehen ihren Plan sofort in der App."], ["Stempeln", "Kommen und Gehen am Tablet, Erinnerung bei vergessenen Zeiten."], ["Abschließen", "Stundenzettel drucken oder als PDF an die Lohnbuchhaltung schicken."]],
     whoH: "Für jede Organisation mit Schichten und Einsätzen",
@@ -62,10 +62,10 @@ const T = {
       ["Ready for payroll", "One click, and a timesheet is ready for every employee: net and target hours, time account, leave, sickness, and night, Sunday, and public-holiday hours."],
       ["Your data stays in Germany", "The database is located in Frankfurt am Main. Each company’s data is kept strictly separate, and everyone sees only what they are permitted to see."],
     ],
-    tourKicker: "Dispatcher", tourH: "Jobs at customers’ premises – planned in minutes",
-    tourLead: "For cleaning, care, facility services, and every team that travels to customers.",
-    tourList: ["Enter a job: customer, address, time, duration, and number of staff.", "Dispatcher suggests the right people: nearby, fairly distributed, and with the necessary skills.", "The team sees the job and route on their phones and taps “I’m here” and “Finish” – the office follows everything live.", "Recurring customers, sickness and replacements, transport, and printing are all built in."],
-    tourImg: "/demo/touren-woche-en.webp", tourAlt: "Dispatcher: week view with jobs and staff", tourBtn: "See Dispatcher in the tour",
+    tourKicker: "Dispatcher", tourH: "For home care services and teams at many locations",
+    tourLead: "For home care services and every company whose team travels to different addresses each day – cleaning, facility services, support, and trades.",
+    tourList: ["Enter a visit: client or customer, address, time, duration, and service – for example basic care, medical care, or household help.", "Morning and evening rounds repeat every week by themselves, with the same carers.", "Dispatcher suggests the right people: nearby, fairly distributed, and only with the required qualification.", "If someone is off sick, “Please check” shows all affected visits right away – replacement with one click.", "The team sees the visit with route and notes on their phones and taps “I’m here” and “Finish” – the office follows everything live."],
+    tourImg: "/demo/pflege-woche-en.webp", tourAlt: "Dispatcher: week view of a home care service with visits, staff, and a sick note", tourBtn: "More about Dispatcher", tourHref: "/produkte/touren",
     stepsH: "A month with Dienstigo",
     steps: [["Plan", "Choose the month – approved leave is already entered – and create the schedule."], ["Publish", "Everyone sees their schedule in the app straight away."], ["Clock in", "Arrivals and departures on the tablet, with reminders for forgotten times."], ["Close the month", "Print the timesheets or send them to payroll as a PDF."]],
     whoH: "For every organization with shifts and field jobs",
@@ -164,7 +164,7 @@ function Body({ lang }) {
                 <h2 className="dg-h2" style={{ marginBottom: 10 }}>{L.tourH}</h2>
                 <p style={{ margin: 0, color: "#3A465E" }}>{L.tourLead}</p>
                 <ul>{L.tourList.map((x) => <li key={x}>{x}</li>)}</ul>
-                <a className="dg-btn dg-ghost" href="/demo#touren">{L.tourBtn}</a>
+                <a className="dg-btn dg-ghost" href={L.tourHref}>{L.tourBtn}</a>
               </div>
               <img src={L.tourImg} alt={L.tourAlt} loading="lazy" />
             </div>

@@ -23,7 +23,7 @@ export const PRODUCTS = [
     },
   },
   {
-    slug: "dienstplan", img: { de: "/site/plan-allgemein-de.webp", en: "/site/plan-allgemein-en.webp" }, top: true,
+    slug: "dienstplan", img: { de: "/site/plan-woche-de.webp", en: "/site/plan-woche-en.webp" }, top: true,
     de: {
       name: "Dienstplan allgemein", short: "Eigene Schichten und Öffnungstage – für Praxen, Hotels, Restaurants und Firmen mit mehreren Filialen.",
       lead: "Sie legen Ihre Schichten mit Namen und Uhrzeit selbst an und bestimmen, an welchen Tagen wie viele Personen arbeiten. Dienstigo erstellt daraus den Monatsplan – für einen Standort oder für mehrere Filialen in einem Programm.",
@@ -51,12 +51,16 @@ export const PRODUCTS = [
     },
   },
   {
-    slug: "touren", img: { de: "/demo/touren-woche-de.webp", en: "/demo/touren-woche-en.webp" },
-    gallery: [{ de: "/demo/touren-zuteilen-de.webp", en: "/demo/touren-zuteilen-en.webp" }, { de: "/demo/touren-ersatz-de.webp", en: "/demo/touren-ersatz-en.webp" }],
+    slug: "touren", img: { de: "/demo/pflege-woche-de.webp", en: "/demo/pflege-woche-en.webp" }, top: true,
+    gallery: [{ de: "/demo/pflege-ersatz-de.webp", en: "/demo/pflege-ersatz-en.webp" }, { de: "/demo/pflege-app-de.webp", en: "/demo/pflege-app-en.webp", phone: true }],
     de: {
-      name: "Touren", short: "Einsätze beim Kunden planen: Auftrag, Personal, Route, regelmäßige Kunden und Ersatz bei Krankheit.",
-      lead: "Für Reinigung, Pflege, Hausmeister und alle mobilen Dienste – vom kleinen Team bis zum großen Betrieb. Sie tragen Aufträge ein, Dienstigo schlägt das passende Personal vor, und das Team erledigt den Einsatz mit dem Handy. Das Büro sieht alles live.",
-      forWho: ["Reinigungsfirmen", "Pflege- und Betreuungsdienste", "Hausmeister- und Facility-Dienste", "Mobile Teams und Handwerk"],
+      name: "Touren", short: "Für mobile Pflegedienste und alle, die täglich zu vielen Adressen fahren: Einsätze, Touren, Ersatz bei Krankheit und das Team live auf dem Handy.",
+      lead: "Für ambulante Pflegedienste und alle Firmen, deren Team jeden Tag an verschiedenen Orten arbeitet – Reinigung, Hausmeister, Betreuung und Handwerk. Sie tragen die Einsätze ein, Dienstigo schlägt das passende Personal vor, und das Team erledigt den Einsatz mit dem Handy. Das Büro sieht alles live.",
+      forWho: ["Ambulante Pflegedienste", "Betreuungs- und Alltagshilfen", "Reinigungsfirmen", "Hausmeister- und Facility-Dienste", "Firmen mit wechselnden Einsatzorten"],
+      spot: [
+        ["Für mobile Pflegedienste", "Klienten statt Kunden, Einsätze statt Aufträge. Grundpflege, Behandlungspflege, Hauswirtschaft und Betreuung als Leistungen; Behandlungspflege bekommt nur, wer die Qualifikation hat. Die Morgen- und Abendtouren wiederholen sich jede Woche von selbst, mit festen Bezugspersonen."],
+        ["Für Firmen mit vielen Einsatzorten", "Jeder Einsatz hat seine eigene Adresse. Dienstigo schlägt vor, wer in der Nähe ist – vom Startpunkt oder vom Einsatz davor – und das Team öffnet die Route mit einem Tipp. Hinweise wie „Schlüsselsafe, Code im Büro“ stehen direkt beim Einsatz."],
+      ],
       points: [
         ["Aufträge in Minuten", "Kunde, Adresse, Uhrzeit, Dauer, Leistung, Anzahl Personal und Hinweise wie „Schlüssel beim Pförtner“ – einmalig oder regelmäßig."],
         ["Kunden und Leistungen", "Kundenkartei mit Adresse, bevorzugtem Personal und Verlauf. Leistungen und Fähigkeiten kommen aus einer Branchenvorlage und lassen sich anpassen."],
@@ -74,9 +78,13 @@ export const PRODUCTS = [
       steps: [["Kunden anlegen", "Adresse, Leistung und bevorzugtes Personal – einmal eintragen."], ["Auftrag eintragen", "Einmalig oder regelmäßig, mit Uhrzeit, Dauer und Anzahl Personal."], ["Personal zuteilen", "Vorschlag ansehen und mit einem Klick zuteilen."], ["Einsatz erledigen", "Das Team arbeitet mit der App, das Büro sieht alles live."]],
     },
     en: {
-      name: "Dispatcher", short: "Plan jobs at customers’ premises: order, staff, route, recurring customers, and replacements in case of illness.",
-      lead: "For cleaning, care, facility, and all mobile services – from small teams to large businesses. You enter the jobs, Dienstigo suggests the right staff, and the team completes the job using their phones. The office follows everything live.",
-      forWho: ["Cleaning companies", "Care and support services", "Facility and caretaker services", "Mobile teams and trades"],
+      name: "Dispatcher", short: "For home care services and every team that visits many addresses a day: visits, routes, replacements in case of illness, and the team live on their phones.",
+      lead: "For home care services and every company whose team works at different places each day – cleaning, facility services, support, and trades. You enter the visits, Dienstigo suggests the right staff, and the team completes the visit using their phones. The office follows everything live.",
+      forWho: ["Home care services", "Support and household help", "Cleaning companies", "Facility and caretaker services", "Companies with changing locations"],
+      spot: [
+        ["For home care services", "Clients instead of customers, visits instead of jobs. Basic care, medical care, household help, and companionship as services; medical care only goes to staff with the right qualification. Morning and evening rounds repeat every week by themselves, with the same carers."],
+        ["For companies with many locations", "Every visit has its own address. Dienstigo suggests who is nearby – from their starting point or from the visit before – and the team opens the route with one tap. Notes such as “Key safe, code at the office” are right on the visit."],
+      ],
       points: [
         ["Jobs in minutes", "Customer, address, time, duration, service, number of staff, and notes such as “Key with the concierge” – one-off or recurring."],
         ["Customers and services", "A customer file with address, preferred staff, and history. Services and skills come from an industry template and can be adjusted."],
@@ -95,6 +103,44 @@ export const PRODUCTS = [
     },
   },
   {
+    slug: "lagerverwaltung", img: { de: "/site/lager-bestand-de.webp", en: "/site/lager-bestand-en.webp" }, top: true,
+    gallery: [{ de: "/site/lager-statistik-de.webp", en: "/site/lager-statistik-en.webp" }, { de: "/site/lager-artikel-de.webp", en: "/site/lager-artikel-en.webp" }],
+    de: {
+      name: "Lagerverwaltung", short: "Material, Reagenzien und Verbrauchsartikel mit dem Handy scannen – mit Lot, Verfall, Mindestmenge und Statistik.",
+      lead: "Für Labore, Praxen, Kliniken und alle Betriebe mit Material im Lager. Das Team scannt Entnahme und Wareneingang mit dem Handy, Dienstigo zeigt, was wo liegt, was bald abläuft und was nachbestellt werden muss.",
+      forWho: ["Labore", "Arztpraxen und Kliniken", "Pflegedienste", "Werkstätten und Betriebe mit Lager"],
+      points: [
+        ["Scannen mit dem Handy", "Kamera oder Handscanner: Entnahme, Wareneingang und Umlagern mit einem Scan. Barcodes, QR-Codes und DataMatrix werden erkannt."],
+        ["Lot und Verfall", "Chargennummer und Verfallsdatum werden beim Wareneingang erfasst – bei vielen Pharma-Codes direkt aus dem Barcode."],
+        ["Orte und Untereinheiten", "Schrank, Kühlschrank, Raum: jeder Ort bekommt einen QR-Code. Bestand je Untereinheit, zum Beispiel je Labor-Bereich oder Station."],
+        ["Packung und Inhalt", "Karton und Einzelstück getrennt zählen, zum Beispiel „4 Box + 2 Vial“. Entnahme auch einzeln."],
+        ["Warnhinweise", "Unter Mindestmenge, bald abgelaufen oder schon abgelaufen – alles in einer Liste, mit „bestellt“ und Liefertermin."],
+        ["Statistik", "Verbrauch für den ganzen Betrieb, je Untereinheit und je Artikel, mit Reichweite in Tagen. Als Excel oder als PDF mit Ihrem Briefkopf."],
+        ["Etiketten", "Etiketten mit Code für Artikel und Orte direkt aus Dienstigo drucken."],
+        ["Verlauf", "Jede Buchung mit Person, Zeit und Grund – nachvollziehbar für Audits."],
+        ["Ohne Barcode", "Artikel ohne Barcode bekommen einen eigenen Code oder werden in der Liste ausgewählt."],
+      ],
+      steps: [["Orte anlegen", "Lager, Schränke und Kühlschränke, mit QR-Code."], ["Artikel anlegen", "Mit Barcode, Mindestmenge und Packungsgröße."], ["Scannen", "Entnahme und Wareneingang mit dem Handy."], ["Im Blick behalten", "Warnhinweise, Bestellungen und Statistik."]],
+    },
+    en: {
+      name: "Inventory", short: "Scan materials, reagents, and consumables with your phone – with lot, expiry, minimum stock, and statistics.",
+      lead: "For labs, practices, clinics, and every business with materials in stock. The team scans withdrawals and goods received with their phones, and Dienstigo shows what is where, what expires soon, and what needs to be reordered.",
+      forWho: ["Laboratories", "Medical practices and clinics", "Care services", "Workshops and businesses with a store"],
+      points: [
+        ["Scan with your phone", "Camera or hand scanner: withdrawal, goods received, and moving stock with one scan. Barcodes, QR codes, and DataMatrix codes are recognized."],
+        ["Lot and expiry", "The lot number and expiry date are recorded when goods arrive – for many pharma codes straight from the barcode."],
+        ["Places and sub-units", "Cabinet, fridge, room: every place gets a QR code. Stock per sub-unit, for example per lab area or ward."],
+        ["Pack and contents", "Count cartons and single pieces separately, for example “4 Box + 2 Vial”. Withdraw single pieces, too."],
+        ["Alerts", "Below minimum, expiring soon, or already expired – all in one list, with “ordered” and the delivery date."],
+        ["Statistics", "Usage for the whole business, per sub-unit, and per item, with how many days the stock lasts. As Excel or as a PDF with your letterhead."],
+        ["Labels", "Print labels with codes for items and places straight from Dienstigo."],
+        ["History", "Every booking with person, time, and reason – traceable for audits."],
+        ["Without a barcode", "Items without a barcode get their own code or are picked from the list."],
+      ],
+      steps: [["Add places", "Stores, cabinets, and fridges, with a QR code."], ["Add items", "With barcode, minimum stock, and pack size."], ["Scan", "Withdrawals and goods received with your phone."], ["Stay on top", "Alerts, orders, and statistics."]],
+    },
+  },
+  {
     slug: "mitarbeiter-app", img: { de: "/site/app-de.webp", en: "/site/app-en.webp" }, phone: true,
     de: {
       name: "Mitarbeiter-App", short: "Plan, Einsätze, Anträge und Zeitkonto auf dem Handy – ohne App-Store.",
@@ -110,11 +156,14 @@ export const PRODUCTS = [
 ];
 
 const UI = {
-  de: { title: "Produkte", lead: "Fünf Bausteine, die einzeln funktionieren und zusammenpassen. Sie buchen nur, was Sie brauchen – alle 14 Tage kostenlos testen.", more: "Mehr erfahren →", all: "Alle Produkte", register: "Jetzt registrieren", tour: "Im Rundgang ansehen", demo: "Demo anfragen", other: "Weitere Produkte", how: "So funktioniert’s", who: "Für wen?", feats: "Alle Funktionen", sample: "Beispielansicht", ctaH: "Bereit zum Ausprobieren?", ctaP: "14 Tage kostenlos, ohne Zahlungsdaten." },
-  en: { title: "Products", lead: "Five building blocks that work on their own and fit together. You only book what you need – try everything free for 14 days.", more: "Learn more →", all: "All products", register: "Register now", tour: "See it in the tour", demo: "Request a demo", other: "More products", how: "How it works", who: "Who is it for?", feats: "All features", sample: "Sample view", ctaH: "Ready to try it?", ctaP: "Free for 14 days, no payment details required." },
+  de: { title: "Produkte", lead: "Sechs Bausteine, die einzeln funktionieren und zusammenpassen. Sie buchen nur, was Sie brauchen – alle 14 Tage kostenlos testen.", more: "Mehr erfahren →", all: "Alle Produkte", register: "Jetzt registrieren", tour: "Im Rundgang ansehen", demo: "Demo anfragen", other: "Weitere Produkte", how: "So funktioniert’s", who: "Für wen?", feats: "Alle Funktionen", sample: "Beispielansicht", ctaH: "Bereit zum Ausprobieren?", ctaP: "14 Tage kostenlos, ohne Zahlungsdaten." },
+  en: { title: "Products", lead: "Six building blocks that work on their own and fit together. You only book what you need – try everything free for 14 days.", more: "Learn more →", all: "All products", register: "Register now", tour: "See it in the tour", demo: "Request a demo", other: "More products", how: "How it works", who: "Who is it for?", feats: "All features", sample: "Sample view", ctaH: "Ready to try it?", ctaP: "Free for 14 days, no payment details required." },
 };
 
 const PCSS = `
+.dg-cards{grid-template-columns:repeat(3,1fr)}
+@media (max-width:900px){.dg-cards{grid-template-columns:repeat(2,1fr)}}
+@media (max-width:560px){.dg-cards{grid-template-columns:1fr}}
 .dg-scene-wrap{width:100%}
 .dg-card-img.dg-wide{align-items:center;padding:16px}
 .dg-card-img.dg-top-img{padding:16px 14px 0}
@@ -138,7 +187,12 @@ const PCSS = `
 .dg-gallery{display:grid;grid-template-columns:1fr 1fr;gap:40px;align-items:center;margin-top:56px}
 .dg-gallery .dg-prod-shot:nth-child(2)>div{transform:rotateY(12deg) rotateX(6deg)}
 .dg-gallery .dg-prod-shot:nth-child(2):hover>div{transform:rotateY(5deg) rotateX(3deg)}
-@media (max-width:900px){.dg-gallery{grid-template-columns:1fr}}
+.dg-spot{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin:0 0 56px}
+.dg-spot>div{border-radius:20px;padding:26px 28px;background:linear-gradient(135deg,#EEF4FF,#E9F8F5);border:1px solid var(--line)}
+.dg-spot h2{font-family:var(--dg-display),system-ui,sans-serif;font-size:1.3rem;font-weight:800;margin:0 0 8px;color:var(--ink)}
+.dg-spot p{margin:0;color:#3A465E}
+.dg-gallery .dg-prod-shot.dg-phone>div{max-width:300px}
+@media (max-width:900px){.dg-gallery{grid-template-columns:1fr}.dg-spot{grid-template-columns:1fr}}
 @media (max-width:900px){.dg-prod-hero{grid-template-columns:1fr;gap:30px}.dg-points{grid-template-columns:1fr 1fr}}
 @media (max-width:560px){.dg-points{grid-template-columns:1fr}}
 `;
@@ -200,7 +254,7 @@ export function ProductsPage() {
 
 export function ProductPage({ slug }) {
   const p = PRODUCTS.find((x) => x.slug === slug) || PRODUCTS[0];
-  const tourKey = { "dienstplan-labor": "", dienstplan: "", zeiterfassung: "", touren: "#touren", "mitarbeiter-app": "" }[p.slug];
+  const tourKey = { "dienstplan-labor": "", dienstplan: "", zeiterfassung: "", touren: "#touren", lagerverwaltung: "", "mitarbeiter-app": "" }[p.slug] || "";
   return (
     <SiteShell active="products">
       {(lang) => {
@@ -226,6 +280,11 @@ export function ProductPage({ slug }) {
               </div>
               <div className={`dg-prod-shot${p.phone ? " dg-phone" : ""}`}><div><Shot p={p} lang={lang} alt={C.name} /></div></div>
             </section>
+            {C.spot && (
+              <section className="dg-spot">
+                {C.spot.map(([t, x]) => <div key={t}><h2>{t}</h2><p>{x}</p></div>)}
+              </section>
+            )}
             {C.steps && (
               <section className="dg-sec">
                 <h2 className="dg-h2">{U.how}</h2>
@@ -240,7 +299,7 @@ export function ProductPage({ slug }) {
             </section>
             {p.gallery && (
               <section className="dg-gallery">
-                {p.gallery.map((g) => <div key={g[lang]} className="dg-prod-shot"><div><img src={g[lang]} alt={C.name} loading="lazy" /></div></div>)}
+                {p.gallery.map((g) => <div key={g[lang]} className={`dg-prod-shot${g.phone ? " dg-phone" : ""}`}><div><img src={g[lang]} alt={C.name} loading="lazy" /></div></div>)}
               </section>
             )}
             <section className="dg-sec" style={{ marginTop: 64 }}>

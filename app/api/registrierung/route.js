@@ -29,7 +29,7 @@ function ipHash(request) {
 const COUNTRY = ["DE", "AE", "OTHER"];
 const INDUSTRY = ["cleaning", "care", "practice", "facility", "other"];
 const SIZE = ["1-10", "11-30", "31-100", "100+"];
-const NEEDS = ["shift", "time", "touren", "app"];
+const NEEDS = ["shift", "time", "touren", "lager", "app"];
 const MSG = {
   de: { bad: "Ungültige Anfrage.", big: "Anfrage zu groß.", first: "Bitte den Vornamen angeben.", last: "Bitte den Nachnamen angeben.", company: "Bitte den Firmennamen angeben.", email: "Bitte eine gültige E-Mail-Adresse angeben.", phone: "Bitte nur Ziffern und + ( ) / - in der Telefonnummer.", choose: "Bitte Land, Branche und Größe auswählen.", needs: "Bitte mindestens einen Bereich auswählen.", long: "Die Nachricht ist zu lang (höchstens 2000 Zeichen).", consent: "Bitte der Datenschutzerklärung zustimmen.", many: "Zu viele Anfragen in kurzer Zeit. Bitte später erneut versuchen oder an info@dienstigo.de schreiben.", fail: "Das hat leider nicht geklappt. Bitte erneut versuchen oder an info@dienstigo.de schreiben." },
   en: { bad: "Invalid request.", big: "Request too large.", first: "Please enter your first name.", last: "Please enter your last name.", company: "Please enter your company name.", email: "Please enter a valid email address.", phone: "Please use only digits and + ( ) / - in the phone number.", choose: "Please select your country, industry, and company size.", needs: "Please select at least one area.", long: "The message is too long (maximum 2,000 characters).", consent: "Please accept the privacy policy.", many: "Too many requests in a short time. Please try again later or write to info@dienstigo.de.", fail: "Sorry, that did not work. Please try again or write to info@dienstigo.de." },
