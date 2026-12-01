@@ -13,7 +13,7 @@ import {
   lineCalc, docTotals, docState, balanceOf, toAed, calcSlip, gratuity, gratuityAccrual, lastDayOf, buildSif, sifProblems,
   buildUbl, vatReturn, quarterOf, journal, csvDownload, fileDownload, invoiceHtml, payslipsHtml, openHtml,
 } from "../lib/gulfAcc";
-import { LayoutDashboard, FileText, Receipt, Wallet, Users, Percent, BarChart3, Send, Settings, LogOut, Plus, X, Printer, Download, Trash2, Check, MapPin } from "lucide-react";
+import { LayoutDashboard, FileText, Receipt, Wallet, Users, Percent, BarChart3, Send, Settings, LogOut, Plus, X, Printer, Download, Trash2, Check, MapPin, ClipboardList } from "lucide-react";
 
 const ROLE_LABEL = { owner: "Inhaber", supervisor: "Leitung", office: "Büro", planner: "Schichtplaner", employee: "Mitarbeitende" };
 const inpBase = "border border-slate-400 rounded-lg px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 bg-white";
@@ -86,13 +86,16 @@ function useAccData(org) {
       q("acc_payments"), sb.from("acc_expenses").select("*").eq("org_id", o).order("exp_date", { ascending: false }), q("acc_pay_profiles"), q("acc_payruns"), q("acc_payslips"),
       sb.from("staff").select("id, name, active, personnel_no").eq("org_id", o).order("name"),
       q("acc_loans").order("given_on"), q("acc_payslip_deductions").order("pos"),
+      q("acc_price_rates"), q("acc_packages").order("name"), q("acc_customer_prices"),
+      sb.from("service_types").select("id, name, active, sort_order").eq("org_id", o).order("sort_order").order("name"),
     ]);
-    const bad = res.find((r) => r.error);
+    // Preisliste (SQL 79) und Leistungsarten sind freiwillig: fehlen sie, läuft der Rest weiter
+    const bad = res.slice(0, 12).find((r) => r.error);
     if (bad) { setErr(errText(bad.error)); return; }
-    const [st, ct, docs, lines, pays, ex, prof, runs, slips, staff, loans, deds] = res.map((r) => r.data);
+    const [st, ct, docs, lines, pays, ex, prof, runs, slips, staff, loans, deds, prc, pkgs, cps, svcs] = res.map((r) => (r.error ? null : r.data));
     const linesByDoc = {}; (lines || []).forEach((l) => { (linesByDoc[l.doc_id] = linesByDoc[l.doc_id] || []).push(l); });
     setErr("");
-    setD({ settings: st || null, contacts: ct || [], docs: docs || [], linesByDoc, payments: pays || [], expenses: ex || [], profiles: prof || [], payruns: runs || [], payslips: slips || [], staff: staff || [], loans: loans || [], deductions: deds || [] });
+    setD({ settings: st || null, contacts: ct || [], docs: docs || [], linesByDoc, payments: pays || [], expenses: ex || [], profiles: prof || [], payruns: runs || [], payslips: slips || [], staff: staff || [], loans: loans || [], deductions: deds || [], rates: prc || [], packages: pkgs || [], custPrices: cps || [], services: svcs || [] });
   }, [sb, o]);
   useEffect(() => { load(); }, [load]);
   return { d, err, load };
@@ -123,7 +126,7 @@ export default function GulfAccounting() {
   const ctx = d ? makeCtx(org, d, load, lh) : null;
   const einv = !!(ctx && ctx.s.einvoice_enabled);
   const overdue = d ? d.docs.filter((x) => docState(x).key === "overdue").length : 0;
-  const TABS = [["overview", LayoutDashboard, "Übersicht"], ["docs", FileText, "Rechnungen", overdue || null], ["expenses", Receipt, "Ausgaben"], ["payroll", Wallet, "Gehalt"], ["contacts", Users, "Kunden & Lieferanten"], ["vat", Percent, "MwSt & Steuer"], ["reports", BarChart3, "Berichte"], ...(einv ? [["einv", Send, "E-Rechnung"]] : []), ["settings", Settings, "Einstellungen"]];
+  const TABS = [["overview", LayoutDashboard, "Übersicht"], ["docs", FileText, "Rechnungen", overdue || null], ["expenses", Receipt, "Ausgaben"], ["payroll", Wallet, "Gehalt"], ["contacts", Users, "Kunden & Lieferanten"], ["prices", ClipboardList, "Preisliste"], ["vat", Percent, "MwSt & Steuer"], ["reports", BarChart3, "Berichte"], ...(einv ? [["einv", Send, "E-Rechnung"]] : []), ["settings", Settings, "Einstellungen"]];
   const item = ([key, Icon, label, badge]) => (
     <button key={key} type="button" className={`dg-item${badge && tab !== key ? " dg-item-alert" : ""}`} aria-current={tab === key ? "page" : undefined} onClick={() => setTab(key)} data-tab={key}>
       <Icon size={18} strokeWidth={1.9} aria-hidden="true" /><span className="dg-item-label">{tx(label)}</span>{badge ? <span className="dg-badge">{badge}</span> : null}
@@ -157,6 +160,7 @@ export default function GulfAccounting() {
     expenses: ["Ausgaben", "Eingangsrechnungen und Belege mit abziehbarer Vorsteuer."],
     payroll: ["Gehalt", "Fester Monatslohn mit Zulagen, Überstunden, Abzügen, Gehaltszettel und WPS-Datei."],
     contacts: ["Kunden & Lieferanten", "Mit TRN, Emirat und Peppol-ID für die E-Rechnung."],
+    prices: ["Preisliste", "Ihre eigenen Preise: je Leistung und Stunde, Material, Pakete und Sonderpreise je Kunde."],
     vat: ["MwSt & Steuer", "MwSt-Erklärung (Form 201) je Quartal und Schätzung der Körperschaftsteuer."],
     reports: ["Berichte", "Gewinn und Verlust, Journal (doppelte Buchführung) und Excel-Export für den Steuerberater."],
     einv: ["E-Rechnung", "Peppol PINT AE: XML für den Accredited Service Provider (ASP) und Status je Beleg."],
@@ -182,6 +186,7 @@ export default function GulfAccounting() {
         {ctx && tab === "expenses" && <ExpensesView ctx={ctx} />}
         {ctx && tab === "payroll" && <PayrollView ctx={ctx} />}
         {ctx && tab === "contacts" && <ContactsView ctx={ctx} />}
+        {ctx && tab === "prices" && <PriceListView ctx={ctx} />}
         {ctx && tab === "vat" && <VatView ctx={ctx} />}
         {ctx && tab === "reports" && <ReportsView ctx={ctx} />}
         {ctx && tab === "einv" && <EInvoiceView ctx={ctx} />}
@@ -528,7 +533,9 @@ function TourenJobsDialog({ ctx, doc, onClose, onAdd }) {
   const [from, setFrom] = useState(iso(pm));
   const [to, setTo] = useState(lastDayOf(pm.getFullYear(), pm.getMonth() + 1));
   const [onlyDone, setOnlyDone] = useState(true);
-  const [mode, setMode] = useState("crew"); // crew = Personen × Stunden, hour = Stunden des Auftrags, visit = 1 je Einsatz
+  // list = nach Preisliste (SQL 79), crew = Personen × Stunden, hour = Stunden des Auftrags, visit = 1 je Einsatz
+  const hasList = ctx.d.rates.some((r) => num(r.rate) > 0) || ctx.d.custPrices.some((c) => c.contact_id === doc.contact_id);
+  const [mode, setMode] = useState(hasList ? "list" : "crew");
   const [crew, setCrew] = useState({}); // jobId -> eingeteilte Personen
   const [price, setPrice] = useState("");
   const [group, setGroup] = useState("job"); // job = eine Position je Auftrag, service = je Leistungsart
@@ -544,7 +551,7 @@ function TourenJobsDialog({ ctx, doc, onClose, onAdd }) {
     let alive = true;
     (async () => {
       const [j, s] = await Promise.all([
-        sb.from("jobs").select("id, job_no, work_date, start_time, duration_min, service_type_id, status, address_text, staff_needed").eq("org_id", org.orgId).eq("customer_id", tc).gte("work_date", from).lte("work_date", to).order("work_date"),
+        sb.from("jobs").select("id, job_no, work_date, start_time, duration_min, service_type_id, extra_service_ids, material, status, address_text, staff_needed").eq("org_id", org.orgId).eq("customer_id", tc).gte("work_date", from).lte("work_date", to).order("work_date"),
         sb.from("service_types").select("id, name").eq("org_id", org.orgId),
       ]);
       if (!alive) return;
@@ -563,8 +570,19 @@ function TourenJobsDialog({ ctx, doc, onClose, onAdd }) {
   const span = (x) => { if (!x.start_time) return ""; const [h, m] = String(x.start_time).split(":").map(Number); const e = ((h * 60 + (m || 0) + (Number(x.duration_min) || 0)) % 1440 + 1440) % 1440; return `${String(x.start_time).slice(0, 5)}–${String(Math.floor(e / 60)).padStart(2, "0")}:${String(e % 60).padStart(2, "0")}`; };
   const ppl = (x) => crew[x.id] || Number(x.staff_needed) || 1;
   const chosen = (jobs || []).filter((x) => pick[x.id]);
+  const jobLabel = (x) => `${ymd(x.work_date)}${x.start_time ? ` ${span(x)}` : ""} (#${x.job_no})`;
+  const q = (x) => quoteJob(ctx, doc.contact_id, x, ppl(x), hrs(x) || 1, svc, jobLabel(x));
+  const listQuotes = mode === "list" ? chosen.map(q) : [];
+  const monthPkgs = () => { const m = {}; chosen.forEach((x) => { const r = q(x); if (r.monthPkg) m[`${r.monthPkg.id}|${String(x.work_date).slice(0, 7)}`] = r.monthPkg; }); return m; };
+  const listTotal = r2(listQuotes.reduce((a, r) => a + r.total, 0) + Object.values(mode === "list" ? monthPkgs() : {}).reduce((a, p) => a + num(p.price), 0));
+  const listMissing = listQuotes.filter((r) => r.missing).length;
   const add = () => {
     if (!chosen.length) { setMsg({ kind: "err", text: tx("Bitte mindestens einen Auftrag wählen.") }); return; }
+    if (mode === "list") {
+      const lines = chosen.flatMap((x) => q(x).lines);
+      Object.entries(monthPkgs()).forEach(([k, p]) => { const [y, m] = k.split("|")[1].split("-").map(Number); lines.push({ description: `${p.name} – ${new Date(y, m - 1, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" })}`, qty: 1, unit: tx("Monat"), unit_price: num(p.price), discount_pct: 0, vat_cat: ctx.rate > 0 ? "S" : "O", vat_rate: ctx.rate }); });
+      onAdd(lines); return;
+    }
     const p = num(price);
     const base = { unit: mode === "visit" ? tx("Einsatz") : tx("Std."), unit_price: p, discount_pct: 0, vat_cat: ctx.rate > 0 ? "S" : "O", vat_rate: ctx.rate };
     let lines;
@@ -595,8 +613,9 @@ function TourenJobsDialog({ ctx, doc, onClose, onAdd }) {
                   <tr key={x.id} className={`border-t border-slate-300 first:border-0 ${billed ? "opacity-50" : ""}`}>
                     <td className="w-8 px-2 py-1.5"><input type="checkbox" disabled={!!billed} checked={!!pick[x.id]} onChange={(e) => setPick((p) => ({ ...p, [x.id]: e.target.checked }))} data-tj-pick /></td>
                     <td className="py-1.5 pr-2 whitespace-nowrap">{ymd(x.work_date)} {span(x)}</td>
-                    <td className="py-1.5 pr-2">#{x.job_no} · {svc[x.service_type_id] || tx("Einsatz")}</td>
-                    <td className="py-1.5 pr-2 text-right font-mono whitespace-nowrap">{mode === "crew" ? `${ppl(x)} × ` : ""}{hrs(x)} {tx("Std.")}</td>
+                    <td className="py-1.5 pr-2">#{x.job_no} · {[x.service_type_id, ...(x.extra_service_ids || [])].map((k) => svc[k]).filter(Boolean).join(" + ") || tx("Einsatz")}</td>
+                    <td className="py-1.5 pr-2 text-right font-mono whitespace-nowrap">{mode === "crew" || mode === "list" ? `${ppl(x)} × ` : ""}{hrs(x)} {tx("Std.")}{x.material === "ours" ? <span className="ml-1 font-sans text-[11px] text-slate-500" title={tx("Material: von uns")}>+M</span> : null}</td>
+                    {mode === "list" && <td className="py-1.5 pr-2 text-right whitespace-nowrap" data-tj-quote>{(() => { const r = q(x); return r.pkg ? <span className="text-xs text-teal-800">{r.pkg.name}{r.pkg.per === "job" ? ` · ${money(r.total)}` : ""}</span> : r.missing ? <span className="text-xs text-amber-700">{tx("kein Preis")}</span> : money(r.total); })()}</td>}
                     <td className="py-1.5 pr-2">{billed ? <span className="text-xs text-slate-600">{tx("schon in {0}", billed.number)}</span> : x.status !== "done" ? <span className={`${chip} ${TONE.amber}`}>{tx("nicht erledigt")}</span> : null}</td>
                   </tr>
                 ); })}</tbody>
@@ -604,16 +623,219 @@ function TourenJobsDialog({ ctx, doc, onClose, onAdd }) {
             </div>
           )}
           <div className="grid gap-3 sm:grid-cols-3">
-            <Field label={tx("Abrechnen")}><select className={inp} value={mode} onChange={(e) => setMode(e.target.value)} data-tj-mode><option value="crew">{tx("Personen × Stunden")}</option><option value="hour">{tx("nach Stunden (ohne Personen)")}</option><option value="visit">{tx("je Einsatz (pauschal)")}</option></select></Field>
+            <Field label={tx("Abrechnen")}><select className={inp} value={mode} onChange={(e) => setMode(e.target.value)} data-tj-mode><option value="list">{tx("nach Preisliste")}</option><option value="crew">{tx("Personen × Stunden")}</option><option value="hour">{tx("nach Stunden (ohne Personen)")}</option><option value="visit">{tx("je Einsatz (pauschal)")}</option></select></Field>
+            {mode === "list" ? <div className="text-sm sm:col-span-2"><span className={lbl}>{tx("Summe (ohne MwSt)")}</span><b className="text-base" data-tj-total>{money(listTotal)}</b>{listMissing > 0 && <span className="ml-2 text-xs text-amber-700">{tx("{0} ohne Preis – bitte in der Rechnung eintragen oder in der Preisliste ergänzen.", listMissing)}</span>}</div> : <>
             <Field label={mode === "visit" ? tx("Preis je Einsatz") : mode === "crew" ? tx("Preis je Person und Stunde") : tx("Preis je Stunde")}><input className={inp} inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} data-tj-price /></Field>
-            <Field label={tx("Positionen")}><select className={inp} value={group} onChange={(e) => setGroup(e.target.value)}><option value="job">{tx("eine je Auftrag")}</option><option value="service">{tx("zusammen je Leistungsart")}</option></select></Field>
+            <Field label={tx("Positionen")}><select className={inp} value={group} onChange={(e) => setGroup(e.target.value)}><option value="job">{tx("eine je Auftrag")}</option><option value="service">{tx("zusammen je Leistungsart")}</option></select></Field></>}
           </div>
-          <div className="text-sm text-slate-600">{tx("{0} Aufträge gewählt · {1} Std.", chosen.length, r2(chosen.reduce((a, x) => a + (mode === "crew" ? ppl(x) : 1) * hrs(x), 0)))}{num(price) > 0 && mode !== "visit" ? ` · ${money(r2(chosen.reduce((a, x) => a + (mode === "crew" ? ppl(x) : 1) * hrs(x), 0) * num(price)))}` : ""}</div>
-          {group === "service" && <p className="text-[11px] text-amber-700">{tx("Bei „zusammen“ merkt sich Dienstigo die einzelnen Aufträge nicht – sie können später noch einmal gewählt werden. Für sichere Kontrolle „eine je Auftrag“ wählen.")}</p>}
+          {mode !== "list" && <div className="text-sm text-slate-600">{tx("{0} Aufträge gewählt · {1} Std.", chosen.length, r2(chosen.reduce((a, x) => a + (mode === "crew" ? ppl(x) : 1) * hrs(x), 0)))}{num(price) > 0 && mode !== "visit" ? ` · ${money(r2(chosen.reduce((a, x) => a + (mode === "crew" ? ppl(x) : 1) * hrs(x), 0) * num(price)))}` : ""}</div>}
+          {mode !== "list" && group === "service" && <p className="text-[11px] text-amber-700">{tx("Bei „zusammen“ merkt sich Dienstigo die einzelnen Aufträge nicht – sie können später noch einmal gewählt werden. Für sichere Kontrolle „eine je Auftrag“ wählen.")}</p>}
         </div>
       )}
       <Msg msg={msg} />
       <div className="mt-3 flex justify-end gap-2"><button type="button" className={btnLight} onClick={onClose}>{tx("Abbrechen")}</button>{tc && <button type="button" className={btnPrimary} onClick={add} data-tj-add><Plus size={15} />{tx("In die Rechnung")}</button>}</div>
+    </Modal>
+  );
+}
+
+// ---------- Preisliste (01.12.2026, SQL 79) ----------
+// Stundenpreis je Leistungsart und Person, Material „von uns“, Pakete (Pauschale je Auftrag/Monat), Sonderpreise je Kunde.
+// Wird in „Aus Touren übernehmen“ vorgeschlagen; in der Rechnung bleibt jede Zahl änderbar.
+function rateOf(ctx, contactId, sid) {
+  const sp = ctx.d.custPrices.find((c) => c.contact_id === contactId && c.service_type_id === sid);
+  if (sp) return num(sp.rate);
+  const g = ctx.d.rates.find((r) => r.service_type_id === sid);
+  return g && num(g.rate) > 0 ? num(g.rate) : null;
+}
+function packageFor(ctx, contactId, sids) {
+  if (!sids.length) return null;
+  const ids = ctx.d.custPrices.filter((c) => c.contact_id === contactId && c.package_id).map((c) => c.package_id);
+  const same = (p) => { const ps = p.service_ids || []; return sids.every((x) => ps.includes(x)) && ps.every((x) => sids.includes(x)); }; // gleiche Leistungen wie im Paket
+  return ctx.d.packages.find((p) => p.active && ids.includes(p.id) && same(p)) || null;
+}
+// Vorschlag für einen Auftrag: { lines, total, missing, pkg, monthPkg }
+function quoteJob(ctx, contactId, x, workers, hours, names, label) {
+  const base = { discount_pct: 0, vat_cat: ctx.rate > 0 ? "S" : "O", vat_rate: ctx.rate };
+  const sids = [x.service_type_id, ...(x.extra_service_ids || [])].filter(Boolean);
+  const svcName = sids.map((s) => names[s]).filter(Boolean).join(" + ") || tx("Einsatz");
+  const fee = num(ctx.s.material_fee), byHour = (ctx.s.material_mode || "hour") === "hour";
+  const lines = []; let missing = false;
+  const pkg = packageFor(ctx, contactId, sids);
+  const matLine = (h) => (x.material === "ours" && fee > 0 ? (byHour
+    ? { ...base, description: `${tx("Material (von uns)")} – ${label}`, qty: r2(workers * h), workers, hours: h, unit: tx("Std."), unit_price: fee }
+    : { ...base, description: `${tx("Material (von uns)")} – ${label}`, qty: 1, unit: tx("Auftrag"), unit_price: fee }) : null);
+  if (pkg && pkg.per === "job") {
+    lines.push({ ...base, description: `${pkg.name} – ${label}`, qty: 1, unit: tx("Pauschale"), unit_price: num(pkg.price), touren_job_id: x.id });
+    if (!pkg.material_incl) { const m = matLine(hours); if (m) lines.push(m); }
+  } else if (pkg && pkg.per === "month") {
+    lines.push({ ...base, description: `${svcName} – ${label} · ${tx("im Paket {0}", pkg.name)}`, qty: r2(workers * hours), workers, hours, unit: tx("Std."), unit_price: 0, touren_job_id: x.id });
+    if (!pkg.material_incl) { const m = matLine(hours); if (m) lines.push(m); }
+  } else {
+    const main = sids.find((s) => rateOf(ctx, contactId, s) != null);
+    const r = main ? rateOf(ctx, contactId, main) : 0; if (!main) missing = true;
+    const g = main && ctx.d.rates.find((q) => q.service_type_id === main);
+    const h = Math.max(hours, g ? num(g.min_hours) : 0);
+    lines.push({ ...base, description: `${svcName} – ${label}`, qty: r2(workers * h), workers, hours: h, unit: tx("Std."), unit_price: r, touren_job_id: x.id });
+    const m = matLine(h); if (m) lines.push(m);
+  }
+  const total = r2(lines.reduce((a, l) => a + num(l.qty) * num(l.unit_price), 0));
+  return { lines, total, missing, pkg, monthPkg: pkg && pkg.per === "month" ? pkg : null };
+}
+
+function PriceListView({ ctx }) {
+  const { sb, org, d } = ctx;
+  const services = d.services.filter((s) => s.active !== false);
+  const init = () => Object.fromEntries(services.map((s) => { const r = d.rates.find((x) => x.service_type_id === s.id); return [s.id, { rate: r ? String(r.rate) : "", min: r && num(r.min_hours) ? String(r.min_hours) : "" }]; }));
+  const [rates, setRates] = useState(init);
+  const [fee, setFee] = useState(num(ctx.s.material_fee) ? String(ctx.s.material_fee) : "");
+  const [mode, setMode] = useState(ctx.s.material_mode || "hour");
+  const [msg, setMsg] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [pkgDlg, setPkgDlg] = useState(null);
+  const [custDlg, setCustDlg] = useState(false);
+  const svcName = (id) => (d.services.find((s) => s.id === id) || {}).name || "–";
+  async function save() {
+    setMsg(null);
+    for (const s of services) { const v = rates[s.id]; if ((v.rate && !(num(v.rate) >= 0)) || (v.min && !(num(v.min) >= 0 && num(v.min) <= 24))) { setMsg({ kind: "err", text: tx("Bitte die Zahlen prüfen ({0}).", s.name) }); return; } }
+    setBusy(true);
+    const up = services.filter((s) => String(rates[s.id].rate).trim() !== "").map((s) => ({ org_id: org.orgId, service_type_id: s.id, rate: num(rates[s.id].rate), min_hours: num(rates[s.id].min) || 0 }));
+    const del = services.filter((s) => String(rates[s.id].rate).trim() === "" && d.rates.some((x) => x.service_type_id === s.id)).map((s) => s.id);
+    const res = await Promise.all([
+      up.length ? sb.from("acc_price_rates").upsert(up, { onConflict: "org_id,service_type_id" }) : { error: null },
+      del.length ? sb.from("acc_price_rates").delete().eq("org_id", org.orgId).in("service_type_id", del) : { error: null },
+      sb.from("acc_settings").upsert({ org_id: org.orgId, material_fee: num(fee) || 0, material_mode: mode }, { onConflict: "org_id" }),
+    ]);
+    setBusy(false);
+    const bad = res.find((r) => r.error); if (bad) { setMsg({ kind: "err", text: errText(bad.error) }); return; }
+    await ctx.load(); setMsg({ kind: "ok", text: tx("Gespeichert ✓") });
+  }
+  async function delCust(id) { const r = await sb.from("acc_customer_prices").delete().eq("id", id); if (r.error) setMsg({ kind: "err", text: errText(r.error) }); else ctx.load(); }
+  const cur = ctx.s.currency || "AED";
+  const custRows = d.custPrices.map((c) => ({ c, ct: ctx.contactById(c.contact_id), pkg: c.package_id ? d.packages.find((p) => p.id === c.package_id) : null })).filter((x) => x.ct).sort((a, b) => a.ct.name.localeCompare(b.ct.name));
+  return (
+    <div className="space-y-4" data-pricelist>
+      {!services.length && <div className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800">{ctx.hasTouren ? tx("Im Dispatcher sind noch keine Leistungsarten angelegt (Touren › Einstellungen).") : tx("Die Leistungsarten kommen aus dem Dispatcher (Touren). Ohne Dispatcher bitte Pakete nutzen oder Preise in der Rechnung eintragen.")}</div>}
+      {services.length > 0 && (
+        <section className={card}>
+          <h2 className="mb-1 text-sm font-semibold text-slate-800">{tx("1. Stundenpreis je Leistung (pro Person)")}</h2>
+          <p className="mb-2 text-xs text-slate-600">{tx("Die Leistungen kommen automatisch aus dem Dispatcher. Leer = kein Vorschlag (Preis in der Rechnung eintragen).")}</p>
+          <table className="ga-tbl w-full text-sm">
+            <thead><tr className="text-left text-xs text-slate-600"><th className="py-1 font-medium">{tx("Leistung")}</th><th className="py-1 text-right font-medium">{cur} / {tx("Std.")}</th><th className="py-1 text-right font-medium">{tx("Mindeststunden")}</th></tr></thead>
+            <tbody>{services.map((s) => (
+              <tr key={s.id} className="border-t border-slate-200">
+                <td className="py-1.5">{s.name}</td>
+                <td className="py-1.5 text-right"><input className={`${inpBase} w-24 text-right`} inputMode="decimal" value={rates[s.id] ? rates[s.id].rate : ""} placeholder="–" onChange={(e) => setRates((r) => ({ ...r, [s.id]: { ...r[s.id], rate: e.target.value } }))} aria-label={`${s.name} ${cur}`} data-rate={s.name} /></td>
+                <td className="py-1.5 text-right"><input className={`${inpBase} w-20 text-right`} inputMode="decimal" value={rates[s.id] ? rates[s.id].min : ""} placeholder="–" onChange={(e) => setRates((r) => ({ ...r, [s.id]: { ...r[s.id], min: e.target.value } }))} aria-label={`${s.name} ${tx("Mindeststunden")}`} /></td>
+              </tr>))}</tbody>
+          </table>
+        </section>
+      )}
+      <section className={card}>
+        <h2 className="mb-2 text-sm font-semibold text-slate-800">{tx("2. Material")}</h2>
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span>{tx("Material von uns")}:</span>
+          <span>+</span><input className={`${inpBase} w-24 text-right`} inputMode="decimal" value={fee} placeholder="0" onChange={(e) => setFee(e.target.value)} aria-label={tx("Aufschlag Material")} data-mat-fee /><span>{cur}</span>
+          {[["hour", "je Personenstunde"], ["job", "je Auftrag"]].map(([k, l]) => <button key={k} type="button" aria-pressed={mode === k} onClick={() => setMode(k)} className={`rounded-full border px-3 py-1 text-xs font-medium ${mode === k ? "border-[#243B6B] bg-[#243B6B] text-white" : "border-slate-400 bg-white text-slate-700"}`}>{tx(l)}</button>)}
+        </div>
+        <p className="mt-1.5 text-xs text-slate-600">{tx("Material vom Kunden: kein Aufschlag. Im Dispatcher wird bei jedem Auftrag gewählt, von wem das Material kommt.")}</p>
+      </section>
+      <div className="flex items-center justify-end gap-2"><Msg msg={msg} /><button type="button" className={btnPrimary} onClick={save} disabled={busy} data-price-save>{tx("Speichern")}</button></div>
+
+      <section className={card}>
+        <div className="mb-2 flex items-center justify-between gap-2"><h2 className="text-sm font-semibold text-slate-800">{tx("3. Pakete (Pauschalpreis)")}</h2><button type="button" className={btnLight} onClick={() => setPkgDlg({})} data-pkg-new><Plus size={15} />{tx("Paket")}</button></div>
+        {!d.packages.length ? <p className="text-sm text-slate-600">{tx("Noch keine Pakete. Beispiel: „Auszug“ = Deep + Window für 900 AED.")}</p> : d.packages.map((p) => (
+          <button key={p.id} type="button" onClick={() => setPkgDlg(p)} className={`flex w-full items-center justify-between gap-3 border-t border-slate-200 py-2 text-left first:border-0 ${p.active ? "" : "opacity-50"}`}>
+            <span><span className="font-medium text-slate-800">{p.name}</span><span className="block text-xs text-slate-600">{(p.service_ids || []).map(svcName).join(" + ") || "–"}{p.material_incl ? ` · ${tx("Material inklusive")}` : ""}{!p.active ? ` · ${tx("inaktiv")}` : ""}</span></span>
+            <span className="whitespace-nowrap font-semibold">{money(p.price)}{p.per === "month" ? ` / ${tx("Monat")}` : ""}</span>
+          </button>))}
+        <p className="mt-2 text-xs text-slate-600">{tx("Ein Paket gilt für die Kunden, denen es unter 4. zugeordnet ist.")}</p>
+      </section>
+
+      <section className={card}>
+        <div className="mb-2 flex items-center justify-between gap-2"><h2 className="text-sm font-semibold text-slate-800">{tx("4. Sonderpreise je Kunde")}</h2><button type="button" className={btnLight} onClick={() => setCustDlg(true)} data-cust-new><Plus size={15} />{tx("Kunde")}</button></div>
+        {!custRows.length ? <p className="text-sm text-slate-600">{tx("Keine Sonderpreise – alle Kunden zahlen die Preise oben.")}</p> : custRows.map(({ c, ct, pkg }) => (
+          <div key={c.id} className="flex items-center justify-between gap-3 border-t border-slate-200 py-2 text-sm first:border-0">
+            <span><span className="font-medium text-slate-800">{ct.name}</span> · {pkg ? <>{tx("Paket")}: {pkg.name}</> : svcName(c.service_type_id)}</span>
+            <span className="flex items-center gap-2 whitespace-nowrap"><b>{pkg ? `${money(pkg.price)}${pkg.per === "month" ? ` / ${tx("Monat")}` : ""}` : `${money(c.rate)} / ${tx("Std.")}`}</b><button type="button" className="rounded p-1 text-slate-500 hover:text-rose-700" onClick={() => delCust(c.id)} aria-label={tx("Löschen")}><Trash2 size={15} /></button></span>
+          </div>))}
+      </section>
+      <div className="rounded-xl bg-sky-50 px-4 py-3 text-xs text-sky-900">{tx("In der Rechnung: „Aus Touren übernehmen“ › „nach Preisliste“ rechnet Personen × Stunden × Preis + Material. Jede Zahl bleibt von Hand änderbar.")}</div>
+      {pkgDlg && <PackageDialog ctx={ctx} pkg={pkgDlg} services={services} onClose={() => setPkgDlg(null)} />}
+      {custDlg && <CustPriceDialog ctx={ctx} services={services} onClose={() => setCustDlg(false)} />}
+    </div>
+  );
+}
+
+function PackageDialog({ ctx, pkg, services, onClose }) {
+  const { sb, org } = ctx;
+  const [f, setF] = useState({ name: pkg.name || "", service_ids: pkg.service_ids || [], price: pkg.price != null ? String(pkg.price) : "", per: pkg.per || "job", material_incl: !!pkg.material_incl, active: pkg.active !== false });
+  const [msg, setMsg] = useState(null);
+  const set = (k, v) => setF((x) => ({ ...x, [k]: v }));
+  async function save() {
+    if (!f.name.trim()) { setMsg({ kind: "err", text: tx("Bitte einen Namen eingeben.") }); return; }
+    if (!(num(f.price) >= 0) || String(f.price).trim() === "") { setMsg({ kind: "err", text: tx("Bitte den Preis eingeben.") }); return; }
+    if (!f.service_ids.length) { setMsg({ kind: "err", text: tx("Bitte mindestens eine Leistung wählen.") }); return; }
+    const row = { org_id: org.orgId, name: f.name.trim().slice(0, 120), service_ids: f.service_ids, price: num(f.price), per: f.per, material_incl: f.material_incl, active: f.active };
+    const r = pkg.id ? await sb.from("acc_packages").update(row).eq("id", pkg.id) : await sb.from("acc_packages").insert(row);
+    if (r.error) { setMsg({ kind: "err", text: errText(r.error) }); return; }
+    await ctx.load(); onClose();
+  }
+  async function del() { const r = await sb.from("acc_packages").delete().eq("id", pkg.id); if (r.error) { setMsg({ kind: "err", text: errText(r.error) }); return; } await ctx.load(); onClose(); }
+  return (
+    <Modal title={pkg.id ? tx("Paket bearbeiten") : tx("Neues Paket")} onClose={onClose}>
+      <div className="space-y-3" data-pkg-dialog>
+        <Field label={tx("Name")}><input className={inp} value={f.name} onChange={(e) => set("name", e.target.value)} placeholder={tx("z. B. Auszugsreinigung")} data-pkg-name /></Field>
+        <div><span className={lbl}>{tx("Enthaltene Leistungen")}</span><div className="flex flex-wrap gap-1.5">{services.map((s) => { const on = f.service_ids.includes(s.id); return <button key={s.id} type="button" aria-pressed={on} onClick={() => set("service_ids", on ? f.service_ids.filter((x) => x !== s.id) : [...f.service_ids, s.id])} className={`rounded-full border px-3 py-1 text-xs font-medium ${on ? "border-teal-600 bg-teal-50 text-teal-900" : "border-slate-400 bg-white text-slate-700"}`}>{on ? "✓ " : ""}{s.name}</button>; })}</div></div>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label={`${tx("Preis")} (${ctx.s.currency || "AED"})`}><input className={inp} inputMode="decimal" value={f.price} onChange={(e) => set("price", e.target.value)} data-pkg-price /></Field>
+          <Field label={tx("Abrechnung")}><select className={inp} value={f.per} onChange={(e) => set("per", e.target.value)}><option value="job">{tx("je Auftrag")}</option><option value="month">{tx("je Monat")}</option></select></Field>
+        </div>
+        {f.per === "month" && <p className="text-xs text-slate-600">{tx("Je Monat: Die Einsätze stehen mit 0 in der Rechnung, dazu eine Zeile mit dem Monatspreis.")}</p>}
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.material_incl} onChange={(e) => set("material_incl", e.target.checked)} />{tx("Material inklusive (kein Aufschlag)")}</label>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.active} onChange={(e) => set("active", e.target.checked)} />{tx("aktiv")}</label>
+      </div>
+      <Msg msg={msg} />
+      <div className="mt-3 flex justify-between gap-2">{pkg.id ? <button type="button" className={btnDanger} onClick={del}><Trash2 size={15} />{tx("Löschen")}</button> : <span />}<span className="flex gap-2"><button type="button" className={btnLight} onClick={onClose}>{tx("Abbrechen")}</button><button type="button" className={btnPrimary} onClick={save} data-pkg-save>{tx("Speichern")}</button></span></div>
+    </Modal>
+  );
+}
+
+function CustPriceDialog({ ctx, services, onClose }) {
+  const { sb, org, d } = ctx;
+  const customers = d.contacts.filter((c) => c.active && c.kind !== "supplier");
+  const [cid, setCid] = useState("");
+  const [kind, setKind] = useState(services.length ? "rate" : "pkg");
+  const [sid, setSid] = useState(services[0] ? services[0].id : "");
+  const [rate, setRate] = useState("");
+  const [pid, setPid] = useState(d.packages.find((p) => p.active) ? d.packages.find((p) => p.active).id : "");
+  const [msg, setMsg] = useState(null);
+  async function save() {
+    if (!cid) { setMsg({ kind: "err", text: tx("Bitte den Kunden wählen.") }); return; }
+    let row;
+    if (kind === "rate") { if (!sid || String(rate).trim() === "" || !(num(rate) >= 0)) { setMsg({ kind: "err", text: tx("Bitte Leistung und Preis eingeben.") }); return; } row = { org_id: org.orgId, contact_id: cid, service_type_id: sid, rate: num(rate) }; }
+    else { if (!pid) { setMsg({ kind: "err", text: tx("Bitte ein Paket wählen.") }); return; } row = { org_id: org.orgId, contact_id: cid, package_id: pid }; }
+    const old = d.custPrices.find((c) => c.contact_id === cid && (kind === "rate" ? c.service_type_id === sid : c.package_id === pid));
+    const r = old ? await sb.from("acc_customer_prices").update(row).eq("id", old.id) : await sb.from("acc_customer_prices").insert(row);
+    if (r.error) { setMsg({ kind: "err", text: errText(r.error) }); return; }
+    await ctx.load(); onClose();
+  }
+  return (
+    <Modal title={tx("Sonderpreis für einen Kunden")} onClose={onClose}>
+      <div className="space-y-3" data-cust-dialog>
+        <Field label={tx("Kunde")}><select className={inp} value={cid} onChange={(e) => setCid(e.target.value)} data-cp-customer><option value="">{tx("– wählen –")}</option>{customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
+        <div className="flex gap-2">{[["rate", "eigener Stundenpreis"], ["pkg", "Paket"]].map(([k, l]) => <button key={k} type="button" aria-pressed={kind === k} onClick={() => setKind(k)} className={`rounded-full border px-3 py-1 text-xs font-medium ${kind === k ? "border-[#243B6B] bg-[#243B6B] text-white" : "border-slate-400 bg-white text-slate-700"}`}>{tx(l)}</button>)}</div>
+        {kind === "rate" ? (
+          <div className="grid grid-cols-2 gap-3">
+            <Field label={tx("Leistung")}><select className={inp} value={sid} onChange={(e) => setSid(e.target.value)}>{services.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></Field>
+            <Field label={`${ctx.s.currency || "AED"} / ${tx("Std.")}`}><input className={inp} inputMode="decimal" value={rate} onChange={(e) => setRate(e.target.value)} data-cp-rate /></Field>
+          </div>
+        ) : (
+          d.packages.some((p) => p.active) ? <Field label={tx("Paket")}><select className={inp} value={pid} onChange={(e) => setPid(e.target.value)}>{d.packages.filter((p) => p.active).map((p) => <option key={p.id} value={p.id}>{p.name} · {money(p.price)}</option>)}</select></Field>
+            : <p className="text-sm text-amber-800">{tx("Bitte zuerst unter 3. ein Paket anlegen.")}</p>
+        )}
+      </div>
+      <Msg msg={msg} />
+      <div className="mt-3 flex justify-end gap-2"><button type="button" className={btnLight} onClick={onClose}>{tx("Abbrechen")}</button><button type="button" className={btnPrimary} onClick={save} data-cp-save>{tx("Speichern")}</button></div>
     </Modal>
   );
 }

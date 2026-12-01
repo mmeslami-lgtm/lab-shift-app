@@ -13,8 +13,8 @@ import { useLang } from "../lib/useLang";
 import { qrSvg } from "../lib/qr";
 import { parseScan } from "../lib/gs1";
 import CameraScan from "./CameraScan";
-import { loadLetterhead } from "../lib/letterhead";
-import { Package, Boxes, MapPin, ArrowLeftRight, History, Settings, LogOut, Plus, X, Printer, Snowflake, Search, AlertTriangle, ScanLine, Camera } from "lucide-react";
+import { loadLetterhead, footerParts } from "../lib/letterhead";
+import { Package, Boxes, MapPin, ArrowLeftRight, History, Settings, LogOut, Plus, X, Printer, Snowflake, Search, AlertTriangle, ScanLine, Camera, BarChart3 } from "lucide-react";
 import LagerScan from "./LagerScan";
 
 const ROLE_LABEL = { owner: "Inhaber", supervisor: "Leitung", office: "Büro", planner: "Schichtplaner", employee: "Mitarbeitende" };
@@ -34,6 +34,7 @@ const chip = "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 tex
 
 const MOBILE_CSS = `
 .lv-only-phone { display: none; }
+  @media print { .dg-nav, .lv-tabbar, .lv-only-phone, [data-stat-tools] { display: none !important; } }
 @media (max-width: 639px) {
   .lv-only-phone { display: flex; }
   .lv-root { padding: 8px 10px calc(84px + env(safe-area-inset-bottom)) !important; }
@@ -377,6 +378,7 @@ export default function LagerView() {
         {item(Package, "Artikel", "items")}
         {item(MapPin, "Orte", "locs")}
         {item(History, "Verlauf", "moves")}
+        {canManage && item(BarChart3, "Statistik", "stats")}
         {canManage && item(Settings, "Einstellungen", "settings")}
       </div>
       <div className="dg-bottom">
@@ -384,7 +386,7 @@ export default function LagerView() {
       </div>
     </nav>
   );
-  const HEAD = { scan: ["Scannen", "Mit Handscanner oder Kamera: Ausgang, Wareneingang mit Einlagerliste, Umlagern, Info."], stock: ["Bestand", "Was liegt wo – mit Hinweisen zu Mindestmenge und Verfall."], alerts: ["Warnhinweise", "Mindestmenge, Verfall und Kühlung – mit „Zu bestellen“ und „Bestellt“."], book: ["Buchen", "Eingang, Ausgang, Umlagern oder Korrektur."], items: ["Artikel", "Verbrauchsmaterial und Geräte – mit Zählweise, Lot und Verfall."], locs: ["Orte", "Gebäude, Räume, Schränke und Kühlschränke – jeder Ort mit QR-Etikett."], moves: ["Verlauf", "Alle Buchungen, neueste zuerst."], settings: ["Einstellungen", "Hauptlager, Warnung vor Verfall, Bestellungen und Scanner-App."] };
+  const HEAD = { scan: ["Scannen", "Mit Handscanner oder Kamera: Ausgang, Wareneingang mit Einlagerliste, Umlagern, Info."], stock: ["Bestand", "Was liegt wo – mit Hinweisen zu Mindestmenge und Verfall."], alerts: ["Warnhinweise", "Mindestmenge, Verfall und Kühlung – mit „Zu bestellen“ und „Bestellt“."], book: ["Buchen", "Eingang, Ausgang, Umlagern oder Korrektur."], items: ["Artikel", "Verbrauchsmaterial und Geräte – mit Zählweise, Lot und Verfall."], locs: ["Orte", "Gebäude, Räume, Schränke und Kühlschränke – jeder Ort mit QR-Etikett."], moves: ["Verlauf", "Alle Buchungen, neueste zuerst."], stats: ["Statistik", "Verbrauch für das ganze Labor, je Untereinheit und je Artikel."], settings: ["Einstellungen", "Hauptlager, Warnung vor Verfall, Bestellungen und Scanner-App."] };
   const [h1, sub] = HEAD[tab];
   const book = (preset) => { setBookPreset({ ...preset, t: Date.now() }); setTab("book"); window.scrollTo(0, 0); };
 
@@ -402,12 +404,13 @@ export default function LagerView() {
         {loadErr && <div role="alert" className="rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-800">{loadErr}</div>}
         {!loadErr && !loaded && <p className="text-sm text-slate-500">{tx("Lädt …")}</p>}
         {!loadErr && loaded && tab === "scan" && <LagerScan ctx={ctx} />}
-        {!loadErr && loaded && tab === "stock" && <StockView ctx={ctx} alerts={alerts} onBook={book} goItems={() => setTab("items")} goLocs={() => setTab("locs")} goAlerts={() => { setTab("alerts"); window.scrollTo(0, 0); }} />}
+        {!loadErr && loaded && tab === "stock" && <StockView ctx={ctx} alerts={alerts} onBook={book} goItems={() => setTab("items")} goLocs={() => setTab("locs")} goAlerts={() => { setTab("alerts"); window.scrollTo(0, 0); }} goStats={() => { setTab("stats"); window.scrollTo(0, 0); }} />}
         {!loadErr && loaded && tab === "alerts" && <AlertsView ctx={ctx} alerts={alerts} goStock={() => setTab("stock")} />}
         {!loadErr && loaded && tab === "book" && <BookView ctx={ctx} preset={bookPreset} />}
         {!loadErr && loaded && tab === "items" && <ItemsView ctx={ctx} onBook={book} />}
         {!loadErr && loaded && tab === "locs" && <LocsView ctx={ctx} />}
         {!loadErr && loaded && tab === "moves" && <MovesView ctx={ctx} />}
+        {!loadErr && loaded && tab === "stats" && canManage && <StatsView ctx={ctx} alerts={alerts} />}
         {!loadErr && loaded && tab === "settings" && canManage && <SettingsView ctx={ctx} />}
       </PlannerShell>
       <nav className="lv-only-phone lv-tabbar" aria-label={tx("Hauptmenü")}>
@@ -445,7 +448,7 @@ function buildAlerts({ d, tree, mainId, warnDays }) {
 }
 
 // ---------- Bestand ----------
-function StockView({ ctx, alerts, onBook, goItems, goLocs, goAlerts }) {
+function StockView({ ctx, alerts, onBook, goItems, goLocs, goAlerts, goStats }) {
   const { d, tree, mainId, orderOf } = ctx;
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(null);
@@ -488,6 +491,7 @@ function StockView({ ctx, alerts, onBook, goItems, goLocs, goAlerts }) {
       <div className="flex min-w-[240px] max-w-md flex-1 items-center gap-2 rounded-lg border border-slate-300 bg-white px-2.5 focus-within:ring-2 focus-within:ring-teal-500"><Search size={16} className="shrink-0 text-slate-400" aria-hidden="true" /><input className="w-full border-0 bg-transparent py-1.5 text-sm focus:outline-none" placeholder={tx("Artikel, Code oder Barcode suchen")} value={q} onChange={(e) => setQ(e.target.value)} aria-label={tx("Suchen")} /></div>
       <UnitFilter ctx={ctx} value={unitF} onChange={setUnitF} />
       <button type="button" className={btnLight} onClick={() => setRep({ unitId: unitF || null })}><Printer size={15} />{tx("Bestandsliste")}</button>
+      {ctx.canManage && goStats && <button type="button" className={`${btnLight} lv-only-phone`} onClick={goStats} data-go-stats><BarChart3 size={15} />{tx("Statistik")}</button>}
       {openOrders > 0 && <label className="flex items-center gap-1.5 text-sm text-slate-700"><input type="checkbox" checked={onlyOrders} onChange={(e) => setOnlyOrders(e.target.checked)} />{tx("Offene Bestellungen ({0})", openOrders)}</label>}
       </div>
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
@@ -1546,5 +1550,232 @@ function ScannerAppCard({ org }) {
         </div>
       </div>
     </section>
+  );
+}
+
+// ───────── Statistik (01.12.2026): drei Ebenen – ganzes Labor, Untereinheiten, einzelner Artikel ─────────
+// Grundlage: Buchungen (inv_moves) im Zeitraum. Mengen verschiedener Artikel lassen sich nicht addieren (Packung, Stück, ml …),
+// darum zählen Labor und Untereinheiten „Entnahmen“ (Anzahl Ausgangs-Buchungen); beim Artikel stehen echte Mengen.
+// Artikel in mehreren Untereinheiten zählen in jeder davon mit.
+const STAT_PERIODS = [["30", "30 Tage", 30], ["90", "3 Monate", 91], ["365", "12 Monate", 365]];
+function statBuckets(days) {
+  const now = new Date(); const out = [];
+  if (days <= 31) { // Wochen
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 27); start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
+    for (let t = new Date(start); t <= now; t.setDate(t.getDate() + 7)) out.push({ from: new Date(t), to: new Date(t.getFullYear(), t.getMonth(), t.getDate() + 7), label: dmy(t).slice(0, 6).replace(/[./-]$/, "") });
+  } else {
+    const n = days > 100 ? 12 : 3;
+    for (let i = n - 1; i >= 0; i--) { const f = new Date(now.getFullYear(), now.getMonth() - i, 1); out.push({ from: f, to: new Date(f.getFullYear(), f.getMonth() + 1, 1), label: f.toLocaleDateString(undefined, { month: "short" }) }); }
+  }
+  return out;
+}
+function StatBars({ buckets, values, fmt }) {
+  // 01.12.2026: Säulen höchstens 56 px breit (bei 3 Monaten waren sie riesig), mittig
+  const max = Math.max(1, ...values);
+  return (
+    <div data-stat-bars className="flex justify-center gap-2 border-b border-slate-300">
+      {values.map((v, i) => <div key={i} className="flex h-32 min-w-0 max-w-[56px] flex-1 flex-col items-center justify-end" title={`${buckets[i].label}: ${fmt ? fmt(v) : v}`}>
+        {v > 0 && <span className="mb-0.5 text-[10px] text-slate-600">{fmt ? fmt(v) : v}</span>}
+        <div className="w-full rounded-t bg-[#2F5FA8]" style={{ height: `${Math.round((v / max) * 88)}px` }} />
+        <span className="mt-1 w-full truncate text-center text-[10px] leading-4 text-slate-500">{buckets[i].label}</span></div>)}
+    </div>
+  );
+}
+const StatCard = ({ label, value, tone }) => (
+  <div className={`rounded-lg px-3 py-2.5 ${tone === "red" ? "bg-rose-50 text-rose-800" : tone === "amber" ? "bg-amber-50 text-amber-900" : "bg-slate-100 text-slate-800"}`}>
+    <div className="text-xs opacity-80">{label}</div><div className="text-xl font-semibold">{value}</div>
+  </div>
+);
+function StatsView({ ctx, alerts }) {
+  const { sb, org, d, tree } = ctx;
+  const [level, setLevel] = useState("all");
+  const [per, setPer] = useState("90");
+  const [unitF, setUnitF] = useState("");
+  const [itemId, setItemId] = useState("");
+  const [rows, setRows] = useState(null);
+  const [err, setErr] = useState(null);
+  const days = STAT_PERIODS.find((p) => p[0] === per)[2];
+  const buckets = useMemo(() => statBuckets(days), [days]);
+  const since = buckets[0].from;
+  useEffect(() => {
+    let alive = true; setRows(null);
+    (async () => {
+      const all = [];
+      for (let page = 0; page < 30; page++) { // je 1000 Zeilen, höchstens 30 000
+        const r = await sb.from("inv_moves").select("item_id,kind,qty,delta,lot,expiry,note,at").eq("org_id", org.orgId).gte("at", since.toISOString()).in("kind", ["in", "out", "adjust"]).order("at", { ascending: true }).range(page * 1000, page * 1000 + 999);
+        if (!alive) return;
+        if (r.error) { setErr(errText(r.error)); return; }
+        all.push(...(r.data || [])); if (!r.data || r.data.length < 1000) break;
+      }
+      setErr(null); setRows(all);
+    })();
+    return () => { alive = false; };
+  }, [sb, org.orgId, since]); // eslint-disable-line react-hooks/exhaustive-deps
+  const itemOf = (id) => d.items.find((x) => x.id === id);
+  const stockOf = (id) => d.stock.filter((s) => s.item_id === id).reduce((a, s) => a + Number(s.qty || 0), 0);
+  const today = new Date().toISOString().slice(0, 10);
+  const bIdx = (at) => { const t = new Date(at); return buckets.findIndex((b) => t >= b.from && t < b.to); };
+  // Kennzahlen für eine Menge von Artikeln (ids = null → alle)
+  const sumUp = (ids) => {
+    const set = ids ? new Set(ids) : null; const inSet = (id) => !set || set.has(id);
+    const pm = new Map(); const outB = buckets.map(() => 0); let outN = 0, inN = 0; const minus = [];
+    for (const m of rows || []) {
+      if (!inSet(m.item_id)) continue;
+      const t = pm.get(m.item_id) || { out: 0, outN: 0, in: 0, minus: 0, outB: buckets.map(() => 0) };
+      if (m.kind === "out") { t.out += Number(m.qty); t.outN++; outN++; const i = bIdx(m.at); if (i >= 0) { outB[i]++; t.outB[i] += Number(m.qty); } }
+      else if (m.kind === "in") { t.in += Number(m.qty); inN++; }
+      else if (m.kind === "adjust" && Number(m.delta) < 0) { t.minus += -Number(m.delta); minus.push(m); }
+      pm.set(m.item_id, t);
+    }
+    const low = new Set(alerts.filter((a) => a.kind === "low" && inSet(a.item.id)).map((a) => a.item.id)).size;
+    const expired = d.stock.filter((s) => inSet(s.item_id) && s.expiry && s.expiry < today && Number(s.qty) > 0);
+    const top = [...pm.entries()].map(([id, t]) => ({ it: itemOf(id), ...t })).filter((x) => x.it && x.outN > 0).sort((a, b) => b.outN - a.outN);
+    return { per: pm, outB, outN, inN, minus: minus.reverse(), low, expired, top };
+  };
+  const lasts = (it, used) => { if (!used) return null; const s = stockOf(it.id); return Math.floor(s / (used / days)); };
+  const lastsTxt = (n) => (n == null ? "–" : n > 365 ? tx("> 1 Jahr") : tx("{0} Tage", n));
+  const unitIds = (uid) => d.items.filter((it) => ctx.inUnit(it.id, uid)).map((it) => it.id);
+  const scope = level === "all" && unitF ? unitIds(unitF) : null;
+  const S = rows && level === "all" ? sumUp(scope) : null;
+  const unitRows = rows && level === "units" ? [...ctx.units.map((u) => ({ id: u.id, name: u.name })), ...(d.items.some((it) => ctx.inUnit(it.id, "none")) ? [{ id: "none", name: tx("ohne Untereinheit") }] : [])].map((u) => ({ ...u, ids: unitIds(u.id) })).map((u) => ({ ...u, s: sumUp(u.ids) })) : null;
+  const it = itemId ? itemOf(itemId) : null;
+  const I = rows && level === "item" && it ? sumUp([it.id]) : null;
+  const IT = I ? I.per.get(it.id) || { out: 0, outN: 0, in: 0, minus: 0, outB: buckets.map(() => 0) } : null;
+  const unitName = unitF === "none" ? tx("ohne Untereinheit") : unitF ? (ctx.unitById(unitF) || {}).name : "";
+  const perLabel = tx(STAT_PERIODS.find((p) => p[0] === per)[1]);
+
+  function csv() {
+    const q = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`; const n = (v) => String(r2(v)).replace(".", ",");
+    let head, lines;
+    if (level === "units") { head = [tx("Untereinheit"), tx("Artikel"), tx("Entnahmen"), tx("Eingänge"), tx("Minus-Korrekturen"), tx("Unter Mindestmenge"), tx("Abgelaufen im Lager")]; lines = unitRows.map((u) => [u.name, u.ids.length, u.s.outN, u.s.inN, u.s.minus.length, u.s.low, u.s.expired.length]); }
+    else if (level === "item" && it) { head = [tx("Zeitraum"), tx("Verbraucht"), tx("Einheit")]; lines = buckets.map((b, i) => [b.label, n(IT.outB[i]), tx(it.content_name)]); }
+    else if (S) { head = [tx("Artikel"), tx("Artikel-Code"), tx("Entnahmen"), tx("Verbraucht"), tx("Eingang"), tx("Einheit"), tx("Reicht noch (Tage)")]; lines = S.top.map((x) => [x.it.name, x.it.code, x.outN, n(x.out), n(x.in), tx(x.it.content_name), lasts(x.it, x.out) ?? ""]); }
+    else return;
+    const blob = new Blob(["﻿" + [head.map(q).join(";"), ...lines.map((l) => l.map(q).join(";"))].join("\r\n")], { type: "text/csv;charset=utf-8" });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `${tx("Statistik")}-${level === "item" && it ? it.name.replace(/[^\w\-äöüÄÖÜß]+/g, "_").slice(0, 30) : unitName ? unitName.replace(/[^\w\-äöüÄÖÜß]+/g, "_") : level}-${per}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+
+  // Druck mit Briefkopf (Logo, Firmenname, Fußzeile) – wie Bestandsliste
+  async function printStats() {
+    if (!rows) return;
+    const w = window.open("", "_blank"); if (!w) return;
+    const lh = await loadLetterhead(org.supabase, org.orgId);
+    const esc = (v) => String(v == null ? "" : v).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    const t = new Date(); const stamp = `${dmy(t)} ${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
+    const bars = (vals, fmt) => { const max = Math.max(1, ...vals); return `<div class="bars">${vals.map((v, i) => `<div class="bc"><span>${v > 0 ? esc(fmt ? fmt(v) : v) : ""}</span><div class="b" style="height:${Math.round((v / max) * 34)}mm"></div><em>${esc(buckets[i].label)}</em></div>`).join("")}</div>`; };
+    const cards = (list) => `<div class="cards">${list.map(([l, v, cls]) => `<div class="cd ${cls || ""}"><small>${esc(l)}</small><b>${esc(v)}</b></div>`).join("")}</div>`;
+    const per2 = days <= 31 ? tx("Woche") : tx("Monat");
+    let title, sub, body = "";
+    if (level === "units") {
+      title = tx("Statistik") + " – " + tx("Untereinheiten"); sub = perLabel;
+      body = `<table><tr class="h"><td>${esc(tx("Untereinheit"))}</td><td>${esc(tx("Artikel"))}</td><td class="r">${esc(tx("Entnahmen"))}</td><td class="r">${esc(tx("Eingänge"))}</td><td class="r">${esc(tx("Unter Mindestmenge"))}</td><td class="r">${esc(tx("Abgelaufen"))}</td></tr>${unitRows.map((u) => `<tr><td><b>${esc(u.name)}</b></td><td>${u.ids.length}</td><td class="r">${u.s.outN}</td><td class="r">${u.s.inN}</td><td class="r">${u.s.low}</td><td class="r">${u.s.expired.length}</td></tr>`).join("")}</table><p class="nt">${esc(tx("Artikel in mehreren Untereinheiten zählen in jeder mit."))}</p>`;
+    } else if (level === "item" && it) {
+      const l = lasts(it, IT.out);
+      title = tx("Statistik") + " – " + it.name; sub = `${perLabel}${it.code ? " · " + it.code : ""}`;
+      body = cards([[tx("Verbrauch ({0})", perLabel), fmtQty(it, IT.out)], [tx("Im Schnitt pro Woche"), fmtQty(it, Math.round((IT.out / days) * 70) / 10)], [tx("Bestand jetzt"), fmtQty(it, stockOf(it.id))], [tx("Reicht noch"), lastsTxt(l), l != null && l < 7 ? "red" : ""]])
+        + `<h2>${esc(tx("Verbrauch je {0}", per2))} (${esc(tx(it.content_name))})</h2>${bars(IT.outB.map(r2))}`
+        + `<p>${esc(tx("Eingang"))}: <b>${esc(fmtQty(it, IT.in))}</b> · ${esc(tx("Entnahmen"))}: <b>${IT.outN}</b>${IT.minus ? ` · ${esc(tx("Minus-Korrekturen"))}: <b>${esc(fmtQty(it, IT.minus))}</b>` : ""}</p>`;
+      const lots = d.stock.filter((x) => x.item_id === it.id && Number(x.qty) > 0);
+      if (lots.length) body += `<h2>${esc(tx("Lots im Lager"))}</h2><table>${lots.map((x) => `<tr><td>Lot ${esc(x.lot || "–")}</td><td>${esc(x.expiry ? dmyIso(x.expiry) : "")}</td><td>${esc(tree.path(x.location_id))}</td><td class="r">${esc(fmtQty(it, x.qty))}</td></tr>`).join("")}</table>`;
+    } else if (S) {
+      title = tx("Statistik") + " – " + (unitName || tx("Gesamtes Labor")); sub = perLabel;
+      body = cards([[tx("Entnahmen"), S.outN], [tx("Eingänge"), S.inN], [tx("Abgelaufen im Lager"), S.expired.length, S.expired.length ? "red" : ""], [tx("Unter Mindestmenge"), tx("{0} Artikel", S.low), S.low ? "amb" : ""]])
+        + `<h2>${esc(tx("Entnahmen je {0}", per2))}</h2>${bars(S.outB)}`
+        + `<h2>${esc(tx("Am meisten verbraucht"))}</h2>${S.top.length ? `<table><tr class="h"><td>${esc(tx("Artikel"))}</td><td class="r">${esc(tx("Entnahmen"))}</td><td class="r">${esc(tx("Verbraucht"))}</td><td class="r">${esc(tx("Reicht noch"))}</td></tr>${S.top.slice(0, 25).map((x) => `<tr><td>${esc(x.it.name)}</td><td class="r">${x.outN}</td><td class="r">${esc(fmtQty(x.it, x.out))}</td><td class="r">${esc(lastsTxt(lasts(x.it, x.out)))}</td></tr>`).join("")}</table>` : `<p>${esc(tx("Keine Entnahmen in diesem Zeitraum."))}</p>`}`;
+      if (S.expired.length || S.minus.length) body += `<h2>${esc(tx("Verlust"))}</h2><table>${S.expired.map((x) => { const y = itemOf(x.item_id); return y ? `<tr><td>${esc(y.name)}</td><td>Lot ${esc(x.lot || "–")}</td><td>${esc(tx("abgelaufen {0}", dmyIso(x.expiry)))}</td><td class="r">${esc(fmtQty(y, x.qty))}</td></tr>` : ""; }).join("")}${S.minus.slice(0, 40).map((m) => { const y = itemOf(m.item_id); return y ? `<tr><td>${esc(y.name)}</td><td>${esc(dmy(new Date(m.at)))}</td><td>${esc(m.note || "")}</td><td class="r">−${esc(fmtQty(y, -Number(m.delta)))}</td></tr>` : ""; }).join("")}</table>`;
+    } else { w.close(); return; }
+    const foot = footerParts(lh, org.orgName).map(esc).join(" · ");
+    w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>
+      @page{size:A4;margin:14mm 14mm 12mm}body{font:10pt Arial,sans-serif;color:#0f172a;margin:0}
+      .hd{display:flex;justify-content:space-between;align-items:center;gap:12px;border-bottom:2px solid #243B6B;padding-bottom:6px;margin-bottom:10px}.hd img{max-height:16mm;max-width:50mm}
+      h1{font-size:15pt;margin:0;color:#243B6B}.sub{color:#475569;margin-top:2px}.fm{font-weight:700;font-size:11pt}
+      h2{font-size:11pt;margin:14px 0 6px;color:#243B6B}
+      .cards{display:flex;gap:6px;margin:6px 0}.cd{flex:1;background:#f1f5f9;border-radius:6px;padding:6px 8px}.cd small{display:block;color:#475569;font-size:8pt}.cd b{font-size:12pt}.cd.red{background:#fff1f2;color:#9f1239}.cd.amb{background:#fffbeb;color:#92400e}
+      .bars{display:flex;justify-content:center;align-items:flex-end;gap:3mm;height:36mm;border-bottom:1px solid #94a3b8}.bc{flex:1;max-width:14mm;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;position:relative}.bc span{font-size:7.5pt;color:#475569}.bc .b{width:100%;background:#2F5FA8;border-radius:2px 2px 0 0;-webkit-print-color-adjust:exact;print-color-adjust:exact}.bc em{position:absolute;bottom:-12px;font-style:normal;font-size:7.5pt;color:#64748b}
+      .bars{margin-bottom:18px}table{width:100%;border-collapse:collapse}td{padding:4px 6px;border-bottom:1px solid #e2e8f0}tr.h td{background:#f1f5f9;font-weight:700;border-bottom:1.5px solid #94a3b8}.r{text-align:right;white-space:nowrap}.nt{color:#64748b;font-size:8.5pt}
+      .ft{margin-top:10mm;text-align:center;font-size:8pt;color:#64748b;border-top:1px solid #cbd5e1;padding-top:3px}
+      *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    </style></head><body><div class="hd"><div><h1>${esc(title)}</h1><div class="sub">${esc(sub)} · ${esc(tx("Stand"))}: ${esc(stamp)}</div></div>${lh && lh.logo ? `<img src="${lh.logo}" alt="">` : `<div class="fm">${esc((lh && lh.name) || org.orgName)}</div>`}</div>${body}<div class="ft">${foot}</div><script>window.onload=function(){setTimeout(function(){window.print()},250)}</script></body></html>`);
+    w.document.close();
+  }
+
+  const seg = (k, l) => <button key={k} type="button" aria-pressed={level === k} onClick={() => setLevel(k)} className={`rounded-full border px-4 py-1.5 text-sm font-semibold ${level === k ? "border-[#243B6B] bg-[#243B6B] text-white" : "border-slate-300 bg-white text-slate-700"}`}>{tx(l)}</button>;
+  return (
+    <div className="space-y-4" data-stats>
+      <div className="flex flex-wrap items-center gap-2" role="group" aria-label={tx("Ebene")}>{seg("all", "Gesamtes Labor")}{seg("units", "Untereinheiten")}{seg("item", "Artikel")}</div>
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="flex items-center gap-1.5 text-sm text-slate-700"><span>{tx("Zeitraum")}:</span>
+          <select className={`${inpBase} py-1`} value={per} onChange={(e) => setPer(e.target.value)} data-stat-period>{STAT_PERIODS.map(([k, l]) => <option key={k} value={k}>{tx(l)}</option>)}</select></label>
+        {level === "all" && <UnitFilter ctx={ctx} value={unitF} onChange={setUnitF} />}
+        {level === "item" && <select className={`${inpBase} min-w-[220px] py-1`} value={itemId} onChange={(e) => setItemId(e.target.value)} aria-label={tx("Artikel")} data-stat-item>
+          <option value="">{tx("– Artikel wählen –")}</option>{d.items.filter((x) => x.active).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>}
+        <span className="ml-auto flex gap-2" data-stat-tools>
+        <button type="button" className={btnLight} onClick={csv} disabled={!rows || (level === "item" && !it)}>{tx("Excel (CSV)")}</button>
+        <button type="button" className={btnLight} onClick={printStats} disabled={!rows || (level === "item" && !it)} data-stat-print><Printer size={15} />{tx("Drucken / PDF")}</button></span>
+      </div>
+      {err && <div role="alert" className="rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-800">{err}</div>}
+      {!rows && !err && <p className="text-sm text-slate-500">{tx("Lädt …")}</p>}
+
+      {S && (
+        <>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <StatCard label={tx("Entnahmen")} value={S.outN} />
+            <StatCard label={tx("Eingänge")} value={S.inN} />
+            <StatCard label={tx("Abgelaufen im Lager")} value={S.expired.length} tone={S.expired.length ? "red" : ""} />
+            <StatCard label={tx("Unter Mindestmenge")} value={tx("{0} Artikel", S.low)} tone={S.low ? "amber" : ""} />
+          </div>
+          <div className={card}><div className="mb-2 text-sm font-semibold text-slate-800">{tx("Entnahmen je {0}", days <= 31 ? tx("Woche") : tx("Monat"))}{unitName ? ` · ${unitName}` : ""}</div><StatBars buckets={buckets} values={S.outB} /></div>
+          <div className={card}>
+            <div className="mb-2 text-sm font-semibold text-slate-800">{tx("Am meisten verbraucht")} <span className="font-normal text-slate-500">· {perLabel}</span></div>
+            {!S.top.length ? <p className="text-sm text-slate-500">{tx("Keine Entnahmen in diesem Zeitraum.")}</p> : (
+              <table className="w-full text-sm"><thead><tr className="text-left text-xs text-slate-500"><th className="py-1 font-medium">{tx("Artikel")}</th><th className="py-1 text-right font-medium">{tx("Verbraucht")}</th><th className="py-1 text-right font-medium">{tx("Reicht noch")}</th></tr></thead>
+                <tbody>{S.top.slice(0, 15).map((x) => { const l = lasts(x.it, x.out); return (
+                  <tr key={x.it.id} className="border-t border-slate-100"><td className="py-1.5"><button type="button" className="text-left hover:underline" onClick={() => { setItemId(x.it.id); setLevel("item"); }}>{x.it.name}</button></td>
+                    <td className="py-1.5 text-right">{fmtQty(x.it, x.out)}</td><td className={`py-1.5 text-right ${l != null && l < 7 ? "font-semibold text-rose-700" : l != null && l < 21 ? "text-amber-800" : ""}`}>{lastsTxt(l)}</td></tr>); })}</tbody></table>)}
+          </div>
+          {(S.minus.length > 0 || S.expired.length > 0) && <div className={card}>
+            <div className="mb-2 text-sm font-semibold text-slate-800">{tx("Verlust")}</div>
+            {S.expired.map((s) => { const x = itemOf(s.item_id); return x && <div key={s.id} className="border-t border-slate-100 py-1.5 text-sm text-rose-800">{x.name} · {fmtQty(x, s.qty)} · Lot {s.lot || "–"} · {tx("abgelaufen {0}", dmyIso(s.expiry))} · {tree.path(s.location_id)}</div>; })}
+            {S.minus.slice(0, 30).map((m, i) => { const x = itemOf(m.item_id); return x && <div key={i} className="border-t border-slate-100 py-1.5 text-sm text-slate-700">{dmy(new Date(m.at))} · {x.name} · −{fmtQty(x, -Number(m.delta))}{m.note ? ` · ${m.note}` : ""}</div>; })}
+          </div>}
+        </>
+      )}
+
+      {unitRows && (
+        !ctx.units.length ? <p className="text-sm text-slate-500">{tx("Es gibt noch keine Untereinheiten (Einstellungen).")}</p> : (
+        <div className={card}>
+          <div className="overflow-x-auto"><table className="w-full text-sm" data-stat-units>
+            <thead><tr className="text-left text-xs text-slate-500"><th className="py-1 font-medium">{tx("Untereinheit")}</th><th className="py-1 font-medium">{tx("Entnahmen")}</th><th className="py-1 text-right font-medium">{tx("Eingänge")}</th><th className="py-1 text-right font-medium">{tx("Unter Mindestmenge")}</th><th className="py-1 text-right font-medium">{tx("Abgelaufen")}</th></tr></thead>
+            <tbody>{(() => { const max = Math.max(1, ...unitRows.map((u) => u.s.outN)); return unitRows.map((u) => (
+              <tr key={u.id} className="border-t border-slate-100">
+                <td className="py-2 pr-3"><button type="button" className="text-left font-medium text-slate-800 hover:underline" onClick={() => { setUnitF(u.id); setLevel("all"); }}>{u.name}</button><div className="text-xs text-slate-500">{tx("{0} Artikel", u.ids.length)}</div></td>
+                <td className="min-w-[140px] py-2 pr-3"><div className="flex items-center gap-2"><div className="h-3 rounded bg-[#2F5FA8]" style={{ width: `${Math.max(2, Math.round((u.s.outN / max) * 100))}px` }} /><span>{u.s.outN}</span></div></td>
+                <td className="py-2 text-right">{u.s.inN}</td>
+                <td className={`py-2 text-right ${u.s.low ? "font-semibold text-amber-800" : ""}`}>{u.s.low}</td>
+                <td className={`py-2 text-right ${u.s.expired.length ? "font-semibold text-rose-700" : ""}`}>{u.s.expired.length}</td>
+              </tr>)); })()}</tbody></table></div>
+          <p className="mt-2 text-xs text-slate-500">{tx("Artikel in mehreren Untereinheiten zählen in jeder mit. Auf den Namen tippen = Details der Untereinheit.")}</p>
+        </div>)
+      )}
+
+      {rows && level === "item" && !it && <p className="text-sm text-slate-500">{tx("Bitte einen Artikel wählen.")}</p>}
+      {I && (
+        <>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <StatCard label={tx("Verbrauch ({0})", perLabel)} value={fmtQty(it, IT.out)} />
+            <StatCard label={tx("Im Schnitt pro Woche")} value={fmtQty(it, Math.round((IT.out / days) * 70) / 10)} />
+            <StatCard label={tx("Bestand jetzt")} value={fmtQty(it, stockOf(it.id))} />
+            {(() => { const l = lasts(it, IT.out); return <StatCard label={tx("Reicht noch")} value={lastsTxt(l)} tone={l != null && l < 7 ? "red" : l != null && l < 21 ? "amber" : ""} />; })()}
+          </div>
+          <div className={card}><div className="mb-2 text-sm font-semibold text-slate-800">{tx("Verbrauch je {0}", days <= 31 ? tx("Woche") : tx("Monat"))} ({tx(it.content_name)})</div><StatBars buckets={buckets} values={IT.outB.map(r2)} /></div>
+          <div className={card}>
+            <div className="mb-1 text-sm text-slate-700">{tx("Eingang")}: <b>{fmtQty(it, IT.in)}</b> · {tx("Entnahmen")}: <b>{IT.outN}</b>{IT.minus ? <> · {tx("Minus-Korrekturen")}: <b className="text-rose-700">{fmtQty(it, IT.minus)}</b></> : null}</div>
+            {(() => { const lots = d.stock.filter((s) => s.item_id === it.id && Number(s.qty) > 0).sort((a, b) => String(a.expiry || "9").localeCompare(String(b.expiry || "9"))); return lots.length > 0 && (
+              <div className="mt-2"><div className="mb-1 text-xs font-medium text-slate-500">{tx("Lots im Lager")}</div>
+                {lots.map((s) => <div key={s.id} className={`border-t border-slate-100 py-1 text-sm ${s.expiry && s.expiry < today ? "text-rose-700" : "text-slate-700"}`}>Lot {s.lot || "–"}{s.expiry ? ` · ${dmyIso(s.expiry)}` : ""} · {fmtQty(it, s.qty)} · {tree.path(s.location_id)}</div>)}</div>); })()}
+          </div>
+        </>
+      )}
+    </div>
   );
 }
