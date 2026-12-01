@@ -4,7 +4,7 @@ import React from "react";
 import SignedInRedirect from "./SignedInRedirect";
 import DemoButton from "./DemoRequest";
 import { SiteShell } from "./SiteChrome";
-import { ProductCards } from "./Products";
+import { ProductCards, Downloads } from "./Products";
 
 // Öffentliche Startseite (dienstigo.de) auf Deutsch und Englisch (25.11.2026). Wer angemeldet ist, kommt sofort
 // in seinen Bereich (SignedInRedirect). Neu: Abschnitt „Touren / Dispatcher“, Knopf „Jetzt registrieren“ (/registrieren).
@@ -35,13 +35,14 @@ const T = {
       ["Fertig für die Lohnabrechnung", "Ein Klick, und für jede Person liegt ein Stundenzettel bereit: Netto- und Sollzeit, Zeitkonto, Urlaub, Krankheit sowie Nacht-, Sonntags- und Feiertagsstunden."],
       ["Ihre Daten bleiben in Deutschland", "Die Datenbank steht in Frankfurt am Main. Die Daten jeder Firma sind strikt getrennt, und jede Person sieht nur, was sie sehen darf."],
     ],
-    tourKicker: "Touren", tourH: "Einsätze beim Kunden – geplant in Minuten",
-    tourLead: "Für Reinigung, Pflege, Hausmeisterdienste und alle, deren Team zum Kunden fährt.",
-    tourList: ["Auftrag eintragen: Kunde, Adresse, Uhrzeit, Dauer und Anzahl Personal.", "Touren schlägt das passende Personal vor: in der Nähe, fair verteilt, mit den nötigen Fähigkeiten.", "Das Team sieht den Einsatz mit Route auf dem Handy, tippt „Ich bin da“ und „Fertig“ – das Büro sieht alles live.", "Regelmäßige Kunden, Krankheit und Ersatz, Fahrten und Druck sind schon eingebaut."],
-    tourImg: "/demo/touren-woche-de.webp", tourAlt: "Touren: Wochenansicht mit Aufträgen und Personal", tourBtn: "Touren im Rundgang ansehen",
+    tourKicker: "Touren", tourH: "Für mobile Pflegedienste und Teams an vielen Orten",
+    tourLead: "Für ambulante Pflegedienste und alle Firmen, deren Team jeden Tag zu verschiedenen Adressen fährt – Reinigung, Hausmeister, Betreuung und Handwerk.",
+    tourList: ["Einsatz eintragen: Klient oder Kunde, Adresse, Uhrzeit, Dauer und Leistung – zum Beispiel Grundpflege, Behandlungspflege oder Hauswirtschaft.", "Morgen- und Abendtouren wiederholen sich jede Woche von selbst, mit festen Bezugspersonen.", "Touren schlägt das passende Personal vor: in der Nähe, fair verteilt und nur mit der nötigen Qualifikation.", "Fällt jemand aus, zeigt „Bitte prüfen“ sofort alle betroffenen Einsätze – Ersatz mit einem Klick.", "Das Team sieht den Einsatz mit Route und Hinweisen auf dem Handy, tippt „Ich bin da“ und „Fertig“ – das Büro sieht alles live."],
+    tourImg: "/demo/pflege-woche-de.webp", tourAlt: "Touren: Wochenansicht eines Pflegedienstes mit Einsätzen, Personal und Krankmeldung", tourBtn: "Mehr über Touren", tourHref: "/produkte/touren",
     stepsH: "So läuft ein Monat mit Dienstigo",
     steps: [["Planen", "Monat wählen, genehmigter Urlaub ist schon eingetragen, Dienstplan erstellen."], ["Veröffentlichen", "Alle sehen ihren Plan sofort in der App."], ["Stempeln", "Kommen und Gehen am Tablet, Erinnerung bei vergessenen Zeiten."], ["Abschließen", "Stundenzettel drucken oder als PDF an die Lohnbuchhaltung schicken."]],
     whoH: "Für jede Organisation mit Schichten und Einsätzen",
+    whoMore: "… und viele mehr.",
     who: [["Kliniken und Krankenhausstationen", " besetzen ihre Stationen rund um die Uhr mit Früh-, Spät- und Nachtdiensten, fair verteilt nach Vertragsstunden."], ["Arztpraxen und Labore", " planen Sprechstunden, Teilzeit und Minijobs sowie Dienste an Wochenenden und Feiertagen."], ["Hotels und Restaurants", " planen Rezeption, Küche und Service nach Öffnungszeiten und erfassen die Arbeitszeit am Eingang."], ["Mobile Dienste", " wie Reinigung, Pflege und Hausmeister planen Einsätze beim Kunden, mit Route, festen Teams und Ersatz bei Krankheit."], ["Firmen mit mehreren Filialen", " planen alle Standorte in einem Programm – jede Filiale mit eigenen Schichten und eigenem Team."], ["Kleine Betriebe", " legen eigene Schichten und Öffnungstage fest und behalten Urlaub und Zeitkonten im Blick."]],
     origin1: "Entstanden im Schichtdienst, nicht im Konferenzraum.", origin2: "Dienstigo wurde von jemandem entwickelt, der selbst im Labor Schichten arbeitet. Jede Funktion löst ein Problem, das im Alltag wirklich vorkommt.",
     endAria: "Kontakt", endH: "Sehen Sie es sich an", endP1: "Registrieren Sie Ihre Firma und testen Sie Dienstigo 14 Tage kostenlos – oder wir zeigen es Ihnen in 20 Minuten. Schreiben Sie an ", endP2: ".",
@@ -62,13 +63,14 @@ const T = {
       ["Ready for payroll", "One click, and a timesheet is ready for every employee: net and target hours, time account, leave, sickness, and night, Sunday, and public-holiday hours."],
       ["Your data stays in Germany", "The database is located in Frankfurt am Main. Each company’s data is kept strictly separate, and everyone sees only what they are permitted to see."],
     ],
-    tourKicker: "Dispatcher", tourH: "Jobs at customers’ premises – planned in minutes",
-    tourLead: "For cleaning, care, facility services, and every team that travels to customers.",
-    tourList: ["Enter a job: customer, address, time, duration, and number of staff.", "Dispatcher suggests the right people: nearby, fairly distributed, and with the necessary skills.", "The team sees the job and route on their phones and taps “I’m here” and “Finish” – the office follows everything live.", "Recurring customers, sickness and replacements, transport, and printing are all built in."],
-    tourImg: "/demo/touren-woche-en.webp", tourAlt: "Dispatcher: week view with jobs and staff", tourBtn: "See Dispatcher in the tour",
+    tourKicker: "Dispatcher", tourH: "For home care services and teams at many locations",
+    tourLead: "For home care services and every company whose team travels to different addresses each day – cleaning, facility services, support, and trades.",
+    tourList: ["Enter a visit: client or customer, address, time, duration, and service – for example basic care, medical care, or household help.", "Morning and evening rounds repeat every week by themselves, with the same carers.", "Dispatcher suggests the right people: nearby, fairly distributed, and only with the required qualification.", "If someone is off sick, “Please check” shows all affected visits right away – replacement with one click.", "The team sees the visit with route and notes on their phones and taps “I’m here” and “Finish” – the office follows everything live."],
+    tourImg: "/demo/pflege-woche-en.webp", tourAlt: "Dispatcher: week view of a home care service with visits, staff, and a sick note", tourBtn: "More about Dispatcher", tourHref: "/produkte/touren",
     stepsH: "A month with Dienstigo",
     steps: [["Plan", "Choose the month – approved leave is already entered – and create the schedule."], ["Publish", "Everyone sees their schedule in the app straight away."], ["Clock in", "Arrivals and departures on the tablet, with reminders for forgotten times."], ["Close the month", "Print the timesheets or send them to payroll as a PDF."]],
     whoH: "For every organization with shifts and field jobs",
+    whoMore: "… and many more.",
     who: [["Clinics and hospital wards", " staff their wards around the clock with early, late, and night shifts, distributed fairly according to contract hours."], ["Medical practices and laboratories", " plan consultation hours, part-time staff, and mini-jobs, as well as weekend and public-holiday shifts."], ["Hotels and restaurants", " plan reception, kitchen, and service staff around opening hours and record working time at the entrance."], ["Mobile services", " such as cleaning, care, and facility services plan jobs at customers’ premises, with routes, fixed teams, and replacements in case of illness."], ["Companies with several branches", " plan all locations in one program – each branch with its own shifts and its own team."], ["Small businesses", " define their own shifts and opening days and keep track of leave and time accounts."]],
     origin1: "Born on the shift floor, not in a meeting room.", origin2: "Dienstigo was developed by someone who works shifts in a laboratory. Every feature solves a problem that genuinely arises in day-to-day work.",
     endAria: "Contact", endH: "See it for yourself", endP1: "Register your company and try Dienstigo free for 14 days – or let us show you in 20 minutes. Write to ", endP2: ".",
@@ -164,7 +166,7 @@ function Body({ lang }) {
                 <h2 className="dg-h2" style={{ marginBottom: 10 }}>{L.tourH}</h2>
                 <p style={{ margin: 0, color: "#3A465E" }}>{L.tourLead}</p>
                 <ul>{L.tourList.map((x) => <li key={x}>{x}</li>)}</ul>
-                <a className="dg-btn dg-ghost" href="/demo#touren">{L.tourBtn}</a>
+                <a className="dg-btn dg-ghost" href={L.tourHref}>{L.tourBtn}</a>
               </div>
               <img src={L.tourImg} alt={L.tourAlt} loading="lazy" />
             </div>
@@ -182,6 +184,7 @@ function Body({ lang }) {
               <div>
                 <h2 className="dg-h2" style={{ marginBottom: 20 }}>{L.whoH}</h2>
                 {L.who.map(([b, p]) => <p key={b}><strong>{b}</strong>{p}</p>)}
+                <p><strong>{L.whoMore}</strong></p>
               </div>
               <div className="dg-origin">
                 <p>{L.origin1}</p>
@@ -189,6 +192,8 @@ function Body({ lang }) {
               </div>
             </div>
           </section>
+
+          <Downloads lang={lang} />
 
           <section className="dg-end" aria-label={L.endAria}>
             <div>
