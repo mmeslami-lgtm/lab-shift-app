@@ -1570,15 +1570,14 @@ function statBuckets(days) {
   return out;
 }
 function StatBars({ buckets, values, fmt }) {
+  // 01.12.2026: Säulen höchstens 56 px breit (bei 3 Monaten waren sie riesig), mittig
   const max = Math.max(1, ...values);
   return (
-    <div data-stat-bars>
-      <div className="flex h-28 items-end gap-1.5 border-b border-slate-300">
-        {values.map((v, i) => <div key={i} className="flex flex-1 flex-col items-center justify-end" title={`${buckets[i].label}: ${fmt ? fmt(v) : v}`}>
-          {v > 0 && <span className="mb-0.5 text-[10px] text-slate-600">{fmt ? fmt(v) : v}</span>}
-          <div className="w-full rounded-t bg-[#2F5FA8]" style={{ height: `${Math.round((v / max) * 88)}px` }} /></div>)}
-      </div>
-      <div className="mt-1 flex gap-1.5">{buckets.map((b, i) => <span key={i} className="flex-1 truncate text-center text-[10px] text-slate-500">{b.label}</span>)}</div>
+    <div data-stat-bars className="flex justify-center gap-2 border-b border-slate-300">
+      {values.map((v, i) => <div key={i} className="flex h-32 min-w-0 max-w-[56px] flex-1 flex-col items-center justify-end" title={`${buckets[i].label}: ${fmt ? fmt(v) : v}`}>
+        {v > 0 && <span className="mb-0.5 text-[10px] text-slate-600">{fmt ? fmt(v) : v}</span>}
+        <div className="w-full rounded-t bg-[#2F5FA8]" style={{ height: `${Math.round((v / max) * 88)}px` }} />
+        <span className="mt-1 w-full truncate text-center text-[10px] leading-4 text-slate-500">{buckets[i].label}</span></div>)}
     </div>
   );
 }
@@ -1687,14 +1686,14 @@ function StatsView({ ctx, alerts }) {
     } else { w.close(); return; }
     const foot = footerParts(lh, org.orgName).map(esc).join(" · ");
     w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(title)}</title><style>
-      @page{size:A4;margin:14mm 14mm 12mm}body{font:10pt Arial,sans-serif;color:#0f172a;margin:0;padding-bottom:10mm}
+      @page{size:A4;margin:14mm 14mm 12mm}body{font:10pt Arial,sans-serif;color:#0f172a;margin:0}
       .hd{display:flex;justify-content:space-between;align-items:center;gap:12px;border-bottom:2px solid #243B6B;padding-bottom:6px;margin-bottom:10px}.hd img{max-height:16mm;max-width:50mm}
       h1{font-size:15pt;margin:0;color:#243B6B}.sub{color:#475569;margin-top:2px}.fm{font-weight:700;font-size:11pt}
       h2{font-size:11pt;margin:14px 0 6px;color:#243B6B}
       .cards{display:flex;gap:6px;margin:6px 0}.cd{flex:1;background:#f1f5f9;border-radius:6px;padding:6px 8px}.cd small{display:block;color:#475569;font-size:8pt}.cd b{font-size:12pt}.cd.red{background:#fff1f2;color:#9f1239}.cd.amb{background:#fffbeb;color:#92400e}
-      .bars{display:flex;align-items:flex-end;gap:4px;height:44mm;border-bottom:1px solid #94a3b8}.bc{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;position:relative}.bc span{font-size:7.5pt;color:#475569}.bc .b{width:100%;background:#2F5FA8;border-radius:2px 2px 0 0;-webkit-print-color-adjust:exact;print-color-adjust:exact}.bc em{position:absolute;bottom:-12px;font-style:normal;font-size:7.5pt;color:#64748b}
+      .bars{display:flex;justify-content:center;align-items:flex-end;gap:3mm;height:36mm;border-bottom:1px solid #94a3b8}.bc{flex:1;max-width:14mm;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;position:relative}.bc span{font-size:7.5pt;color:#475569}.bc .b{width:100%;background:#2F5FA8;border-radius:2px 2px 0 0;-webkit-print-color-adjust:exact;print-color-adjust:exact}.bc em{position:absolute;bottom:-12px;font-style:normal;font-size:7.5pt;color:#64748b}
       .bars{margin-bottom:18px}table{width:100%;border-collapse:collapse}td{padding:4px 6px;border-bottom:1px solid #e2e8f0}tr.h td{background:#f1f5f9;font-weight:700;border-bottom:1.5px solid #94a3b8}.r{text-align:right;white-space:nowrap}.nt{color:#64748b;font-size:8.5pt}
-      .ft{position:fixed;bottom:0;left:0;right:0;background:#fff;text-align:center;font-size:8pt;color:#64748b;border-top:1px solid #cbd5e1;padding-top:3px}
+      .ft{margin-top:10mm;text-align:center;font-size:8pt;color:#64748b;border-top:1px solid #cbd5e1;padding-top:3px}
       *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
     </style></head><body><div class="hd"><div><h1>${esc(title)}</h1><div class="sub">${esc(sub)} · ${esc(tx("Stand"))}: ${esc(stamp)}</div></div>${lh && lh.logo ? `<img src="${lh.logo}" alt="">` : `<div class="fm">${esc((lh && lh.name) || org.orgName)}</div>`}</div>${body}<div class="ft">${foot}</div><script>window.onload=function(){setTimeout(function(){window.print()},250)}</script></body></html>`);
     w.document.close();
