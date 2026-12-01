@@ -2,6 +2,7 @@
 
 import React from "react";
 import { SiteShell } from "./SiteChrome";
+import { MANUALS } from "../lib/manuals";
 import DemoButton from "./DemoRequest";
 import { SceneAllgemein, DT_CSS } from "./DemoTour";
 
@@ -104,7 +105,7 @@ export const PRODUCTS = [
   },
   {
     slug: "lagerverwaltung", img: { de: "/site/lager-bestand-de.webp", en: "/site/lager-bestand-en.webp" }, top: true,
-    gallery: [{ de: "/site/lager-statistik-de.webp", en: "/site/lager-statistik-en.webp" }, { de: "/site/lager-artikel-de.webp", en: "/site/lager-artikel-en.webp" }],
+    gallery: [{ de: "/site/lager-statistik-de.webp", en: "/site/lager-statistik-en.webp" }, { de: "/site/lager-artikel-de.webp", en: "/site/lager-artikel-en.webp" }, { de: "/site/lager-scan-de.webp", en: "/site/lager-scan-en.webp", phone: true }, { de: "/site/lager-handy-de.webp", en: "/site/lager-handy-en.webp", phone: true }],
     de: {
       name: "Lagerverwaltung", short: "Material, Reagenzien und Verbrauchsartikel mit dem Handy scannen – mit Lot, Verfall, Mindestmenge und Statistik.",
       lead: "Für Labore, Praxen, Kliniken und alle Betriebe mit Material im Lager. Das Team scannt Entnahme und Wareneingang mit dem Handy, Dienstigo zeigt, was wo liegt, was bald abläuft und was nachbestellt werden muss.",
@@ -155,9 +156,48 @@ export const PRODUCTS = [
   },
 ];
 
+// Handbücher zum Herunterladen (01.12.2026): public/handbuch, je Sprache eine PDF (verkleinert, ohne Gulf Accounting)
+const DL = {
+  de: { kicker: "Downloads", h: "Handbücher zum Herunterladen", p: "Die vollständigen Anleitungen als PDF – Schritt für Schritt, mit Bildern aus dem Programm. Ideal zum Lesen vor dem Start oder zum Weitergeben im Team.", pages: "Seiten", btn: "PDF herunterladen", one: "Handbuch herunterladen (PDF)" },
+  en: { kicker: "Downloads", h: "Manuals to download", p: "The complete guides as PDF files – step by step, with pictures from the program. Ideal for reading before you start or for sharing with your team.", pages: "pages", btn: "Download PDF", one: "Download the user guide (PDF)" },
+};
+const DLCSS = `
+.dg-dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:20px;margin-top:24px}
+.dg-dl a{display:flex;gap:20px;align-items:center;background:#fff;border:1px solid var(--line);border-radius:20px;padding:18px;text-decoration:none;color:inherit;box-shadow:0 14px 30px -26px rgba(24,35,58,.5);transition:transform .25s ease,box-shadow .25s ease}
+.dg-dl a:hover{transform:translateY(-3px);box-shadow:0 22px 40px -26px rgba(24,35,58,.6)}
+.dg-dl img{width:96px;height:auto;border-radius:6px;border:1px solid var(--line);box-shadow:0 10px 20px -14px rgba(24,35,58,.6);flex:none}
+.dg-dl h3{font-family:var(--dg-display),system-ui,sans-serif;font-size:1.1rem;font-weight:700;margin:0 0 4px}
+.dg-dl small{display:block;color:#5B6680;margin-bottom:10px}
+.dg-dl span.dg-btn{display:inline-flex;padding:8px 14px;font-size:.92rem}
+`;
+export function Downloads({ lang, only }) {
+  const D = DL[lang];
+  const list = MANUALS.filter((m) => !only || m.slug === only);
+  return (
+    <section id="downloads" className="dg-sec">
+      <style dangerouslySetInnerHTML={{ __html: DLCSS }} />
+      <span className="dg-kicker">{D.kicker}</span>
+      <h2 className="dg-h2" style={{ marginBottom: 8 }}>{D.h}</h2>
+      <p style={{ margin: 0, color: "#3A465E", maxWidth: 720 }}>{D.p}</p>
+      <div className="dg-dl">
+        {list.map((m) => {
+          const M = m[lang];
+          return (
+            <a key={m.slug} href={`/handbuch/${M.file}`} download>
+              <img src={`/handbuch/cover-${M.file.replace(".pdf", ".webp")}`} alt="" loading="lazy" />
+              <div><h3>{M.name}</h3><small>PDF · {m[lang].pages || m.pages} {D.pages} · {M.mb} MB</small><span className="dg-btn dg-primary">{D.btn}</span></div>
+            </a>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+export function manualOf(slug, lang) { const m = MANUALS.find((x) => x.slug === slug); return m ? { href: `/handbuch/${m[lang].file}`, label: DL[lang].one } : null; }
+
 const UI = {
-  de: { title: "Produkte", lead: "Sechs Bausteine, die einzeln funktionieren und zusammenpassen. Sie buchen nur, was Sie brauchen – alle 14 Tage kostenlos testen.", more: "Mehr erfahren →", all: "Alle Produkte", register: "Jetzt registrieren", tour: "Im Rundgang ansehen", demo: "Demo anfragen", other: "Weitere Produkte", how: "So funktioniert’s", who: "Für wen?", feats: "Alle Funktionen", sample: "Beispielansicht", ctaH: "Bereit zum Ausprobieren?", ctaP: "14 Tage kostenlos, ohne Zahlungsdaten." },
-  en: { title: "Products", lead: "Six building blocks that work on their own and fit together. You only book what you need – try everything free for 14 days.", more: "Learn more →", all: "All products", register: "Register now", tour: "See it in the tour", demo: "Request a demo", other: "More products", how: "How it works", who: "Who is it for?", feats: "All features", sample: "Sample view", ctaH: "Ready to try it?", ctaP: "Free for 14 days, no payment details required." },
+  de: { title: "Produkte", lead: "Sechs Bausteine, die einzeln funktionieren und zusammenpassen. Sie buchen nur, was Sie brauchen – alle 14 Tage kostenlos testen.", more: "Mehr erfahren →", all: "Alle Produkte", register: "Jetzt registrieren", tour: "Im Rundgang ansehen", demo: "Demo anfragen", other: "Weitere Produkte", how: "So funktioniert’s", who: "Für wen?", feats: "Alle Funktionen", sample: "Beispielansicht", andMore: "und viele mehr", ctaH: "Bereit zum Ausprobieren?", ctaP: "14 Tage kostenlos, ohne Zahlungsdaten." },
+  en: { title: "Products", lead: "Six building blocks that work on their own and fit together. You only book what you need – try everything free for 14 days.", more: "Learn more →", all: "All products", register: "Register now", tour: "See it in the tour", demo: "Request a demo", other: "More products", how: "How it works", who: "Who is it for?", feats: "All features", sample: "Sample view", andMore: "and many more", ctaH: "Ready to try it?", ctaP: "Free for 14 days, no payment details required." },
 };
 
 const PCSS = `
@@ -183,10 +223,11 @@ const PCSS = `
 .dg-point p{margin:0;color:#3A465E;font-size:.97rem}
 .dg-point::before{content:"";display:block;width:30px;height:30px;border-radius:10px;margin-bottom:12px;background:linear-gradient(135deg,#243B6B,#2BB3A3);box-shadow:0 8px 16px -8px rgba(36,59,107,.7)}
 .dg-chips{display:flex;flex-wrap:wrap;gap:8px}
+.dg-chips .dg-chip-more{background:transparent;border-style:dashed;box-shadow:none;color:#1F8A80}
 .dg-chips span{background:#fff;border:1px solid var(--line);border-radius:999px;padding:6px 13px;font-size:.9rem;font-weight:600;color:var(--ink);box-shadow:0 6px 14px -12px rgba(24,35,58,.5)}
 .dg-gallery{display:grid;grid-template-columns:1fr 1fr;gap:40px;align-items:center;margin-top:56px}
-.dg-gallery .dg-prod-shot:nth-child(2)>div{transform:rotateY(12deg) rotateX(6deg)}
-.dg-gallery .dg-prod-shot:nth-child(2):hover>div{transform:rotateY(5deg) rotateX(3deg)}
+.dg-gallery .dg-prod-shot:nth-child(even)>div{transform:rotateY(12deg) rotateX(6deg)}
+.dg-gallery .dg-prod-shot:nth-child(even):hover>div{transform:rotateY(5deg) rotateX(3deg)}
 .dg-spot{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin:0 0 56px}
 .dg-spot>div{border-radius:20px;padding:26px 28px;background:linear-gradient(135deg,#EEF4FF,#E9F8F5);border:1px solid var(--line)}
 .dg-spot h2{font-family:var(--dg-display),system-ui,sans-serif;font-size:1.3rem;font-weight:800;margin:0 0 8px;color:var(--ink)}
@@ -254,7 +295,7 @@ export function ProductsPage() {
 
 export function ProductPage({ slug }) {
   const p = PRODUCTS.find((x) => x.slug === slug) || PRODUCTS[0];
-  const tourKey = { "dienstplan-labor": "", dienstplan: "", zeiterfassung: "", touren: "#touren", lagerverwaltung: "", "mitarbeiter-app": "" }[p.slug] || "";
+  const tourKey = { "dienstplan-labor": "#plan", dienstplan: "#allgemein", zeiterfassung: "#stempeln", touren: "#touren", lagerverwaltung: "#lager", "mitarbeiter-app": "#app" }[p.slug] || "";
   return (
     <SiteShell active="products">
       {(lang) => {
@@ -270,11 +311,12 @@ export function ProductPage({ slug }) {
                 <div className="dg-cta">
                   <a className="dg-btn dg-primary" href="/registrieren">{U.register}</a>
                   <a className="dg-btn dg-ghost" href={`/demo${tourKey}`}>{U.tour}</a>
+                  {manualOf(p.slug, lang) && <a className="dg-btn dg-ghost" href={manualOf(p.slug, lang).href} download>{manualOf(p.slug, lang).label}</a>}
                 </div>
                 {C.forWho && (
                   <div style={{ marginTop: 22 }}>
                     <div style={{ fontSize: ".85rem", fontWeight: 800, letterSpacing: ".1em", textTransform: "uppercase", color: "#1F8A80", marginBottom: 8 }}>{U.who}</div>
-                    <div className="dg-chips">{C.forWho.map((w) => <span key={w}>{w}</span>)}</div>
+                    <div className="dg-chips">{C.forWho.map((w) => <span key={w}>{w}</span>)}<span className="dg-chip-more">{U.andMore}</span></div>
                   </div>
                 )}
               </div>

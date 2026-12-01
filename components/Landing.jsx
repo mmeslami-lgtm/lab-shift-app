@@ -4,7 +4,7 @@ import React from "react";
 import SignedInRedirect from "./SignedInRedirect";
 import DemoButton from "./DemoRequest";
 import { SiteShell } from "./SiteChrome";
-import { ProductCards } from "./Products";
+import { ProductCards, Downloads } from "./Products";
 
 // Öffentliche Startseite (dienstigo.de) auf Deutsch und Englisch (25.11.2026). Wer angemeldet ist, kommt sofort
 // in seinen Bereich (SignedInRedirect). Neu: Abschnitt „Touren / Dispatcher“, Knopf „Jetzt registrieren“ (/registrieren).
@@ -42,6 +42,7 @@ const T = {
     stepsH: "So läuft ein Monat mit Dienstigo",
     steps: [["Planen", "Monat wählen, genehmigter Urlaub ist schon eingetragen, Dienstplan erstellen."], ["Veröffentlichen", "Alle sehen ihren Plan sofort in der App."], ["Stempeln", "Kommen und Gehen am Tablet, Erinnerung bei vergessenen Zeiten."], ["Abschließen", "Stundenzettel drucken oder als PDF an die Lohnbuchhaltung schicken."]],
     whoH: "Für jede Organisation mit Schichten und Einsätzen",
+    whoMore: "… und viele mehr.",
     who: [["Kliniken und Krankenhausstationen", " besetzen ihre Stationen rund um die Uhr mit Früh-, Spät- und Nachtdiensten, fair verteilt nach Vertragsstunden."], ["Arztpraxen und Labore", " planen Sprechstunden, Teilzeit und Minijobs sowie Dienste an Wochenenden und Feiertagen."], ["Hotels und Restaurants", " planen Rezeption, Küche und Service nach Öffnungszeiten und erfassen die Arbeitszeit am Eingang."], ["Mobile Dienste", " wie Reinigung, Pflege und Hausmeister planen Einsätze beim Kunden, mit Route, festen Teams und Ersatz bei Krankheit."], ["Firmen mit mehreren Filialen", " planen alle Standorte in einem Programm – jede Filiale mit eigenen Schichten und eigenem Team."], ["Kleine Betriebe", " legen eigene Schichten und Öffnungstage fest und behalten Urlaub und Zeitkonten im Blick."]],
     origin1: "Entstanden im Schichtdienst, nicht im Konferenzraum.", origin2: "Dienstigo wurde von jemandem entwickelt, der selbst im Labor Schichten arbeitet. Jede Funktion löst ein Problem, das im Alltag wirklich vorkommt.",
     endAria: "Kontakt", endH: "Sehen Sie es sich an", endP1: "Registrieren Sie Ihre Firma und testen Sie Dienstigo 14 Tage kostenlos – oder wir zeigen es Ihnen in 20 Minuten. Schreiben Sie an ", endP2: ".",
@@ -69,6 +70,7 @@ const T = {
     stepsH: "A month with Dienstigo",
     steps: [["Plan", "Choose the month – approved leave is already entered – and create the schedule."], ["Publish", "Everyone sees their schedule in the app straight away."], ["Clock in", "Arrivals and departures on the tablet, with reminders for forgotten times."], ["Close the month", "Print the timesheets or send them to payroll as a PDF."]],
     whoH: "For every organization with shifts and field jobs",
+    whoMore: "… and many more.",
     who: [["Clinics and hospital wards", " staff their wards around the clock with early, late, and night shifts, distributed fairly according to contract hours."], ["Medical practices and laboratories", " plan consultation hours, part-time staff, and mini-jobs, as well as weekend and public-holiday shifts."], ["Hotels and restaurants", " plan reception, kitchen, and service staff around opening hours and record working time at the entrance."], ["Mobile services", " such as cleaning, care, and facility services plan jobs at customers’ premises, with routes, fixed teams, and replacements in case of illness."], ["Companies with several branches", " plan all locations in one program – each branch with its own shifts and its own team."], ["Small businesses", " define their own shifts and opening days and keep track of leave and time accounts."]],
     origin1: "Born on the shift floor, not in a meeting room.", origin2: "Dienstigo was developed by someone who works shifts in a laboratory. Every feature solves a problem that genuinely arises in day-to-day work.",
     endAria: "Contact", endH: "See it for yourself", endP1: "Register your company and try Dienstigo free for 14 days – or let us show you in 20 minutes. Write to ", endP2: ".",
@@ -182,6 +184,7 @@ function Body({ lang }) {
               <div>
                 <h2 className="dg-h2" style={{ marginBottom: 20 }}>{L.whoH}</h2>
                 {L.who.map(([b, p]) => <p key={b}><strong>{b}</strong>{p}</p>)}
+                <p><strong>{L.whoMore}</strong></p>
               </div>
               <div className="dg-origin">
                 <p>{L.origin1}</p>
@@ -189,6 +192,8 @@ function Body({ lang }) {
               </div>
             </div>
           </section>
+
+          <Downloads lang={lang} />
 
           <section className="dg-end" aria-label={L.endAria}>
             <div>

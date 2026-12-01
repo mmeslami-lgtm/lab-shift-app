@@ -29,6 +29,11 @@ const ICSS = `
 .dg-value p{margin:0;color:#56617A;font-size:.95rem}
 .dg-kick{display:block;font-size:.8rem;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:#1F8A80;margin-bottom:10px}
 .dg-faq{max-width:820px}
+.dg-faq-g{margin:0 0 36px;scroll-margin-top:24px}
+.dg-faq-g h2{font-size:1.45rem;margin:0 0 14px}
+.dg-faq-toc{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 30px}
+.dg-faq-toc a{background:#fff;border:1px solid var(--line);border-radius:999px;padding:7px 14px;font-weight:600;font-size:.92rem;color:var(--ink);text-decoration:none}
+.dg-faq-toc a:hover{border-color:#1F8A80;color:#1F8A80}
 .dg-faq details{background:#fff;border:1px solid var(--line);border-radius:16px;margin:0 0 12px;box-shadow:0 12px 26px -24px rgba(24,35,58,.5)}
 .dg-faq summary{cursor:pointer;list-style:none;padding:18px 54px 18px 22px;font-weight:700;font-size:1.06rem;position:relative}
 .dg-faq summary::-webkit-details-marker{display:none}
@@ -80,34 +85,84 @@ const ABOUT = {
 const FAQ = {
   de: {
     h1: "Häufige Fragen", lead: "Die wichtigsten Antworten auf einen Blick. Ihre Frage ist nicht dabei? Schreiben Sie uns an info@dienstigo.de",
-    items: [
-      ["Was kostet Dienstigo?", "Die ersten 14 Tage sind kostenlos und ohne Zahlungsdaten. Der Preis richtet sich danach, welche Produkte Sie nutzen. Schreiben Sie uns, und wir machen Ihnen ein Angebot."],
-      ["Was passiert nach den 14 Tagen?", "Sie entscheiden, ob Sie weitermachen. Ohne Ihre Entscheidung endet die Testphase einfach – es entstehen keine Kosten."],
-      ["Muss ich etwas installieren?", "Nein. Dienstigo läuft im Browser auf Computer, Tablet und Handy. Auch die Mitarbeiter-App braucht keinen App-Store."],
-      ["Eignet sich Dienstigo für mehrere Filialen?", "Ja. Im Dienstplan allgemein bekommt jede Filiale eigene Schichten und ein eigenes Team, alles in einem Plan. Mitarbeitende sehen in der App, in welcher Filiale sie arbeiten, und der Stundenzettel zeigt den Ort."],
-      ["Kann ich nur ein Produkt nutzen?", "Ja. Jedes Produkt funktioniert allein, zum Beispiel nur die Zeiterfassung oder nur Touren. Weitere Produkte können Sie jederzeit dazunehmen."],
-      ["Wie kommen meine Mitarbeitenden ins Programm?", "Sie legen sie einmal an und geben ihnen einen Zugang. Die Anmeldung funktioniert mit E-Mail oder Handynummer."],
-      ["Brauche ich ein Stempelgerät?", "Nicht unbedingt. Ein Tablet am Eingang genügt; gestempelt wird per Handy mit QR-Code, mit Chip oder mit PIN."],
-      ["Wo liegen meine Daten?", "In einer Datenbank in Frankfurt am Main. Die Daten jeder Firma sind strikt getrennt, und jede Person sieht nur, was sie sehen darf."],
-      ["Welche Sprachen gibt es?", "Deutsch und Englisch. Jede Person kann ihre Sprache selbst wählen."],
-      ["Wie registriere ich meine Firma?", "Über „Jetzt registrieren“. Ihr Zugang wird sofort eingerichtet, und Sie erhalten gleich eine E-Mail mit dem Link und Ihrem Passwort."],
-      ["Wer hilft mir am Anfang?", "Im Programm gibt es eine Schulung Schritt für Schritt. Bei Fragen erreichen Sie uns jederzeit per E-Mail."],
+    groups: [
+      ["Allgemein", [
+        ["Was kostet Dienstigo?", "Die ersten 14 Tage sind kostenlos und ohne Zahlungsdaten. Der Preis richtet sich danach, welche Produkte Sie nutzen. Schreiben Sie uns, und wir machen Ihnen ein Angebot."],
+        ["Was passiert nach den 14 Tagen?", "Sie entscheiden, ob Sie weitermachen. Wenn Sie sich nicht melden, endet die Testphase einfach – es entstehen keine Kosten."],
+        ["Muss ich etwas installieren?", "Nein. Dienstigo läuft im Browser auf Computer, Tablet und Handy. Die Mitarbeiter-App und der Lager-Scanner lassen sich wie eine App auf den Startbildschirm legen – ganz ohne App-Store."],
+        ["Kann ich nur ein Produkt nutzen?", "Ja. Jedes Produkt funktioniert allein, zum Beispiel nur die Zeiterfassung, nur Touren oder nur die Lagerverwaltung. Weitere Produkte können Sie jederzeit dazunehmen."],
+        ["Wie registriere ich meine Firma?", "Über „Jetzt registrieren“. Ihr Zugang wird sofort eingerichtet, und Sie erhalten gleich eine E-Mail mit dem Link und Ihrem Passwort."],
+        ["Welche Sprachen gibt es?", "Deutsch und Englisch. Jede Person wählt ihre Sprache selbst."],
+        ["Wer hilft mir am Anfang?", "Im Programm gibt es eine Schulung Schritt für Schritt. Für den Dienstplan, Touren und die Lagerverwaltung gibt es außerdem ausführliche Handbücher als PDF, die Sie auf der Startseite unter „Downloads“ finden. Bei Fragen erreichen Sie uns jederzeit per E-Mail."],
+      ]],
+      ["Dienstplan und Zeiterfassung", [
+        ["Wie kommen meine Mitarbeitenden ins Programm?", "Sie legen jede Person einmal an und geben ihr einen Zugang. Die Anmeldung funktioniert mit E-Mail-Adresse oder Handynummer."],
+        ["Eignet sich Dienstigo für mehrere Filialen?", "Ja. Im Dienstplan allgemein bekommt jede Filiale eigene Schichten und ein eigenes Team, alles in einem Plan. Mitarbeitende sehen in der App, in welcher Filiale sie arbeiten, und der Stundenzettel zeigt den Ort."],
+        ["Werden Urlaub und Wünsche berücksichtigt?", "Ja. Genehmigter Urlaub steht automatisch im Plan, und Wünsche wie „an diesem Tag frei“ fließen in die Planung ein. Mitarbeitende stellen beides selbst in der App."],
+        ["Was passiert, wenn jemand krank wird?", "Sie tragen die Krankmeldung ein, und Dienstigo schlägt passende Vertretungen vor – Personen, die frei sind und noch Stunden offen haben. Wer einspringt, wird auf dem Stundenzettel markiert."],
+        ["Brauche ich ein Stempelgerät?", "Nicht unbedingt. Ein Tablet am Eingang genügt. Gestempelt wird per Handy mit QR-Code, mit Chip oder mit PIN. Wenn Sie möchten, können Mitarbeitende auch direkt mit dem Handy stempeln."],
+        ["Kann jemand Stempelzeiten nachträglich ändern?", "Nicht unbemerkt. Die Uhrzeit kommt vom Server, und jede Korrektur braucht einen Grund und Ihre Zustimmung. Korrigierte Tage sind auf dem Stundenzettel markiert."],
+        ["Was bekommt meine Lohnbuchhaltung?", "Am Monatsende drucken Sie die Stundenzettel für alle oder für eine Person als PDF – mit Zeitkonto, Urlaub, Krankheit sowie Nacht-, Sonntags- und Feiertagszuschlägen samt Lohnart-Code. Den Dienstplan gibt es zusätzlich als Excel-Datei."],
+      ]],
+      ["Touren", [
+        ["Eignet sich Touren für einen ambulanten Pflegedienst?", "Ja. Mit der Branchenvorlage „Pflege & Betreuung“, die wir für Sie einstellen, heißen Kunden „Klienten“ und Aufträge „Einsätze“. Leistungen wie Grundpflege, Behandlungspflege, Hauswirtschaft und Betreuung legen Sie selbst an. Wer eine Leistung nur mit Qualifikation erbringen darf, legen Sie über Fähigkeiten fest."],
+        ["Lassen sich feste Touren jede Woche wiederholen?", "Ja. Einsätze wiederholen sich jede Woche, alle zwei Wochen oder monatlich, an festen Wochentagen und auf Wunsch mit festem Team. Pausen, zum Beispiel bei einem Krankenhausaufenthalt, und Änderungen ab einem bestimmten Datum sind mit einem Klick erledigt."],
+        ["Wie findet Touren das passende Personal?", "Dienstigo schlägt vor, wer passt: vom Klienten bevorzugt, in der Nähe des Startpunkts oder des vorherigen Einsatzes, fair nach Vertragsstunden und mit den nötigen Fähigkeiten. Die Entscheidung treffen immer Sie."],
+        ["Was passiert, wenn eine Pflegekraft ausfällt?", "Der rote Kasten „Bitte prüfen“ zeigt sofort alle betroffenen Einsätze. Mit „Ersatz finden“ oder „Ersatz für alle Tage“ übernimmt eine Kollegin. Ist niemand frei, schlagen Sie einen neuen Termin vor und fragen den Klienten per WhatsApp."],
+        ["Werden meine Mitarbeitenden geortet?", "Nein. Es gibt keine laufende Ortung. Das Team tippt vor Ort „Ich bin da“ und am Ende „Fertig“, und das Büro sieht diesen Stand live."],
+      ]],
+      ["Lagerverwaltung", [
+        ["Welche Codes kann der Scanner lesen?", "Barcodes, QR-Codes und DataMatrix-Codes – mit der Handykamera oder mit einem Handscanner. Bei vielen Pharma-Codes übernimmt Dienstigo die Chargennummer und das Verfallsdatum direkt aus dem Code."],
+        ["Was ist mit Artikeln ohne Barcode?", "Sie bekommen einen eigenen Code, den Sie als Etikett drucken, oder werden einfach in der Liste ausgewählt."],
+        ["Kann ich Packungen und Einzelstücke getrennt zählen?", "Ja. Zum Beispiel „4 Box + 2 Vial“: Der Bestand zeigt beides, und Sie können auch einzelne Stücke entnehmen."],
+        ["Wie werde ich an Nachbestellungen erinnert?", "Unter „Warnhinweise“ stehen alle Artikel unter der Mindestmenge, bald ablaufende und schon abgelaufene Ware. Bestellte Artikel sind markiert, damit niemand doppelt bestellt."],
+        ["Gibt es Auswertungen zum Verbrauch?", "Ja. Die Statistik zeigt den Verbrauch für den ganzen Betrieb, je Untereinheit und je Artikel, mit der Reichweite in Tagen – als Excel-Datei oder als PDF mit Ihrem Briefkopf."],
+      ]],
+      ["Daten und Sicherheit", [
+        ["Wo liegen meine Daten?", "In einer Datenbank in Frankfurt am Main. Die Daten werden verschlüsselt übertragen, und die Daten jeder Firma sind strikt voneinander getrennt."],
+        ["Wer sieht was?", "Jede Person sieht nur, was zu ihrer Rolle gehört. Mitarbeitende sehen ihren eigenen Plan, ihre Einsätze und ihr Zeitkonto; Krankmeldungen sieht nur die Leitung."],
+      ]],
     ],
   },
   en: {
     h1: "Frequently asked questions", lead: "The most important answers at a glance. Is your question missing? Write to us at info@dienstigo.de",
-    items: [
-      ["How much does Dienstigo cost?", "The first 14 days are free, with no payment details required. The price depends on which products you use. Write to us, and we will send you an offer."],
-      ["What happens after the 14 days?", "You decide whether to continue. If you do not decide, the trial simply ends – there are no costs."],
-      ["Do I need to install anything?", "No. Dienstigo runs in the browser on computers, tablets, and phones. The staff app does not need an app store either."],
-      ["Is Dienstigo suitable for several branches?", "Yes. In the General planner, each branch gets its own shifts and its own team, all in one schedule. Employees see in the app which branch they work at, and the timesheet shows the location."],
-      ["Can I use just one product?", "Yes. Each product works on its own – for example, only time tracking or only Dispatcher. You can add more products at any time."],
-      ["How do my employees get into the program?", "You add them once and give them access. They sign in with their email address or mobile number."],
-      ["Do I need a time clock?", "Not necessarily. A tablet at the entrance is enough; employees clock in by phone with a QR code, with a chip card, or with a PIN."],
-      ["Where is my data stored?", "In a database in Frankfurt am Main, Germany. Each company’s data is kept strictly separate, and everyone sees only what they are permitted to see."],
-      ["Which languages are available?", "German and English. Everyone can choose their own language."],
-      ["How do I register my company?", "Click “Register now”. Your account is set up immediately, and you will receive an email with the link and your password right away."],
-      ["Who helps me get started?", "The program includes step-by-step training. If you have questions, you can reach us by email at any time."],
+    groups: [
+      ["General", [
+        ["How much does Dienstigo cost?", "The first 14 days are free, with no payment details required. The price depends on which products you use. Write to us, and we will send you an offer."],
+        ["What happens after the 14 days?", "You decide whether to continue. If you do not get in touch, the trial simply ends – there are no costs."],
+        ["Do I need to install anything?", "No. Dienstigo runs in the browser on computers, tablets, and phones. The staff app and the inventory scanner can be added to the home screen like an app – no app store needed."],
+        ["Can I use just one product?", "Yes. Each product works on its own – for example, only time tracking, only Dispatcher, or only Inventory. You can add more products at any time."],
+        ["How do I register my company?", "Click “Register now”. Your account is set up immediately, and you will receive an email with the link and your password right away."],
+        ["Which languages are available?", "German and English. Everyone chooses their own language."],
+        ["Who helps me get started?", "The program includes step-by-step training. For the shift planner, Dispatcher, and Inventory, there are also detailed user guides as PDF files, which you will find under “Downloads” on the home page. If you have questions, you can reach us by email at any time."],
+      ]],
+      ["Shift planning and time tracking", [
+        ["How do my employees get into the program?", "You add each person once and give them access. They sign in with their email address or mobile number."],
+        ["Is Dienstigo suitable for several branches?", "Yes. In the General planner, each branch gets its own shifts and its own team, all in one schedule. Employees see in the app which branch they work at, and the timesheet shows the location."],
+        ["Are leave and wishes taken into account?", "Yes. Approved leave appears in the schedule automatically, and wishes such as “day off on this date” are included in the planning. Employees submit both themselves in the app."],
+        ["What happens if someone falls ill?", "You enter the sick note, and Dienstigo suggests suitable replacements – people who are free and still have hours available. Whoever steps in is marked on the timesheet."],
+        ["Do I need a time clock?", "Not necessarily. A tablet at the entrance is enough. Employees clock in by phone with a QR code, with a chip card, or with a PIN. If you wish, employees can also clock in directly on their phones."],
+        ["Can anyone change clock times afterwards?", "Not without it being noticed. The time comes from the server, and every correction needs a reason and your approval. Corrected days are marked on the timesheet."],
+        ["What does my payroll office receive?", "At the end of the month, you print the timesheets for everyone or for one person as a PDF – with the time account, leave, sickness, and night, Sunday, and public-holiday premiums, including wage-type codes. The schedule is also available as an Excel file."],
+      ]],
+      ["Dispatcher", [
+        ["Is Dispatcher suitable for a home care service?", "Yes. With the “Care & support” industry template, which we set up for you, customers are called “clients” and jobs are called “visits”. You set up services such as basic care, medical care, household help, and companionship yourself. Skills determine who may provide a service that requires a qualification."],
+        ["Can fixed rounds repeat every week?", "Yes. Visits repeat every week, every two weeks, or every month, on fixed weekdays and, if you wish, with the same team. Pauses – for example during a hospital stay – and changes from a certain date take just one click."],
+        ["How does Dispatcher find the right staff?", "Dienstigo suggests who fits best: preferred by the client, close to the starting point or the previous visit, fair according to contract hours, and with the necessary skills. You always make the final decision."],
+        ["What happens if a carer is absent?", "The red “Please check” box immediately shows all affected visits. With “Find replacement” or “Replacement for all days”, a colleague takes over. If nobody is free, you suggest a new time and ask the client via WhatsApp."],
+        ["Are my employees tracked?", "No. There is no continuous tracking. On site, the team taps “I’m here” and, at the end, “Finish”, and the office sees this status live."],
+      ]],
+      ["Inventory", [
+        ["Which codes can the scanner read?", "Barcodes, QR codes, and DataMatrix codes – with the phone camera or with a hand scanner. For many pharma codes, Dienstigo takes the lot number and expiry date straight from the code."],
+        ["What about items without a barcode?", "They get their own code, which you print as a label, or you simply pick them from the list."],
+        ["Can I count packs and single pieces separately?", "Yes. For example, “4 Box + 2 Vial”: the stock shows both, and you can also withdraw single pieces."],
+        ["How am I reminded to reorder?", "“Alerts” lists all items below the minimum stock, items that expire soon, and items that have already expired. Ordered items are marked so that nobody orders twice."],
+        ["Are there usage reports?", "Yes. The statistics show usage for the whole business, per sub-unit, and per item, including how many days the stock will last – as an Excel file or as a PDF with your letterhead."],
+      ]],
+      ["Data and security", [
+        ["Where is my data stored?", "In a database in Frankfurt am Main, Germany. Data is transmitted in encrypted form, and each company’s data is kept strictly separate."],
+        ["Who can see what?", "Everyone sees only what belongs to their role. Employees see their own schedule, their visits, and their time account; only management sees sick notes."],
+      ]],
     ],
   },
 };
@@ -181,8 +236,14 @@ export function FaqPage() {
               <h1 className="dg-h1">{F.h1}</h1>
               <p className="dg-lead">{F.lead}</p>
             </section>
+            <nav className="dg-faq-toc" aria-label={F.h1}>{F.groups.map(([g], i) => <a key={g} href={`#faq-${i}`}>{g}</a>)}</nav>
             <div className="dg-faq">
-              {F.items.map(([q, a], k) => <details key={q} open={k === 0 ? true : undefined}><summary>{q}</summary><p>{a}</p></details>)}
+              {F.groups.map(([g, items], i) => (
+                <section key={g} id={`faq-${i}`} className="dg-faq-g">
+                  <h2 className="dg-h2">{g}</h2>
+                  {items.map(([q, a], k) => <details key={q} open={i === 0 && k === 0 ? true : undefined}><summary>{q}</summary><p>{a}</p></details>)}
+                </section>
+              ))}
             </div>
             <End lang={lang} />
           </main>

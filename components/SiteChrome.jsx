@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { useSiteLang, LangSwitch } from "./SiteLang";
+import { MANUALS, manualHref } from "../lib/manuals";
 
 // Gemeinsamer Rahmen der öffentlichen Seiten (25.11.2026): Kopf mit Menü (auf dem Handy ☰), Fuß mit allen Seiten,
 // gemeinsames CSS. Startseite, Produkte, Über uns, Fragen, Kontakt benutzen ihn. Sprache DE/EN über useSiteLang.
@@ -129,6 +130,18 @@ export const SITE_CSS = `
 .dg-burger i,.dg-burger i::before,.dg-burger i::after{display:block;width:18px;height:2px;background:var(--ink);border-radius:2px;position:relative;content:""}
 .dg-burger i::before{position:absolute;top:-6px}.dg-burger i::after{position:absolute;top:6px}
 .dg-mob{display:none}
+.dg-dd{position:relative}
+.dg-dd-btn{background:none;border:0;padding:0;font:inherit;color:var(--muted);cursor:pointer;display:inline-flex;align-items:center;gap:5px}
+.dg-dd-btn:hover,.dg-dd-btn[aria-expanded="true"]{color:var(--ink)}
+.dg-dd-chev{font-size:.75em;transition:transform .2s ease}
+.dg-dd-btn[aria-expanded="true"] .dg-dd-chev{transform:rotate(180deg)}
+.dg-dd-menu{position:absolute;left:50%;top:calc(100% + 14px);transform:translateX(-50%);z-index:50;min-width:330px;background:#fff;border:1px solid var(--line);border-radius:16px;padding:6px;box-shadow:0 22px 44px -20px rgba(24,35,58,.45);animation:dg-pop .16s ease-out}
+.dg-dd-menu a{display:block;padding:10px 14px;border-radius:11px;text-decoration:none;color:var(--ink)}
+.dg-dd-menu a:hover{background:#F1F5FB}
+.dg-dd-menu b{display:block;font-weight:700}
+.dg-dd-menu small{color:var(--muted);font-size:.85rem}
+.dg-dd-menu a.dg-dd-all{border-top:1px solid var(--line);border-radius:0 0 11px 11px;margin-top:4px;font-size:.9rem;font-weight:600;color:#1F8A80}
+.dg-mob-h{padding:10px 14px 2px;font-size:.78rem;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:#1F8A80}
 .dg-stage{position:relative;perspective:1600px;min-height:430px}
 .dg-3d{position:absolute;border-radius:16px;overflow:hidden;background:#fff;border:1px solid var(--line);box-shadow:0 40px 70px -30px rgba(24,35,58,.55),0 12px 24px -16px rgba(24,35,58,.35);transform-style:preserve-3d;transition:transform .6s cubic-bezier(.2,.7,.2,1)}
 .dg-3d img{display:block;width:100%;height:auto}
@@ -164,6 +177,7 @@ export const SITE_CSS = `
 @media (max-width:900px){.dg-stage{min-height:0;height:auto;aspect-ratio:1.25}}
 @media (max-width:1080px){
   .dg-nav a.dg-l{display:none}
+  .dg-nav .dg-dd{display:none}
   .dg-burger{display:inline-flex}
   .dg-top .dg-ghost{display:none}
   .dg-3d-phone{right:3%}
@@ -184,14 +198,22 @@ export const SITE_CSS = `
 `;
 
 export const NAV = {
-  de: { home: "Dienstigo Startseite", nav: "Hauptnavigation", products: "Produkte", tour: "Rundgang", about: "Über uns", faq: "Fragen", contact: "Kontakt", login: "Anmelden", register: "Jetzt registrieren", menu: "Menü", footNav: "Alle Seiten", back: "Startseite" },
-  en: { home: "Dienstigo home page", nav: "Main navigation", products: "Products", tour: "Tour", about: "About us", faq: "FAQ", contact: "Contact", login: "Sign in", register: "Register now", menu: "Menu", footNav: "All pages", back: "Home" },
+  de: { home: "Dienstigo Startseite", nav: "Hauptnavigation", products: "Produkte", tour: "Rundgang", about: "Über uns", faq: "Fragen", downloads: "Downloads", dlAll: "Alle Downloads auf der Startseite", pages: "Seiten", contact: "Kontakt", login: "Anmelden", register: "Jetzt registrieren", menu: "Menü", footNav: "Alle Seiten", back: "Startseite" },
+  en: { home: "Dienstigo home page", nav: "Main navigation", products: "Products", tour: "Tour", about: "About us", faq: "FAQ", downloads: "Downloads", dlAll: "All downloads on the home page", pages: "pages", contact: "Contact", login: "Sign in", register: "Register now", menu: "Menu", footNav: "All pages", back: "Home" },
 };
 
 export function SiteShell({ active, children, before = null }) {
   const lang = useSiteLang();
   const N = NAV[lang];
   const [open, setOpen] = useState(false);
+  const [dl, setDl] = useState(false);
+  useEffect(() => {
+    if (!dl) return undefined;
+    const close = (e) => { if (!e.target.closest || !e.target.closest(".dg-dd")) setDl(false); };
+    const esc = (e) => { if (e.key === "Escape") setDl(false); };
+    document.addEventListener("click", close); document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("click", close); document.removeEventListener("keydown", esc); };
+  }, [dl]);
   const links = [["about", "/ueber-uns"], ["products", "/produkte"], ["tour", "/demo"], ["contact", "/kontakt"], ["faq", "/fragen"]];
   const cur = (k) => (k === active ? "page" : undefined);
   // Bewegung: Abschnitte und Karten unterhalb des Bildschirms gleiten beim Scrollen herein (gestaffelt).
@@ -220,7 +242,17 @@ export function SiteShell({ active, children, before = null }) {
         <header className="dg-top">
           <a href="/" className="dg-mark" aria-label={N.home}><span className="dg-logo">Dienstigo</span></a>
           <nav className="dg-nav" aria-label={N.nav}>
-            {links.map(([k, h]) => <a key={k} className="dg-l" href={h} aria-current={cur(k)}>{N[k]}</a>)}
+            {links.slice(0, 4).map(([k, h]) => <a key={k} className="dg-l" href={h} aria-current={cur(k)}>{N[k]}</a>)}
+            <div className="dg-dd">
+              <button type="button" className="dg-l dg-dd-btn" aria-expanded={dl} aria-haspopup="true" onClick={() => setDl((v) => !v)}>{N.downloads}<span aria-hidden="true" className="dg-dd-chev">▾</span></button>
+              {dl && (
+                <div className="dg-dd-menu" role="menu">
+                  {MANUALS.map((m) => <a key={m.slug} role="menuitem" href={manualHref(m, lang)} download><b>{m[lang].name}</b><small>PDF · {m[lang].pages || m.pages} {N.pages} · {m[lang].mb} MB</small></a>)}
+                  <a role="menuitem" className="dg-dd-all" href="/#downloads" onClick={() => setDl(false)}>{N.dlAll} →</a>
+                </div>
+              )}
+            </div>
+            {links.slice(4).map(([k, h]) => <a key={k} className="dg-l" href={h} aria-current={cur(k)}>{N[k]}</a>)}
             <a className="dg-btn dg-ghost" href="/login">{N.login}</a>
             <a className="dg-btn dg-primary" href="/registrieren">{N.register}</a>
             <span className="dg-langbox"><LangSwitch lang={lang} /></span>
@@ -230,6 +262,8 @@ export function SiteShell({ active, children, before = null }) {
             <div className="dg-mob" role="menu">
               <a href="/" role="menuitem">{N.back}</a>
               {links.map(([k, h]) => <a key={k} href={h} role="menuitem" aria-current={cur(k)}>{N[k]}</a>)}
+              <div className="dg-mob-h">{N.downloads}</div>
+              {MANUALS.map((m) => <a key={m.slug} href={manualHref(m, lang)} role="menuitem" download>{m[lang].name} <small>(PDF)</small></a>)}
               <a href="/registrieren" role="menuitem">{N.register}</a>
               <a href="/login" role="menuitem">{N.login}</a>
             </div>
@@ -241,6 +275,7 @@ export function SiteShell({ active, children, before = null }) {
           <nav aria-label={N.footNav}>
             <a href="/">{N.back}</a>
             {links.map(([k, h]) => <a key={k} href={h}>{N[k]}</a>)}
+            <a href="/#downloads">{N.downloads}</a>
             <a href="/registrieren">{N.register}</a>
             <a href="/login">{N.login}</a>
           </nav>

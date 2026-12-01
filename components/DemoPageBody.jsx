@@ -10,9 +10,9 @@ import { SiteShell } from "./SiteChrome";
 
 const T = {
   de: { nav: "Hauptnavigation", login: "Anmelden", demo: "Demo anfragen", reg: "Jetzt registrieren", h1: "So funktioniert Dienstigo",
-    lead: "Sechs kurze Kapitel mit Bildern aus dem echten Programm. Klicken Sie sich durch oder drücken Sie „Abspielen“, dann läuft der Rundgang von selbst.", personal: "Persönliche Demo anfragen", home: "Zur Startseite" },
+    lead: "Sieben Kapitel mit 36 Bildern aus dem echten Programm. Klicken Sie sich durch oder drücken Sie „Abspielen“, dann läuft der Rundgang von selbst.", personal: "Persönliche Demo anfragen", home: "Zur Startseite" },
   en: { nav: "Main navigation", login: "Sign in", demo: "Request a demo", reg: "Register now", h1: "How Dienstigo works",
-    lead: "Six short chapters with pictures from the real program. Click through them, or press “Play” and the tour runs by itself.", personal: "Request a personal demo", home: "Back to the home page" },
+    lead: "Seven chapters with 36 pictures from the real program. Click through them, or press “Play” and the tour runs by itself.", personal: "Request a personal demo", home: "Back to the home page" },
 };
 
 export default function DemoPageBody() {
