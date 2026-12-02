@@ -675,3 +675,13 @@
   - پرش مستقیم به فصل با `#key` (plan, allgemein, touren, lager, app, stempeln, zettel)؛ دکمهٔ «Im Rundgang ansehen» هر صفحهٔ محصول به فصل خودش می‌رود. متن بالای صفحه: «Sieben Kapitel mit 36 Bildern …».
   - در عکس‌های انگلیسی چند یادداشت آلمانیِ دادهٔ آزمایشی پیش از عکس‌برداری ترجمه شد (Ausstempeln vergessen، Arzttermin …).
 - **کتابچهٔ تازهٔ Dienstplan allgemein (۰۱.۱۲ شب) ✅:** `books/allg/` (cfg.json، cover.svg، de.html، en.html؛ عکس‌ها با `/tmp/ab.py` از `new4w` و `/tmp/ae.py` از اپ کارمند `new6`). ۱۶ فصل در ۴ بخش + پیوست‌ها (چک‌لیست، پرسش‌ها، واژه‌نامه). DE ۴۰ صفحه، EN ۳۸ صفحه (عکس Stundenzettel فقط آلمانی دارد). نسخهٔ کوچک‌شده در `public/handbuch/Dienstigo-Dienstplan-Handbuch-DE.pdf` و `Dienstigo-Shift-Planner-Guide-EN.pdf` + جلد؛ در `lib/manuals.js` اول فهرست (`slug: "dienstplan"`، تعداد صفحه برای هر زبان جدا: `m[lang].pages || m.pages`). منوی Downloads و بخش صفحهٔ اصلی حالا ۳ کتابچه دارند؛ صفحهٔ محصول «Dienstplan allgemein» دکمهٔ دانلود دارد؛ FAQ «Wer hilft mir am Anfang?» به‌روز شد.
+- **دوربین اسکنر مطمئن‌تر (۰۱.۱۲ ۲۲:۵۱؛ کاربر روی آیفون «Camera not available» دید، بعد خودش باز شد: «نباید وسط کار پیش بیاد») ✅ `components/CameraScan.jsx`:**
+  - **علت احتمالی:** اگر دوربین زود بسته می‌شد (مثلاً بلافاصله بعد از اسکن)، جریان دوربین که دیرتر می‌رسید هیچ‌وقت بسته نمی‌شد و دوربین «اشغال» می‌ماند → بار بعد خطا. حالا چنین جریانی فوراً بسته می‌شود و `srcObject` خالی می‌شود.
+  - `openStream()`: اول ۱۹۲۰×۱۰۸۰، بعد فقط دوربین پشت، بعد هر دوربینی؛ اگر دوربین اشغال است (`NotReadableError`/`AbortError`) بعد از ۰٫۹ ثانیه یک دور دیگر.
+  - پیام خطای دقیق (`camError`): بدون اجازه / اشغال توسط اپ دیگر / دوربین نیست / مرورگر نمی‌تواند + دکمهٔ «Erneut versuchen» (`run`).
+  - برگشت از اپ دیگر (iOS جریان را می‌بندد): با `visibilitychange` اگر track تمام شده، دوربین خودکار دوباره روشن می‌شود.
+  - تست harness: بدون دوربین → پیام + دکمه؛ با دوربین جعلی سه بار بستن/باز کردن سریع → ویدئو کار می‌کند.
+- **اسکنر: بچ/انقضا از بارکد دوم + «Was wurde gelesen?» (۰۱.۱۲ ۲۳:۰۰؛ کاربر: Roche ISE Internal Standard Gen.2، بچ را از بارکد نمی‌خواند) ✅**
+  - `lib/gs1.js`: بارکدی که فقط Verfall/Lot دارد (بدون GTIN)، مثل `17JJMMTT10Lot`، `10Lot‹GS›17JJMMTT` یا `(17)…(10)…`، حالا خوانده می‌شود (`partial: true`). تابع تازهٔ `showRaw()` (نمایش ‹GS›/‹RS›/‹EOT›).
+  - `components/LagerScan.jsx`: در Wareneingang چنین بارکدی بچ/تاریخ را به آخرین سطرِ بی‌بچ می‌دهد؛ در حالت‌های دیگر پیام «Nur Lot/Verfall gelesen … Bitte zuerst den Artikel scannen.». اگر اول بارکد کالا و بعد بارکد کامل (GTIN+Lot) اسکن شود، همان سطر کامل می‌شود؛ سطرهای یکسان (کالا+Lot+Verfall+واحد) خودکار جمع می‌شوند (`mergeLines`).
+  - زیر پیام اسکن: بازشوی «Was wurde gelesen?» با متن خام کد و GTIN/PZN/Lot/Verfall – برای عیب‌یابی برچسب‌های تازه (Roche هنوز متن خامش را نداریم).
