@@ -9,7 +9,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { tx, dmy } from "../lib/i18n";
-import { parseScan, sameGtin } from "../lib/gs1";
+import { parseScan, sameGtin, showRaw } from "../lib/gs1";
 import CameraScan from "./CameraScan";
 import { fmtQty, errText, ItemDialog, LocSelect, UnitChips } from "./LagerView";
 import { ScanLine, Camera, X, Minus, Plus, Snowflake, Printer, Check } from "lucide-react";
@@ -41,6 +41,7 @@ function resolve(d, raw) {
     if (hit) { item = d.items.find((i) => i.id === hit.item_id); unit = hit.unit || null; }
   }
   if (item) return { type: "item", item, unit, p };
+  if (p.partial) return { type: "lot", p }; // nur Lot / Verfall (Zweit-Barcode)
   return { type: "unknown", p, code: p.gtin || p.code };
 }
 
@@ -102,10 +103,12 @@ export default function LagerScan({ ctx }) {
   const [val, setVal] = useState("");
   const [cam, setCam] = useState(false);
   const [msg, setMsg] = useState(null);
+  const [lastRaw, setLastRaw] = useState(null); // 01.12.2026: „Was wurde gelesen?“
   const [loc, setLoc] = useState(null);       // aktueller Ort (Ausgang / Info / Umlagern: von)
   const [toLoc, setToLoc] = useState(null);   // Umlagern: Ziel
   const [cur, setCur] = useState(null);       // { item, unit, lot, expiry, qty, stockId }
   const [lines, setLines] = useState([]);     // Eingang: { key, item, lot, expiry, qty, unit }
+  const linesRef = useRef(lines); linesRef.current = lines;
   const [hdr, setHdr] = useState({ supplier: "", delivery: "" });
   const [plan, setPlan] = useState(null);     // Einlagerliste
   const [newItem, setNewItem] = useState(null);
@@ -125,9 +128,16 @@ export default function LagerScan({ ctx }) {
   function setModeClean(m) { setMode(m); setCur(null); setMsg(null); setToLoc(null); if (m !== "in") setPlan(null); }
 
   // Wareneingang: Zeile hinzufügen (gleicher Artikel + Lot + Verfall = +1)
+  // gleiche Zeilen (Artikel + Lot + Verfall + Einheit) zusammenfassen
+  const mergeLines = (ls) => { const out = []; for (const x of ls) { const y = out.find((o) => o.item.id === x.item.id && (o.lot || "") === (x.lot || "") && (o.expiry || "") === (x.expiry || "") && o.unit === x.unit); if (y) y.qty += x.qty; else out.push({ ...x }); } return out; };
   const addInLine = (it, p, rUnit) => setLines((ls) => {
     const L = (p.lot || "").toUpperCase(), E = p.expiry || "";
     const u = it.unit_mode === "both" ? rUnit || "pack" : "content";
+    // 01.12.2026: erst Artikel-Barcode (ohne Lot), dann Barcode mit Lot → dieselbe Zeile ergänzen statt einer zweiten Zeile
+    if (L || E) {
+      const k = ls.findIndex((x) => x.item.id === it.id && !x.lot && !x.expiry && x.unit === u);
+      if (k >= 0) return mergeLines(ls.map((x, j) => (j === k ? { ...x, lot: L, expiry: E } : x)));
+    }
     const i = ls.findIndex((x) => x.item.id === it.id && (x.lot || "") === L && (x.expiry || "") === E && x.unit === u);
     if (i >= 0) return ls.map((x, j) => (j === i ? { ...x, qty: x.qty + 1 } : x));
     return [{ key: Math.random().toString(36).slice(2), item: it, lot: L, expiry: E, qty: 1, unit: u }, ...ls];
@@ -140,7 +150,19 @@ export default function LagerScan({ ctx }) {
   }
   const handle = useCallback((raw) => {
     const r = resolve(d, raw);
-    setVal("");
+    setVal(""); setLastRaw({ raw, p: r.p });
+    // 01.12.2026: Barcode nur mit Lot/Verfall → zur letzten Zeile ohne Lot (Wareneingang)
+    if (r.type === "lot") {
+      const pl = r.p, L = (pl.lot || "").toUpperCase(), E = pl.expiry || "";
+      const info = `${L ? `Lot ${L}` : ""}${L && E ? " · " : ""}${E ? dmyIso(E) : ""}`;
+      if (mode !== "in") { say("warn", tx("Nur Lot/Verfall gelesen ({0}). Bitte zuerst den Artikel scannen.", info)); return; }
+      const k = linesRef.current.findIndex((x) => !x.lot && !x.expiry);
+      if (k < 0) { say("warn", tx("Nur Lot/Verfall gelesen ({0}). Bitte zuerst den Artikel scannen.", info)); return; }
+      const key = linesRef.current[k].key, name = linesRef.current[k].item.name;
+      setLines((ls) => mergeLines(ls.map((x) => (x.key === key ? { ...x, lot: L || x.lot, expiry: E || x.expiry } : x))));
+      say("ok", `${name} · ${info}`);
+      return;
+    }
     if (r.type === "unknown") { say("err", tx("Unbekannter Code: {0}", r.code)); setNewItem(canManage ? { code: r.code, p: r.p } : null); return; }
     setNewItem(null);
     // Einlagerliste offen: Ort scannen = dort einlagern
@@ -341,6 +363,13 @@ export default function LagerScan({ ctx }) {
       </div>
       {msg && <div role="status" className={`rounded-lg border px-3 py-2 text-sm font-medium ${tone[msg.kind]}`}>{msg.text}
         {msg.action && <button type="button" data-book-as-in className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-400 bg-white px-3 py-2 text-sm font-semibold text-emerald-800 hover:bg-emerald-50" onClick={() => bookAsIn(msg.action)}><Plus size={15} />{tx("Stattdessen als Wareneingang buchen?")}</button>}</div>}
+      {lastRaw && (
+        <details className="text-xs text-slate-500" data-last-raw>
+          <summary className="cursor-pointer select-none">{tx("Was wurde gelesen?")}</summary>
+          <div className="mt-1 break-all rounded-lg bg-slate-50 px-2 py-1.5 font-mono text-[11px] text-slate-700">{showRaw(lastRaw.raw)}</div>
+          <div className="mt-1">{[lastRaw.p.gtin && `GTIN ${lastRaw.p.gtin}`, lastRaw.p.pzn && `PZN ${lastRaw.p.pzn}`, lastRaw.p.lot && `Lot ${lastRaw.p.lot}`, lastRaw.p.expiry && `${tx("Verfall")} ${dmyIso(lastRaw.p.expiry)}`].filter(Boolean).join(" · ") || tx("Keine Lot- oder Verfallsangabe im Code.")}</div>
+        </details>
+      )}
       {newItem && canManage && <button type="button" className={btnLight} onClick={() => setNewItem({ ...newItem, open: true })}><Plus size={15} />{tx("Neuen Artikel mit Code {0} anlegen", newItem.code)}</button>}
 
       {mode === "out" && (

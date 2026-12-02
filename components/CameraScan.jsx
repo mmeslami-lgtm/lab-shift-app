@@ -129,6 +129,7 @@ export default function CameraScan({ onCode, onClose }) {
   const [photoMsg, setPhotoMsg] = useState(null);
   const trackRef = useRef(null);
   const [zoom, setZoom] = useState(null); // { min, max, value } wenn die Kamera Zoom kann
+  const [run, setRun] = useState(0); // 01.12.2026: „Erneut versuchen“ und Neustart nach App-Wechsel
   const setZoomTo = async (z) => { const t = trackRef.current; if (!t || !zoom) return; const v = Math.max(zoom.min, Math.min(zoom.max, z)); try { await t.applyConstraints({ advanced: [{ zoom: v }] }); setZoom((p) => ({ ...p, value: v })); } catch (e) { /* nicht möglich */ } };
   // Foto statt Video (29.11.2026): das Handy macht ein scharfes Bild in voller Auflösung – liest kleine DataMatrix sicherer
   async function onPhoto(e) {
@@ -147,12 +148,49 @@ export default function CameraScan({ onCode, onClose }) {
       if (t) { setPhotoMsg(null); cb.current(t); } else setPhotoMsg(tx("Im Foto wurde kein Code gefunden. Bitte näher heran und scharf fotografieren."));
     } catch (err) { setPhotoMsg(tx("Foto konnte nicht gelesen werden.")); }
   }
+  // 01.12.2026: Kamera robuster – erst hohe Auflösung, dann einfacher; belegte Kamera wird kurz danach noch einmal versucht;
+  // ein Strom, der erst nach dem Schließen ankommt, wird sofort beendet (sonst bleibt die Kamera belegt).
+  async function openStream() {
+    const tries = [
+      { video: { facingMode: "environment", width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false },
+      { video: { facingMode: "environment" }, audio: false },
+      { video: true, audio: false },
+    ];
+    let last = null;
+    for (let round = 0; round < 2; round++) {
+      for (const c of tries) {
+        try { return await navigator.mediaDevices.getUserMedia(c); } catch (e) {
+          last = e;
+          if (e && (e.name === "NotAllowedError" || e.name === "SecurityError")) throw e;
+        }
+      }
+      if (last && (last.name === "NotReadableError" || last.name === "AbortError")) await new Promise((r) => setTimeout(r, 900)); else break;
+    }
+    throw last || new Error("camera");
+  }
+  function camError(e) {
+    const n = e && e.name;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return tx("Dieser Browser kann die Kamera nicht öffnen. Bitte „Foto aufnehmen“ nutzen.");
+    if (n === "NotAllowedError" || n === "SecurityError") return tx("Kein Zugriff auf die Kamera. Bitte den Zugriff in den Einstellungen erlauben und „Erneut versuchen“ tippen.");
+    if (n === "NotReadableError" || n === "AbortError") return tx("Die Kamera wird gerade von einer anderen App benutzt. Bitte diese App schließen und „Erneut versuchen“ tippen.");
+    if (n === "NotFoundError" || n === "OverconstrainedError") return tx("Keine passende Kamera gefunden. Bitte „Foto aufnehmen“ nutzen.");
+    return tx("Kamera nicht verfügbar. Bitte „Erneut versuchen“ tippen oder „Foto aufnehmen“ nutzen.");
+  }
   useEffect(() => {
     let alive = true, stream = null, timer = null, detector = null, zx = null, wasm = null;
+    setErr(null);
+    // Nach dem Wechsel in eine andere App beendet iOS den Kamerastrom → beim Zurückkommen neu starten
+    const onVis = () => {
+      if (document.visibilityState !== "visible" || !alive) return;
+      const tr = stream && stream.getVideoTracks()[0];
+      if (!tr || tr.readyState === "ended") setRun((x) => x + 1);
+    };
+    document.addEventListener("visibilitychange", onVis);
     (async () => {
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
-        if (!alive) return;
+        const s = await openStream();
+        if (!alive) { s.getTracks().forEach((t) => t.stop()); return; }
+        stream = s;
         video.current.srcObject = stream; await video.current.play();
         // 30.11.2026: Dauer-Fokus und Zoom (kleine Etiketten: mit 2× aus 20–25 cm Abstand scharf statt zu nah und unscharf)
         try {
@@ -196,10 +234,10 @@ export default function CameraScan({ onCode, onClose }) {
           timer = setTimeout(tick, detector ? 180 : 120);
         };
         tick();
-      } catch (e) { setErr(tx("Kamera nicht verfügbar. Bitte den Zugriff auf die Kamera erlauben.")); }
+      } catch (e) { if (alive) setErr(camError(e)); }
     })();
-    return () => { alive = false; clearTimeout(timer); if (stream) stream.getTracks().forEach((t) => t.stop()); };
-  }, []);
+    return () => { alive = false; clearTimeout(timer); document.removeEventListener("visibilitychange", onVis); if (stream) stream.getTracks().forEach((t) => t.stop()); if (video.current) video.current.srcObject = null; };
+  }, [run]);
   return (
     <div className="fixed inset-0 z-[60] flex flex-col overflow-y-auto overscroll-contain bg-black/90 p-4" role="dialog" aria-modal="true" aria-label={tx("Kamera")} data-camera>
       <div className="mb-2 flex items-center justify-between text-white"><span className="font-semibold">{tx("Code in den Rahmen halten")}</span>
@@ -226,7 +264,12 @@ export default function CameraScan({ onCode, onClose }) {
         {photoMsg && <p className="text-center text-xs text-amber-200">{photoMsg}</p>}
         {engine && <p className="text-[10px] text-slate-500">{engine === "Z" ? "ZXing" : engine === "W" ? "ZXing-C++" : "Browser"}</p>}
       </div>
-      {err && <p className="mt-2 text-center text-sm text-rose-300">{err}</p>}
+      {err && (
+        <div className="mt-2 text-center" data-camera-error>
+          <p className="text-sm text-rose-300">{err}</p>
+          <button type="button" onClick={() => setRun((x) => x + 1)} className="mt-2 rounded-xl bg-white/15 px-4 py-2 text-sm font-semibold text-white hover:bg-white/25">{tx("Erneut versuchen")}</button>
+        </div>
+      )}
       {hint && <p className="mt-2 text-center text-xs text-amber-300">{hint}</p>}
     </div>
   );
