@@ -11,7 +11,7 @@ import { SceneAllgemein, DT_CSS } from "./DemoTour";
 
 export const PRODUCTS = [
   {
-    slug: "dienstplan-labor", img: { de: "/demo/plan.webp", en: "/demo/plan.webp" }, top: true,
+    slug: "dienstplan-labor", img: { de: "/demo/plan.webp", en: "/demo/plan.webp" }, card: { de: "/site/card-labor-de.webp", en: "/site/card-labor-en.webp" }, top: true,
     de: {
       name: "Dienstplan Labor", short: "Früh-, Spät- und Nachtdienste rund um die Uhr, fair verteilt nach Vertragsstunden.",
       lead: "Für Labore, Kliniken und Stationen mit Diensten rund um die Uhr. Ein Klick, und Dienstigo verteilt alle Schichten des Monats gerecht – nach Vertrag, Wünschen, Urlaub und Ruhezeiten.",
@@ -24,7 +24,7 @@ export const PRODUCTS = [
     },
   },
   {
-    slug: "dienstplan", img: { de: "/site/plan-woche-de.webp", en: "/site/plan-woche-en.webp" }, top: true,
+    slug: "dienstplan", img: { de: "/site/plan-woche-de.webp", en: "/site/plan-woche-en.webp" }, card: { de: "/site/card-plan-de.webp", en: "/site/card-plan-en.webp" }, top: true,
     de: {
       name: "Dienstplan allgemein", short: "Eigene Schichten und Öffnungstage – für Praxen, Hotels, Restaurants und Firmen mit mehreren Filialen.",
       lead: "Sie legen Ihre Schichten mit Namen und Uhrzeit selbst an und bestimmen, an welchen Tagen wie viele Personen arbeiten. Dienstigo erstellt daraus den Monatsplan – für einen Standort oder für mehrere Filialen in einem Programm.",
@@ -52,7 +52,7 @@ export const PRODUCTS = [
     },
   },
   {
-    slug: "touren", img: { de: "/demo/pflege-woche-de.webp", en: "/demo/pflege-woche-en.webp" }, top: true,
+    slug: "touren", img: { de: "/demo/pflege-woche-de.webp", en: "/demo/pflege-woche-en.webp" }, card: { de: "/site/card-touren-de.webp", en: "/site/card-touren-en.webp" }, top: true,
     gallery: [{ de: "/demo/pflege-ersatz-de.webp", en: "/demo/pflege-ersatz-en.webp" }, { de: "/demo/pflege-app-de.webp", en: "/demo/pflege-app-en.webp", phone: true }],
     de: {
       name: "Touren", short: "Für mobile Pflegedienste und alle, die täglich zu vielen Adressen fahren: Einsätze, Touren, Ersatz bei Krankheit und das Team live auf dem Handy.",
@@ -104,7 +104,7 @@ export const PRODUCTS = [
     },
   },
   {
-    slug: "lagerverwaltung", img: { de: "/site/lager-bestand-de.webp", en: "/site/lager-bestand-en.webp" }, top: true,
+    slug: "lagerverwaltung", img: { de: "/site/lager-hero-de.webp", en: "/site/lager-hero-en.webp" }, card: { de: "/site/card-lager-de.webp", en: "/site/card-lager-en.webp" }, top: true,
     gallery: [{ de: "/site/lager-statistik-de.webp", en: "/site/lager-statistik-en.webp" }, { de: "/site/lager-artikel-de.webp", en: "/site/lager-artikel-en.webp" }, { de: "/site/lager-scan-de.webp", en: "/site/lager-scan-en.webp", phone: true }, { de: "/site/lager-handy-de.webp", en: "/site/lager-handy-en.webp", phone: true }],
     de: {
       name: "Lagerverwaltung", short: "Material, Reagenzien und Verbrauchsartikel mit dem Handy scannen – mit Lot, Verfall, Mindestmenge und Statistik.",
@@ -142,7 +142,7 @@ export const PRODUCTS = [
     },
   },
   {
-    slug: "mitarbeiter-app", img: { de: "/site/app-de.webp", en: "/site/app-en.webp" }, phone: true,
+    slug: "mitarbeiter-app", img: { de: "/site/app2-de.webp", en: "/site/app2-en.webp" }, phone: true,
     de: {
       name: "Mitarbeiter-App", short: "Plan, Einsätze, Anträge und Zeitkonto auf dem Handy – ohne App-Store.",
       lead: "Jede Person sieht ihren Plan und ihre Einsätze auf dem Handy, beantragt Urlaub und sieht ihr Zeitkonto. Die App läuft im Browser, ohne Installation aus dem App-Store.",
@@ -207,15 +207,17 @@ const PCSS = `
 .dg-scene-wrap{width:100%}
 .dg-card-img.dg-wide{align-items:center;padding:16px}
 .dg-card-img.dg-top-img{padding:16px 14px 0}
-.dg-card-img.dg-top-img img{width:100%;height:154px;object-fit:cover;object-position:left top;border-radius:10px 10px 0 0;transform:rotateX(12deg)}
-.dg-card-img.dg-wide img{width:100%;height:auto;object-fit:contain;border-radius:10px;transform:rotateX(10deg);transform-origin:center}
+.dg-card-img.dg-top-img img{width:100%;height:154px;object-fit:cover;object-position:left top;border-radius:10px 10px 0 0;transform:none;border:1px solid #D9E1EE;border-bottom:0}
+.dg-card .dg-card-img img,.dg-card .dg-card-img.dg-phone img{transform:none;filter:contrast(1.04) saturate(1.08)}
+.dg-card:hover .dg-card-img img,.dg-card:hover .dg-card-img.dg-phone img{transform:translateY(-3px) scale(1.02)}
+.dg-card-img.dg-wide img{width:100%;height:auto;object-fit:contain;border-radius:10px;transform:none;transform-origin:center}
 .dg-scene-wrap .dt-frame{border-radius:0}
 .dg-card-img .dg-scene-wrap{width:92%;transform:rotateX(14deg);transform-origin:bottom;border-radius:10px 10px 0 0;overflow:hidden;box-shadow:0 16px 30px -18px rgba(24,35,58,.6)}
-.dg-prod-hero{display:grid;grid-template-columns:1fr 1.1fr;gap:48px;align-items:center;padding:20px 0 56px}
+.dg-prod-hero{display:grid;grid-template-columns:1fr 1.25fr;gap:48px;align-items:center;padding:20px 0 56px}
 .dg-prod-shot{perspective:1500px}
-.dg-prod-shot>div{border-radius:16px;overflow:hidden;border:1px solid var(--line);background:#fff;box-shadow:0 40px 70px -30px rgba(24,35,58,.55);transform:rotateY(-12deg) rotateX(6deg);transition:transform .6s cubic-bezier(.2,.7,.2,1)}
-.dg-prod-shot:hover>div{transform:rotateY(-5deg) rotateX(3deg)}
-.dg-prod-shot img{display:block;width:100%}
+.dg-prod-shot>div{border-radius:16px;overflow:hidden;border:1px solid var(--line);background:#fff;box-shadow:0 40px 70px -30px rgba(24,35,58,.55);transform:rotateY(-5deg) rotateX(2deg);transition:transform .6s cubic-bezier(.2,.7,.2,1)}
+.dg-prod-shot:hover>div{transform:none}
+.dg-prod-shot img{display:block;width:100%;filter:contrast(1.05) saturate(1.08)}
 .dg-prod-shot.dg-phone>div{max-width:340px;margin:0 auto;border-radius:34px;border:9px solid #1B2433}
 .dg-points{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
 .dg-point{background:#fff;border:1px solid var(--line);border-radius:18px;padding:20px;box-shadow:0 14px 30px -26px rgba(24,35,58,.5)}
@@ -226,8 +228,8 @@ const PCSS = `
 .dg-chips .dg-chip-more{background:transparent;border-style:dashed;box-shadow:none;color:#1F8A80}
 .dg-chips span{background:#fff;border:1px solid var(--line);border-radius:999px;padding:6px 13px;font-size:.9rem;font-weight:600;color:var(--ink);box-shadow:0 6px 14px -12px rgba(24,35,58,.5)}
 .dg-gallery{display:grid;grid-template-columns:1fr 1fr;gap:40px;align-items:center;margin-top:56px}
-.dg-gallery .dg-prod-shot:nth-child(even)>div{transform:rotateY(12deg) rotateX(6deg)}
-.dg-gallery .dg-prod-shot:nth-child(even):hover>div{transform:rotateY(5deg) rotateX(3deg)}
+.dg-gallery .dg-prod-shot:nth-child(even)>div{transform:rotateY(5deg) rotateX(2deg)}
+.dg-gallery .dg-prod-shot:nth-child(even):hover>div{transform:none}
 .dg-spot{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin:0 0 56px}
 .dg-spot>div{border-radius:20px;padding:26px 28px;background:linear-gradient(135deg,#EEF4FF,#E9F8F5);border:1px solid var(--line)}
 .dg-spot h2{font-family:var(--dg-display),system-ui,sans-serif;font-size:1.3rem;font-weight:800;margin:0 0 8px;color:var(--ink)}
@@ -242,8 +244,8 @@ function Scene({ lang }) {
   return <div className="dt dg-scene-wrap"><div className="dt-frame" style={{ maxWidth: "none" }}><SceneAllgemein lang={lang} /></div></div>;
 }
 
-function Shot({ p, lang, alt }) {
-  const src = p.img[lang];
+function Shot({ p, lang, alt, card }) {
+  const src = (card && p.card ? p.card : p.img)[lang];
   return src === "scene" ? <Scene lang={lang} /> : <img src={src} alt={alt} loading="lazy" />;
 }
 
@@ -258,7 +260,7 @@ export function ProductCards({ lang, skip }) {
       <Styles />
       {PRODUCTS.filter((p) => p.slug !== skip).map((p) => (
         <a key={p.slug} className="dg-card" href={`/produkte/${p.slug}`} data-product={p.slug}>
-          <div className={`dg-card-img${p.phone ? " dg-phone" : ""}${p.wide ? " dg-wide" : ""}${p.top ? " dg-top-img" : ""}`}><Shot p={p} lang={lang} alt={p[lang].name} /></div>
+          <div className={`dg-card-img${p.phone ? " dg-phone" : ""}${p.wide ? " dg-wide" : ""}${p.top ? " dg-top-img" : ""}`}><Shot p={p} lang={lang} alt={p[lang].name} card /></div>
           <div className="dg-card-b"><h3>{p[lang].name}</h3><p>{p[lang].short}</p><span className="dg-more">{U.more}</span></div>
         </a>
       ))}

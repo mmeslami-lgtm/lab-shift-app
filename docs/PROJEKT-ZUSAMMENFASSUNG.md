@@ -685,3 +685,8 @@
   - `lib/gs1.js`: بارکدی که فقط Verfall/Lot دارد (بدون GTIN)، مثل `17JJMMTT10Lot`، `10Lot‹GS›17JJMMTT` یا `(17)…(10)…`، حالا خوانده می‌شود (`partial: true`). تابع تازهٔ `showRaw()` (نمایش ‹GS›/‹RS›/‹EOT›).
   - `components/LagerScan.jsx`: در Wareneingang چنین بارکدی بچ/تاریخ را به آخرین سطرِ بی‌بچ می‌دهد؛ در حالت‌های دیگر پیام «Nur Lot/Verfall gelesen … Bitte zuerst den Artikel scannen.». اگر اول بارکد کالا و بعد بارکد کامل (GTIN+Lot) اسکن شود، همان سطر کامل می‌شود؛ سطرهای یکسان (کالا+Lot+Verfall+واحد) خودکار جمع می‌شوند (`mergeLines`).
   - زیر پیام اسکن: بازشوی «Was wurde gelesen?» با متن خام کد و GTIN/PZN/Lot/Verfall – برای عیب‌یابی برچسب‌های تازه (Roche هنوز متن خامش را نداریم).
+- **عکس‌های صفحهٔ محصولات واضح‌تر (۰۲.۱۲ صبح؛ کاربر: «خیلی کم‌رنگند، پررنگ‌تر و واضح‌تر کن») ✅ `components/Products.jsx`:**
+  - کارت‌ها دیگر کل اسکرین‌شات کوچک‌شده را نشان نمی‌دهند؛ برش بزرگ‌شده از بخش مهم با کنتراست بیشتر: `public/site/card-{labor,plan,touren,lager}-{de,en}.webp` (فیلد تازهٔ `card` در محصول، `Shot … card`).
+  - Mitarbeiter-App: عکس تازهٔ `site/app2-{de,en}.webp` (Muster GmbH، Anna Becker) به‌جای عکس قدیمی Dubai.
+  - Lagerverwaltung hero: `site/lager-hero-*` بدون فضای خالی پایین.
+  - چرخش سه‌بعدی کمتر (کارت‌ها صاف، hero/گالری ۵° به‌جای ۱۲°) چون چرخش متن را تار می‌کرد؛ `filter: contrast/saturate` روی عکس‌ها؛ ستون عکس در hero پهن‌تر (`1fr 1.25fr`).
