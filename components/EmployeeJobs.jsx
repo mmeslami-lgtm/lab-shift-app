@@ -46,6 +46,7 @@ export default function EmployeeJobs({ org }) {
   const [act, setAct] = useState(false); // Knopf gedrückt (warten auf Server)
   const [sheet, setSheet] = useState(null); // { job, step: "choose" | "rest", reason, rest }
   const [thanks, setThanks] = useState("");
+  const [lock, setLock] = useState(false); // 04.12.2026: kurz nach „Ich bin da“ ist „Fertig“ gesperrt (kein Doppeltipp)
   const load = useCallback(async (manual = false) => {
     setErr(null); setBusy(true); setFresh(false);
     const r = await org.supabase.rpc("my_jobs", { p_org: org.orgId });
@@ -75,6 +76,7 @@ export default function EmployeeJobs({ org }) {
     const r = await org.supabase.rpc("job_checkin", { p_job: j.id });
     setAct(false);
     if (r.error) { setErr(r.error.message); return; }
+    setLock(true); setTimeout(() => setLock(false), 3000);
     await load();
   }
   async function finish(outcome) {
@@ -125,8 +127,13 @@ export default function EmployeeJobs({ org }) {
           {hero.service && <span style={{ display: "inline-block", marginTop: 8, background: "rgba(255,255,255,.16)", borderRadius: 999, padding: "3px 10px", fontSize: 13 }}>{hero.service}</span>}
           {hero.team && hero.team.length > 0 && <div style={{ marginTop: 10 }}><Avatars names={hero.team} light /></div>}
           {hero.work_date === today && hero.arrived_at ? (
-            <button type="button" onClick={() => setSheet({ job: hero, step: "choose", reason: "", rest: 60 })} disabled={act}
-              style={{ marginTop: 14, width: "100%", border: 0, minHeight: 50, borderRadius: 14, background: "#22C55E", color: "#fff", fontSize: 17, fontWeight: 750, cursor: "pointer" }}>✓ {tx("Fertig")}</button>
+            // 04.12.2026 (Wunsch): „Fertig“ nicht an derselben Stelle wie „Ich bin da“ – dort steht jetzt nur der Hinweis „Vor Ort“,
+            // der Knopf liegt weiter unten und ist nach dem Ankommen 3 Sekunden gesperrt.
+            <div>
+              <div aria-live="polite" style={{ marginTop: 14, minHeight: 48, borderRadius: 14, background: "rgba(255,255,255,.14)", color: "#fff", fontSize: 15, fontWeight: 650, display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}>📍 {tx("Vor Ort seit {0}", tsHm(hero.arrived_at))}</div>
+              <button type="button" onClick={() => setSheet({ job: hero, step: "choose", reason: "", rest: 60 })} disabled={act || lock}
+                style={{ marginTop: 34, width: "100%", border: 0, minHeight: 50, borderRadius: 14, background: "#22C55E", color: "#fff", fontSize: 17, fontWeight: 750, cursor: act || lock ? "default" : "pointer", opacity: lock ? 0.55 : 1 }}>✓ {tx("Fertig")}</button>
+            </div>
           ) : (
             <div style={{ display: "grid", gridTemplateColumns: hero.work_date === today && routeOf(hero) ? "1fr 1fr" : "1fr", gap: 8, marginTop: 14 }}>
               {routeOf(hero) && (

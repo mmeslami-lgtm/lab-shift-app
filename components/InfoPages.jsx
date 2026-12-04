@@ -55,12 +55,12 @@ const ICSS = `
 
 const ABOUT = {
   de: {
-    h1: "Über Dienstigo", lead: "Dienstigo ist eine Online-Software für Dienstplan, Zeiterfassung und Einsätze beim Kunden – entwickelt vom Team Dienstigo, aus dem Schichtdienst für den Schichtdienst.",
+    h1: "Über Dienstigo", lead: "Dienstigo ist eine Online-Software für Dienstplan, Zeiterfassung und Einsätze beim Kunden – entwickelt vom Team Dienstigo für Betriebe mit Schichten und Einsätzen.",
     kick: "Über uns", valuesH: "Wofür wir stehen",
-    stats: [["5", "Produkte, einzeln oder zusammen"], ["2", "Sprachen: Deutsch und Englisch"], ["14", "Tage kostenlos testen"], ["1", "Anmeldung für alle Bereiche"]],
+    stats: [["6", "Produkte, einzeln oder zusammen"], ["2", "Sprachen: Deutsch und Englisch"], ["14", "Tage kostenlos testen"], ["1", "Anmeldung für alle Bereiche"]],
     values: [["Fair", "Schichten, Wochenenden und Nächte werden gerecht nach Vertrag und Wünschen verteilt."], ["Einfach", "Ohne Installation und ohne lange Schulung – im Browser und auf dem Handy."], ["Sicher", "Datenbank in Frankfurt am Main, die Daten jeder Firma strikt getrennt."], ["Zeitsparend", "Ein Klick statt Stunden mit Tabellen, Telefonaten und Zetteln."]],
     blocks: [
-      ["🧪", "Entstanden im Schichtdienst", "Dienstigo wurde von jemandem entwickelt, der selbst im Labor Schichten arbeitet. Jede Funktion löst ein Problem, das im Alltag wirklich vorkommt – vom Nachtdienst bis zur kurzfristigen Krankmeldung."],
+      ["🧩", "Für viele Branchen", "Labore, Praxen, Pflegedienste, Hotels, Gastronomie, Reinigung und Handel: Dienstigo passt sich an Ihre Schichten, Einsätze und Abläufe an – vom Nachtdienst bis zur kurzfristigen Krankmeldung."],
       ["🎯", "Unser Ziel", "Planung, die fair ist und Zeit spart: weniger Tabellen, weniger Telefonate und keine Diskussionen mehr darüber, wer schon wieder am Wochenende arbeitet."],
       ["✨", "Einfach statt kompliziert", "Dienstigo läuft im Browser und auf dem Handy, ohne Installation und ohne lange Schulung. Alles ist auf Deutsch und Englisch verfügbar."],
       ["🔒", "Ihre Daten sind sicher", "Die Datenbank liegt in Frankfurt am Main. Die Daten jeder Firma sind strikt getrennt, und jede Person sieht nur, was sie sehen darf."],
@@ -68,12 +68,12 @@ const ABOUT = {
     teamH: "Das Team Dienstigo", teamP: "Wir sind ein kleines Team aus Entwicklung und Praxis. Rückmeldungen unserer Kunden fließen direkt in das Programm ein – schreiben Sie uns, was Ihnen fehlt.",
   },
   en: {
-    h1: "About Dienstigo", lead: "Dienstigo is online software for shift planning, time tracking, and jobs at customers’ premises – developed by the Dienstigo team, from shift work for shift work.",
+    h1: "About Dienstigo", lead: "Dienstigo is online software for shift planning, time tracking, and jobs at customers’ premises – developed by the Dienstigo team for businesses with shifts and field visits.",
     kick: "About us", valuesH: "What we stand for",
-    stats: [["5", "products, on their own or together"], ["2", "languages: German and English"], ["14", "days free of charge"], ["1", "sign-in for every area"]],
+    stats: [["6", "products, on their own or together"], ["2", "languages: German and English"], ["14", "days free of charge"], ["1", "sign-in for every area"]],
     values: [["Fair", "Shifts, weekends, and nights are distributed fairly according to contracts and wishes."], ["Simple", "No installation and no lengthy training – in the browser and on the phone."], ["Secure", "Database in Frankfurt am Main, with each company’s data kept strictly separate."], ["Time-saving", "One click instead of hours of spreadsheets, phone calls, and paperwork."]],
     blocks: [
-      ["🧪", "Born in shift work", "Dienstigo was developed by someone who works shifts in a laboratory. Every feature solves a problem that genuinely arises in day-to-day work – from night shifts to last-minute sick calls."],
+      ["🧩", "For many industries", "Laboratories, practices, care services, hotels, restaurants, cleaning, and retail: Dienstigo adapts to your shifts, visits, and workflows – from night shifts to last-minute sick calls."],
       ["🎯", "Our goal", "Planning that is fair and saves time: fewer spreadsheets, fewer phone calls, and no more arguments about who is working the weekend again."],
       ["✨", "Simple, not complicated", "Dienstigo runs in the browser and on the phone, with no installation and no lengthy training. Everything is available in German and English."],
       ["🔒", "Your data is secure", "The database is located in Frankfurt am Main, Germany. Each company’s data is kept strictly separate, and everyone sees only what they are permitted to see."],

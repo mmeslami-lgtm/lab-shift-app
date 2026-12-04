@@ -690,3 +690,13 @@
   - Mitarbeiter-App: عکس تازهٔ `site/app2-{de,en}.webp` (Muster GmbH، Anna Becker) به‌جای عکس قدیمی Dubai.
   - Lagerverwaltung hero: `site/lager-hero-*` بدون فضای خالی پایین.
   - چرخش سه‌بعدی کمتر (کارت‌ها صاف، hero/گالری ۵° به‌جای ۱۲°) چون چرخش متن را تار می‌کرد؛ `filter: contrast/saturate` روی عکس‌ها؛ ستون عکس در hero پهن‌تر (`1fr 1.25fr`).
+- **بستهٔ ۰۳.۱۲ (درخواست‌های ۰۲–۰۴ دسامبر) ✅**
+  - **Über uns / صفحهٔ اصلی:** «Born in shift work / Entstanden im Schichtdienst» و جملهٔ «از کسی که خودش در آزمایشگاه شیفت کار می‌کند» حذف شد (کاربر: «سر کار فکر می‌کنند آنجا درستش کردیم، برایم بد می‌شود»). جای آن: «Für viele Branchen / For many industries»؛ lead و meta description: «für Betriebe mit Schichten und Einsätzen»؛ عدد محصولات ۶. در Landing: `origin1/2` خنثی («Gemacht für den Alltag …»).
+  - **Anmeldeseiten:** `LoginForm` بالای کارت لوگو (`/icons/icon-192.png`) + «Dienstigo» (prop `brand`، پیش‌فرض true) → در /login، ProductGate (Touren، Lager، Buchhaltung، Mitarbeiter-App …)، Profil، Konto. در /login لینک بالا حالا «← www.dienstigo.de».
+  - **Touren Wiederholen:** گزینهٔ تازهٔ «Jeden Tag» (= هر هفته، هر ۷ روز؛ `isDaily`)، بدون انتخاب روز؛ متن «Jeden Tag» در `ruleText/ruleSentence`.
+  - **Touren ↔ Buchhaltung:** دکمهٔ «Gulf Accounting →» بالای صفحهٔ Touren (کامپیوتر) و «Buchhaltung» در سطر بالای موبایل؛ در Buchhaltung دکمهٔ «← Touren» بالای صفحه. (لینک‌های منوی کناری از قبل بود.)
+  - **Kunden automatisch:** `useAccData.load()` هر بار مشتری‌های فعال Touren را که هنوز در `acc_contacts` نیستند خودکار می‌سازد و در مشتری‌های وصل‌شده Telefon/E-Mail/Adresse خالی را پر می‌کند (`d.tourenCust`). در فاکتور: گزینهٔ مشتری با «#شمارهٔ مشتری» و زیرش «Kd.-Nr. · تلفن · ایمیل · آدرس». (اگر مشتری وصل‌شده در Buchhaltung حذف شود، دوباره ساخته می‌شود.)
+  - **Scanner:** فرمت‌های بیشتر (Code 93، Codabar، PDF417، Aztec، GS1 DataBar، Micro QR – فقط آن‌هایی که `getSupportedFormats` دارد)؛ در ویدئو و عکس برش‌های ۹۰° چرخیده برای بارکدهای عمودی (مثل بطری‌های Roche)؛ ZXing-JS هم فرمت‌های تازه.
+  - شکل اپ موبایل در صفحهٔ محصول عوض نشد (کاربر: «پشیمان شدم»). «nicht fertig» در اپ کارمند: فقط پیشنهاد، هنوز ساخته نشده.
+- **Mitarbeiter-App: «Fertig» پایین‌تر (۰۴.۱۲ ۰۴:۱۶، درخواست صریح کاربر: «فرتیگ رو بیار پایین، خیلی احتمال داره دوباره روش بزنه») ✅ `components/EmployeeJobs.jsx`:** بعد از «Ich bin da» جای همان دکمه فقط نوشتهٔ «📍 Vor Ort seit HH:MM» (دکمه نیست) می‌آید؛ «✓ Fertig» ۳۴px پایین‌تر و ۳ ثانیه بعد از رسیدن قفل/کم‌رنگ (`lock`).
+- **پشتیبانی دادهٔ واقعی (۰۴.۱۲، با اجازهٔ کاربر):** در Me1 کار تکراری Customer 3 (`job_series 021dff1a…`) مکث ۰۳–۰۴.۱۲ داشت → مکث برداشته شد و کار ۰۴.۱۲ (Nr. 92، همان ۴ نفر) دستی ساخته شد.

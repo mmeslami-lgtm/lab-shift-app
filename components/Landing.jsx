@@ -44,7 +44,7 @@ const T = {
     whoH: "Für jede Organisation mit Schichten und Einsätzen",
     whoMore: "… und viele mehr.",
     who: [["Kliniken und Krankenhausstationen", " besetzen ihre Stationen rund um die Uhr mit Früh-, Spät- und Nachtdiensten, fair verteilt nach Vertragsstunden."], ["Arztpraxen und Labore", " planen Sprechstunden, Teilzeit und Minijobs sowie Dienste an Wochenenden und Feiertagen."], ["Hotels und Restaurants", " planen Rezeption, Küche und Service nach Öffnungszeiten und erfassen die Arbeitszeit am Eingang."], ["Mobile Dienste", " wie Reinigung, Pflege und Hausmeister planen Einsätze beim Kunden, mit Route, festen Teams und Ersatz bei Krankheit."], ["Firmen mit mehreren Filialen", " planen alle Standorte in einem Programm – jede Filiale mit eigenen Schichten und eigenem Team."], ["Kleine Betriebe", " legen eigene Schichten und Öffnungstage fest und behalten Urlaub und Zeitkonten im Blick."]],
-    origin1: "Entstanden im Schichtdienst, nicht im Konferenzraum.", origin2: "Dienstigo wurde von jemandem entwickelt, der selbst im Labor Schichten arbeitet. Jede Funktion löst ein Problem, das im Alltag wirklich vorkommt.",
+    origin1: "Gemacht für den Alltag, nicht für den Konferenzraum.", origin2: "Jede Funktion löst ein Problem, das im Schichtbetrieb wirklich vorkommt – vom Nachtdienst bis zur kurzfristigen Krankmeldung.",
     endAria: "Kontakt", endH: "Sehen Sie es sich an", endP1: "Registrieren Sie Ihre Firma und testen Sie Dienstigo 14 Tage kostenlos – oder wir zeigen es Ihnen in 20 Minuten. Schreiben Sie an ", endP2: ".",
   },
   en: {
@@ -72,7 +72,7 @@ const T = {
     whoH: "For every organization with shifts and field jobs",
     whoMore: "… and many more.",
     who: [["Clinics and hospital wards", " staff their wards around the clock with early, late, and night shifts, distributed fairly according to contract hours."], ["Medical practices and laboratories", " plan consultation hours, part-time staff, and mini-jobs, as well as weekend and public-holiday shifts."], ["Hotels and restaurants", " plan reception, kitchen, and service staff around opening hours and record working time at the entrance."], ["Mobile services", " such as cleaning, care, and facility services plan jobs at customers’ premises, with routes, fixed teams, and replacements in case of illness."], ["Companies with several branches", " plan all locations in one program – each branch with its own shifts and its own team."], ["Small businesses", " define their own shifts and opening days and keep track of leave and time accounts."]],
-    origin1: "Born on the shift floor, not in a meeting room.", origin2: "Dienstigo was developed by someone who works shifts in a laboratory. Every feature solves a problem that genuinely arises in day-to-day work.",
+    origin1: "Made for everyday work, not for the meeting room.", origin2: "Every feature solves a problem that genuinely arises in shift work – from night shifts to last-minute sick calls.",
     endAria: "Contact", endH: "See it for yourself", endP1: "Register your company and try Dienstigo free for 14 days – or let us show you in 20 minutes. Write to ", endP2: ".",
   },
 };

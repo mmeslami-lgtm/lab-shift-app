@@ -31,7 +31,8 @@ function greeting() {
 // Email + password sign-in. The session is picked up by whoever listens to supabase.auth.
 // phone (nur Mitarbeiter-App, 23.11.2026): darunter der Link „Mit Handynummer anmelden“ – das Formular bleibt sonst gleich.
 const MODE_KEY = "dg-login-mode";
-export default function LoginForm({ title, phone = false }) {
+export default function LoginForm({ title, phone = false, brand = true }) {
+  // 03.12.2026 (Wunsch): jede Anmeldeseite zeigt oben Logo und Namen „Dienstigo“
   useLang(); // neu zeichnen bei DE/EN
   if (!title) title = tx("Anmelden");
   const [mode, setModeState] = useState(() => { if (!phone) return "email"; try { return localStorage.getItem(MODE_KEY) === "phone" ? "phone" : "email"; } catch (e) { return "email"; } });
@@ -74,6 +75,12 @@ export default function LoginForm({ title, phone = false }) {
   return (
     <form onSubmit={signIn} style={{ background: "#fff", borderRadius: 18, padding: 16, marginBottom: 12 }}>
       <div style={{ textAlign: "center", padding: "6px 0 14px", marginBottom: 12, borderBottom: `1px solid ${LINE}` }}>
+        {brand && (
+          <a href="/" aria-label="Dienstigo" data-login-brand style={{ display: "inline-flex", alignItems: "center", gap: 9, textDecoration: "none", marginBottom: 12 }}>
+            <img src="/icons/icon-192.png" alt="" width="36" height="36" style={{ width: 36, height: 36, borderRadius: 10 }} />
+            <span style={{ fontSize: 24, fontWeight: 800, letterSpacing: -0.5, color: PRIMARY }}>Dienstigo</span>
+          </a>
+        )}
         <div style={{ fontSize: 22, fontWeight: 750, color: PRIMARY }}>{greeting()}</div>
         <div style={{ fontSize: 15, color: MUTED, marginTop: 4 }}>{tx("Herzlich willkommen!")}</div>
       </div>
