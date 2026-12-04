@@ -30,6 +30,7 @@ const MOBILE_CSS = `
 .ga-only-phone { display: none; }
 @media (max-width: 639px) {
   .ga-only-phone { display: flex; }
+  .ga-only-desk { display: none !important; }
   .ga-root { padding: 8px 10px calc(84px + env(safe-area-inset-bottom)) !important; }
   .ga-root .dg-side { display: none; }
   .ga-root .dg-shell { padding: 4px 0 0; gap: 0; }
@@ -92,11 +93,40 @@ function useAccData(org) {
     // Preisliste (SQL 79) und Leistungsarten sind freiwillig: fehlen sie, läuft der Rest weiter
     const bad = res.slice(0, 12).find((r) => r.error);
     if (bad) { setErr(errText(bad.error)); return; }
-    const [st, ct, docs, lines, pays, ex, prof, runs, slips, staff, loans, deds, prc, pkgs, cps, svcs] = res.map((r) => (r.error ? null : r.data));
+    let [st, ct, docs, lines, pays, ex, prof, runs, slips, staff, loans, deds, prc, pkgs, cps, svcs] = res.map((r) => (r.error ? null : r.data));
+    // 03.12.2026 (Wunsch): Kunden aus Touren kommen automatisch dazu – kein „Übernehmen“ mehr nötig.
+    // Neue Touren-Kunden werden angelegt; bei verbundenen Kunden werden leere Felder (Telefon, E-Mail, Adresse) ergänzt.
+    let tourenCust = {};
+    if ((org.products || []).includes("touren")) {
+      try {
+        const [c, a] = await Promise.all([
+          sb.from("customers").select("id, customer_no, kind, name, company, phone, email, active").eq("org_id", o).eq("active", true),
+          sb.from("customer_addresses").select("customer_id, address, active").eq("org_id", o).eq("active", true),
+        ]);
+        if (!c.error) {
+          const addr = {}; (a.data || []).forEach((x) => { if (!addr[x.customer_id] && x.address) addr[x.customer_id] = x.address; });
+          (c.data || []).forEach((x) => { tourenCust[x.id] = { no: x.customer_no, phone: x.phone, email: x.email, address: addr[x.id] || null }; });
+          const linked = {}; (ct || []).forEach((x) => { if (x.touren_customer_id) linked[x.touren_customer_id] = x; });
+          const nameOf = (x) => String((x.kind === "company" && x.company) || x.name || x.company || `#${x.customer_no}`).slice(0, 160);
+          const rows = (c.data || []).filter((x) => !linked[x.id]).map((x) => ({ org_id: o, kind: "customer", name: nameOf(x), phone: x.phone || null, email: x.email || null, address: addr[x.id] ? String(addr[x.id]).slice(0, 400) : null, country: (org.country || "AE").toUpperCase(), emirate: (st && st.emirate) || null, touren_customer_id: x.id, active: true, notes: x.kind === "company" && x.company && x.name ? `${tx("Ansprechpartner")}: ${x.name}`.slice(0, 1000) : null }));
+          let changed = false;
+          if (rows.length) { const r = await sb.from("acc_contacts").insert(rows); if (!r.error) changed = true; }
+          for (const x of c.data || []) {
+            const k = linked[x.id]; if (!k) continue;
+            const up = {};
+            if (!k.phone && x.phone) up.phone = x.phone;
+            if (!k.email && x.email) up.email = x.email;
+            if (!k.address && addr[x.id]) up.address = String(addr[x.id]).slice(0, 400);
+            if (Object.keys(up).length) { const r = await sb.from("acc_contacts").update(up).eq("id", k.id); if (!r.error) changed = true; }
+          }
+          if (changed) { const r = await q("acc_contacts").order("name"); if (!r.error) ct = r.data; }
+        }
+      } catch (e) { /* Touren nicht erreichbar → Buchhaltung läuft trotzdem */ }
+    }
     const linesByDoc = {}; (lines || []).forEach((l) => { (linesByDoc[l.doc_id] = linesByDoc[l.doc_id] || []).push(l); });
     setErr("");
-    setD({ settings: st || null, contacts: ct || [], docs: docs || [], linesByDoc, payments: pays || [], expenses: ex || [], profiles: prof || [], payruns: runs || [], payslips: slips || [], staff: staff || [], loans: loans || [], deductions: deds || [], rates: prc || [], packages: pkgs || [], custPrices: cps || [], services: svcs || [] });
-  }, [sb, o]);
+    setD({ tourenCust, settings: st || null, contacts: ct || [], docs: docs || [], linesByDoc, payments: pays || [], expenses: ex || [], profiles: prof || [], payruns: runs || [], payslips: slips || [], staff: staff || [], loans: loans || [], deductions: deds || [], rates: prc || [], packages: pkgs || [], custPrices: cps || [], services: svcs || [] });
+  }, [sb, o, org.products, org.country]);
   useEffect(() => { load(); }, [load]);
   return { d, err, load };
 }
@@ -177,7 +207,9 @@ export default function GulfAccounting() {
         <button type="button" className="rounded-lg p-2 text-slate-600" onClick={() => sb.auth.signOut()} aria-label={tx("Abmelden")}><LogOut size={18} /></button>
       </div>
       <PlannerShell sidebar={sidebar}>
-        <header className="dg-pagehead"><div><h1>{tx(h1)}</h1><p>{tx(sub)}</p></div></header>
+        <header className="dg-pagehead flex flex-wrap items-start justify-between gap-3"><div><h1>{tx(h1)}</h1><p>{tx(sub)}</p></div>
+          {(org.products || []).includes("touren") && <a href="/touren" className="ga-only-desk inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50" data-touren-link-head>← <MapPin size={16} aria-hidden="true" />{tx("Touren")}</a>}
+        </header>
         {!gulf && <div role="alert" className="mb-3 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800">{tx("Gulf Accounting ist nur für Firmen in den Golfstaaten gedacht. Das Land der Firma ist nicht als Golfstaat eingetragen.")}</div>}
         {err && <div role="alert" className="rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-800">{err}</div>}
         {!err && !ctx && <p className="text-sm text-slate-600">{tx("Lädt …")}</p>}
@@ -408,10 +440,11 @@ function DocEditor({ ctx, doc, onClose, onOpen }) {
             <div className="flex gap-2">
               <select className={inp} disabled={ro} value={f.contact_id || ""} onChange={(e) => { const c = ctx.contactById(e.target.value); setF((p) => ({ ...p, contact_id: e.target.value || null, place_emirate: (c && c.emirate) || p.place_emirate })); }} data-doc-contact>
                 <option value="">{tx("– wählen –")}</option>
-                {customers.map((c) => <option key={c.id} value={c.id}>{c.name}{c.trn ? ` · TRN ${c.trn}` : ""}</option>)}
+                {customers.map((c) => { const t = c.touren_customer_id && (ctx.d.tourenCust || {})[c.touren_customer_id]; return <option key={c.id} value={c.id}>{c.name}{t && t.no ? ` · #${t.no}` : ""}{c.trn ? ` · TRN ${c.trn}` : ""}</option>; })}
               </select>
               {draft && <button type="button" className={btnLight} onClick={() => setNewC(true)} title={tx("Neuer Kunde")}><Plus size={15} /></button>}
             </div>
+            {contact && (() => { const t = (contact.touren_customer_id && (ctx.d.tourenCust || {})[contact.touren_customer_id]) || {}; const bits = [t.no ? `${tx("Kd.-Nr.")} ${t.no}` : "", contact.phone || t.phone || "", contact.email || t.email || "", contact.address || t.address || ""].filter(Boolean); return bits.length ? <p className="mt-1 text-xs text-slate-600" data-doc-contact-info>{bits.join(" · ")}</p> : null; })()}
           </Field>
           <Field label={tx("Ort der Leistung (Emirat)")}>
             <select className={inp} disabled={ro} value={f.place_emirate || ""} onChange={(e) => set("place_emirate", e.target.value)}>

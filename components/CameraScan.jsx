@@ -10,7 +10,9 @@ import React, { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { tx } from "../lib/i18n";
 
-const FORMATS = ["data_matrix", "qr_code", "ean_13", "ean_8", "code_128", "upc_a", "upc_e", "code_39", "itf"];
+// 03.12.2026: mehr Formate (Codabar, Code 93, PDF417, Aztec, GS1 DataBar …) – nur die, die der Leser wirklich kann
+const FORMATS = ["data_matrix", "qr_code", "ean_13", "ean_8", "code_128", "upc_a", "upc_e", "code_39", "itf", "code_93", "codabar", "pdf417", "aztec", "databar", "databar_expanded", "databar_limited", "micro_qr_code"];
+const onlySupported = async (D) => { try { const have = D.getSupportedFormats ? await D.getSupportedFormats() : null; return have && have.length ? FORMATS.filter((f) => have.includes(f)) : FORMATS.slice(0, 9); } catch (e) { return FORMATS.slice(0, 9); } };
 
 // ZXing-C++ (WebAssembly). Wirft einen Fehler, wenn die .wasm-Datei nicht geladen werden kann → dann ZXing-JS.
 let wasmPromise = null;
@@ -18,30 +20,38 @@ async function makeWasm() {
   if (!wasmPromise) wasmPromise = (async () => {
     const m = await import("barcode-detector/ponyfill");
     m.prepareZXingModule({ overrides: { locateFile: (p, prefix) => (p.endsWith(".wasm") ? "/zxing/" + p : prefix + p) } });
-    const det = new m.BarcodeDetector({ formats: FORMATS });
+    let det;
+    try { det = new m.BarcodeDetector({ formats: await onlySupported(m.BarcodeDetector) }); } catch (e) { det = new m.BarcodeDetector({ formats: FORMATS.slice(0, 9) }); }
     const probe = document.createElement("canvas"); probe.width = 16; probe.height = 16;
     await det.detect(probe); // lädt das Modul; Fehler hier = Datei fehlt / Browser kann kein wasm
     const canvas = document.createElement("canvas");
     const c2d = canvas.getContext("2d", { willReadFrequently: true });
     const first = (r) => (r && r[0] && r[0].rawValue) || null;
     // Ausschnitt (vergrößert) als Canvas – winzige DataMatrix bekommen so mehr Pixel je Modul
-    const crop = async (el, ew, eh, part, max, cx = 0.5, cy = 0.5) => {
+    // rot = true: um 90° gedreht – für senkrecht aufgeklebte Strichcodes (z. B. Roche-Flaschen)
+    const crop = async (el, ew, eh, part, max, cx = 0.5, cy = 0.5, rot = false) => {
       const cw = Math.round(ew * part), ch = Math.round(eh * part);
       const sx = Math.max(0, Math.min(ew - cw, Math.round(ew * cx - cw / 2))), sy = Math.max(0, Math.min(eh - ch, Math.round(eh * cy - ch / 2)));
       const scale = Math.min(2.5, max / Math.max(cw, ch));
-      canvas.width = Math.max(1, Math.round(cw * scale)); canvas.height = Math.max(1, Math.round(ch * scale));
+      const w = Math.max(1, Math.round(cw * scale)), h = Math.max(1, Math.round(ch * scale));
+      canvas.width = rot ? h : w; canvas.height = rot ? w : h;
       c2d.imageSmoothingEnabled = scale <= 1;
-      c2d.drawImage(el, sx, sy, cw, ch, 0, 0, canvas.width, canvas.height);
+      c2d.setTransform(1, 0, 0, 1, 0, 0);
+      if (rot) { c2d.translate(h, 0); c2d.rotate(Math.PI / 2); }
+      c2d.drawImage(el, sx, sy, cw, ch, 0, 0, w, h);
+      c2d.setTransform(1, 0, 0, 1, 0, 0);
       return first(await det.detect(canvas));
     };
     let n = 0;
-    // Video reihum: ganzes Bild, Mitte 50 % vergrößert, Mitte 30 % vergrößert
+    // Video reihum: ganzes Bild, Mitte 50 % vergrößert, Mitte 30 % vergrößert, Mitte 50 % gedreht, Mitte 30 % gedreht
     const fromVideo = async (video) => {
       const vw = video.videoWidth, vh = video.videoHeight;
       if (!vw || !vh) return null;
-      const k = n++ % 3;
+      const k = n++ % 5;
       if (k === 0) return first(await det.detect(video));
-      return k === 1 ? crop(video, vw, vh, 0.5, 1400) : crop(video, vw, vh, 0.3, 1000);
+      if (k === 1) return crop(video, vw, vh, 0.5, 1400);
+      if (k === 2) return crop(video, vw, vh, 0.3, 1000);
+      return k === 3 ? crop(video, vw, vh, 0.5, 1400, 0.5, 0.5, true) : crop(video, vw, vh, 0.3, 1000, 0.5, 0.5, true);
     };
     const fromImage = async (img) => {
       const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
@@ -49,6 +59,7 @@ async function makeWasm() {
       const tries = [[0.6, 2000, 0.5, 0.5], [0.35, 1600, 0.5, 0.5]];
       for (const y of [0.25, 0.5, 0.75]) for (const x of [0.25, 0.5, 0.75]) tries.push([0.4, 1600, x, y]);
       for (const [part, max, x, y] of tries) { const t = await crop(img, iw, ih, part, max, x, y); if (t) return t; }
+      for (const [part, max, x, y] of tries) { const t = await crop(img, iw, ih, part, max, x, y, true); if (t) return t; }
       return null;
     };
     return { fromVideo, fromImage };
@@ -62,7 +73,7 @@ async function makeZxing() {
   // 1. eigener DataMatrix-Leser (schnell, für GS1-Packungen), 2. alle anderen Formate (EAN, QR, Code 128 …)
   const dm = ZX.DataMatrixReader ? new ZX.DataMatrixReader() : null;
   const hints = new Map();
-  hints.set(ZX.DecodeHintType.POSSIBLE_FORMATS, [F.QR_CODE, F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128, F.CODE_39, F.ITF, ...(dm ? [] : [F.DATA_MATRIX])].filter((x) => x !== undefined));
+  hints.set(ZX.DecodeHintType.POSSIBLE_FORMATS, [F.QR_CODE, F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128, F.CODE_39, F.ITF, F.CODE_93, F.CODABAR, F.PDF_417, F.AZTEC, F.RSS_14, F.RSS_EXPANDED, ...(dm ? [] : [F.DATA_MATRIX])].filter((x) => x !== undefined));
   hints.set(ZX.DecodeHintType.TRY_HARDER, true);
   const multi = new ZX.MultiFormatReader();
   multi.setHints(hints);
@@ -206,7 +217,7 @@ export default function CameraScan({ onCode, onClose }) {
         if ("BarcodeDetector" in window) {
           try {
             const want = FORMATS;
-            const have = window.BarcodeDetector.getSupportedFormats ? await window.BarcodeDetector.getSupportedFormats() : want;
+            const have = window.BarcodeDetector.getSupportedFormats ? await window.BarcodeDetector.getSupportedFormats() : want.slice(0, 9);
             if (have.includes("data_matrix")) detector = new window.BarcodeDetector({ formats: want.filter((f) => have.includes(f)) });
           } catch (e) { detector = null; }
         }

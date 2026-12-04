@@ -52,6 +52,7 @@ const MOBILE_CSS = `
 .tv-only-phone { display: none; }
 @media (max-width: 639px) {
   .tv-only-phone { display: flex; }
+  .tv-only-desk { display: none !important; }
   .tv-root { padding: 8px 10px calc(84px + env(safe-area-inset-bottom)) !important; }
   .tv-root .dg-side { display: none; }
   .tv-root .dg-shell { padding: 4px 0 0; gap: 0; }
@@ -186,10 +187,11 @@ const seriesNext = (s, from, n = 1) => { const out = []; let d = from < s.start_
 const seriesLast = (s, upto) => { let d = upto; for (let i = 0; i < 120; i += 1, d = addDays(d, -1)) if (seriesHit({ ...s, end_date: null }, d)) return d; return upto; };
 const dayList = (s, long) => [...(s.weekdays || [])].sort((a, b) => a - b).map((n) => (long ? wdLong(n % 7) : wdShort(n % 7)));
 const andList = (l) => (l.length > 1 ? `${l.slice(0, -1).join(", ")} ${tx("und")} ${l[l.length - 1]}` : l.join(""));
-const ruleText = (s) => `${s.freq === "month" ? tx("Jeden Monat am {0}.", Number(s.start_date.slice(8))) : tx(s.every > 1 ? "Alle 2 Wochen: {0}" : "Jede Woche: {0}", dayList(s).join(", "))} · ${hhmm(s.start_time)}–${endOf(s.start_time, s.duration_min)}`;
-const ruleSentence = (s) => (s.freq === "month" ? tx("jeden Monat am {0}.", Number(s.start_date.slice(8))) : tx(s.every > 1 ? "alle 2 Wochen am {0}" : "jeden {0}", andList(dayList(s, true))));
-const repOf = (s) => ({ mode: !s ? "none" : s.freq === "month" ? "month" : s.every > 1 ? "week2" : "week", days: s ? [...(s.weekdays || [])] : [], untilOn: !!(s && s.end_date), until: (s && s.end_date) || "", same: s ? !!s.same_team : true });
-const repRule = (r) => ({ freq: r.mode === "month" ? "month" : "week", every: r.mode === "week2" ? 2 : 1, weekdays: r.mode === "month" ? [] : [...r.days].sort((a, b) => a - b) });
+const isDaily = (s) => s && s.freq === "week" && (s.every || 1) === 1 && (s.weekdays || []).length === 7; // 03.12.2026: „Jeden Tag“
+const ruleText = (s) => `${s.freq === "month" ? tx("Jeden Monat am {0}.", Number(s.start_date.slice(8))) : isDaily(s) ? tx("Jeden Tag") : tx(s.every > 1 ? "Alle 2 Wochen: {0}" : "Jede Woche: {0}", dayList(s).join(", "))} · ${hhmm(s.start_time)}–${endOf(s.start_time, s.duration_min)}`;
+const ruleSentence = (s) => (s.freq === "month" ? tx("jeden Monat am {0}.", Number(s.start_date.slice(8))) : isDaily(s) ? tx("jeden Tag") : tx(s.every > 1 ? "alle 2 Wochen am {0}" : "jeden {0}", andList(dayList(s, true))));
+const repOf = (s) => ({ mode: !s ? "none" : s.freq === "month" ? "month" : isDaily(s) ? "day" : s.every > 1 ? "week2" : "week", days: s ? [...(s.weekdays || [])] : [], untilOn: !!(s && s.end_date), until: (s && s.end_date) || "", same: s ? !!s.same_team : true });
+const repRule = (r) => ({ freq: r.mode === "month" ? "month" : "week", every: r.mode === "week2" ? 2 : 1, weekdays: r.mode === "month" ? [] : r.mode === "day" ? [1, 2, 3, 4, 5, 6, 7] : [...r.days].sort((a, b) => a - b) });
 const dayLbl = (iso) => `${wdShort(dateOf(iso).getDay())} ${dm(dateOf(iso))}`;
 
 function errText(e) {
@@ -802,7 +804,7 @@ function JobDialog({ org, data, job, preset, onClose, onSaved, onAssign }) {
 // ---------- D3c-2: regelmäßige Aufträge ----------
 function RepeatFields({ value: r, onChange, date, anchor, noNone, noEnd, noTeam }) {
   const set = (k, v) => onChange({ ...r, [k]: v });
-  const modes = [["none", "Nein"], ["week", "Jede Woche"], ["week2", "Alle 2 Wochen"], ["month", "Jeden Monat"]].filter(([k]) => !(noNone && k === "none"));
+  const modes = [["none", "Nein"], ["day", "Jeden Tag"], ["week", "Jede Woche"], ["week2", "Alle 2 Wochen"], ["month", "Jeden Monat"]].filter(([k]) => !(noNone && k === "none"));
   const s = r.mode === "none" || !date ? null : { ...repRule(r), start_date: anchor || date, end_date: r.untilOn && r.until ? r.until : null };
   const next = s && (s.freq === "month" || s.weekdays.length) ? seriesNext(s, date, 4) : [];
   return (
@@ -813,7 +815,8 @@ function RepeatFields({ value: r, onChange, date, anchor, noNone, noEnd, noTeam 
       </div>
       {r.mode !== "none" && (
         <div>
-          {r.mode !== "month" && (
+          {r.mode === "day" && <p className="mt-2 text-xs text-slate-600">{tx("Jeden Tag, auch am Wochenende. Nur werktags? Dann „Jede Woche“ wählen und Mo–Fr antippen.")}</p>}
+          {r.mode !== "month" && r.mode !== "day" && (
             <div className="mt-3"><div className={lbl}>{tx("An welchen Tagen?")}</div>
               <div className="flex flex-wrap gap-1.5">{WD_ISO.map((n) => { const on = r.days.includes(n); return <button key={n} type="button" aria-pressed={on} onClick={() => set("days", on ? r.days.filter((x) => x !== n) : [...r.days, n])} className={`h-9 min-w-[42px] rounded-full px-2 text-sm ${on ? "bg-teal-600 text-white" : "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"}`}>{wdShort(n % 7)}</button>; })}</div>
             </div>
@@ -3104,9 +3107,13 @@ export default function TourenView() {
       <div className="tv-only-phone mb-1 flex items-center gap-2 px-1 pt-1">
         <span className="dg-mark" aria-hidden="true"><MapPin size={16} strokeWidth={2} /></span>
         <span className="min-w-0 flex-1 truncate text-sm text-slate-600"><b className="text-slate-800">Dienstigo</b> · {org.orgName} · {tx(ROLE_LABEL[org.role] || org.role)}</span>
+        {hasAccounting(org) && <a href="/buchhaltung" className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-700" data-acc-link-top><Receipt size={14} aria-hidden="true" />{tx("Buchhaltung")}</a>}
       </div>
       <PlannerShell sidebar={sidebar}>
-        <header className="dg-pagehead"><div><h1>{tx(h1)}</h1><p>{tx(sub)}</p></div></header>
+        {/* 03.12.2026 (Wunsch): Inhaber und Büro wechseln direkt zwischen Touren und Buchhaltung */}
+        <header className="dg-pagehead flex flex-wrap items-start justify-between gap-3"><div><h1>{tx(h1)}</h1><p>{tx(sub)}</p></div>
+          {hasAccounting(org) && <a href="/buchhaltung" className="tv-only-desk inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 shadow-sm hover:bg-slate-50" data-acc-link-head><Receipt size={16} aria-hidden="true" />Gulf Accounting →</a>}
+        </header>
         {loadErr && <div role="alert" className="rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-800">{loadErr}</div>}
         {!loadErr && !loaded && <p className="text-sm text-slate-500">{tx("Lädt …")}</p>}
         {!loadErr && loaded && tab === "jobs" && <ConflictBox items={upcoming} onReplace={replace} onReplaceAll={(g) => setBulkRep(g)} busy={repBusy} attention={attention} onOpenJob={(id) => openJobById(id)} onPlan={(id) => openJobById(id, true)} onMove={(c) => setMoveDlg({ jobId: c.job_id, absentId: c.staff_id })} />}
