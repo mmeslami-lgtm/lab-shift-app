@@ -36,6 +36,7 @@ export default function WeekBoard({ days, year, monthIdx, rows, cell, nameOf, ab
   const todayNum = now.getFullYear() === year && now.getMonth() === monthIdx ? now.getDate() : null;
   const startWeek = () => { const i = todayNum ? weeks.findIndex((w) => w.list.some((x) => x.d.day === todayNum)) : 0; return i < 0 ? 0 : i; };
   const [wi, setWi] = useState(startWeek);
+  const [openDay, setOpenDay] = useState(null); // 05.12.2026 (Wunsch): „Verfügbar“ pro Tag zugeklappt – nur der gewählte Tag geht auf
   useEffect(() => { setWi(startWeek()); }, [year, monthIdx]); // eslint-disable-line react-hooks/exhaustive-deps
   const w = weeks[Math.min(wi, weeks.length - 1)];
   if (!w) return null;
@@ -134,11 +135,15 @@ export default function WeekBoard({ days, year, monthIdx, rows, cell, nameOf, ab
                   const a = available(di) || [];
                   return (
                     <td key={d.day} className="border-r border-t-2 border-slate-200 border-t-emerald-300 bg-emerald-50/40 px-1.5 py-1.5 align-top last:border-r-0">
-                      {!a.length ? <span className="text-[10px] text-slate-400">{tx("niemand")}</span> : (
-                        <div className="space-y-1">
+                      {!a.length ? <span className="text-[10px] text-slate-400">{tx("niemand")}</span> : (<>
+                        <button type="button" data-week-free-toggle aria-expanded={openDay === d.day} onClick={() => setOpenDay(openDay === d.day ? null : d.day)}
+                          className={`flex w-full items-center justify-between gap-1 rounded-md border px-1.5 py-0.5 text-[11px] font-semibold ${openDay === d.day ? "border-emerald-500 bg-emerald-600 text-white" : "border-emerald-300 bg-white text-emerald-800 hover:bg-emerald-50"}`}>
+                          <span>✓ {a.length}</span><span aria-hidden="true">{openDay === d.day ? "▴" : "▾"}</span>
+                        </button>
+                        {openDay === d.day && <div className="mt-1 space-y-1">
                           {a.map((p) => <span key={p.id} className="block w-full rounded-md border border-emerald-300 bg-white px-1.5 py-0.5 text-[11px] font-semibold leading-tight text-emerald-800" title={p.note ? tx("Stunden diesen Monat: {0}", p.note) : ""}><span className="block truncate">{p.name}</span>{p.note && <span className="block text-[9.5px] font-normal text-emerald-600">{p.note}</span>}</span>)}
-                        </div>
-                      )}
+                        </div>}
+                      </>)}
                     </td>
                   );
                 })}
