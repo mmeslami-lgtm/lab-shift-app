@@ -17,6 +17,10 @@ import { mapsHref } from "../lib/maps";
 const INK = "#1B2230", MUTED = "#6B7385", PRIMARY = "#243B6B";
 const COLORS = ["#2F80ED", "#16A34A", "#D97706", "#9333EA", "#DB2777", "#0891B2", "#65A30D", "#DC2626"];
 const pad = (n) => String(n).padStart(2, "0");
+// 05.12.2026: gewählte Uhrzeit (HH:MM, heute) → ISO-Zeitpunkt für job_checkin / job_finish (p_at)
+const atToday = (hhmm) => { const [h, m] = String(hhmm || "").split(":").map(Number); const d = new Date(); d.setHours(h || 0, m || 0, 0, 0); return d.toISOString(); };
+// 05.12.2026: Uhrzeit an einem bestimmten Einsatztag (für „nicht bestätigt“ – auch gestern/vorgestern)
+const atDay = (date, hhmm) => new Date(`${date}T${hhmm || "00:00"}:00`).toISOString();
 const isoToday = (add = 0) => { const d = new Date(); d.setDate(d.getDate() + add); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 const toMin = (t) => { const [h, m] = String(t || "0:0").split(":"); return (+h || 0) * 60 + (+m || 0); };
 const endOf = (start, dur) => { const e = (toMin(start) + (dur || 0)) % 1440; return `${pad(Math.floor(e / 60))}:${pad(e % 60)}`; };
@@ -46,6 +50,9 @@ export default function EmployeeJobs({ org }) {
   const [act, setAct] = useState(false); // Knopf gedrückt (warten auf Server)
   const [sheet, setSheet] = useState(null); // { job, step: "choose" | "rest", reason, rest }
   const [thanks, setThanks] = useState("");
+  const [arrEdit, setArrEdit] = useState(null); // 05.12.2026: „Schon früher angekommen?“ → { at: "HH:MM" }
+  const [unconf, setUnconf] = useState(null); // 05.12.2026: Einsätze ohne „Ich bin da“/„Fertig“, Zeit vorbei (my_unconfirmed)
+  const [rep, setRep] = useState(null); // { job, mode: "yes" | "no", from, to, outcome, rest, note }
   const [lock, setLock] = useState(false); // 04.12.2026: kurz nach „Ich bin da“ ist „Fertig“ gesperrt (kein Doppeltipp)
   const load = useCallback(async (manual = false) => {
     setErr(null); setBusy(true); setFresh(false);
@@ -55,6 +62,8 @@ export default function EmployeeJobs({ org }) {
     // nächster Einsatz nach morgen – nur Datum/Uhrzeit; bei Fehler einfach nichts zeigen
     const n = await org.supabase.rpc("my_next_job", { p_org: org.orgId });
     setNext(!n.error ? n.data || null : null);
+    const u = await org.supabase.rpc("my_unconfirmed", { p_org: org.orgId });
+    setUnconf(!u.error ? u.data || [] : null);
     setBusy(false); if (manual === true) { setFresh(true); setTimeout(() => setFresh(false), 2500); }
   }, [org]);
   useEffect(() => { load(); }, [load]);
@@ -67,13 +76,17 @@ export default function EmployeeJobs({ org }) {
   const tsMin = (ts) => { const d = new Date(ts); return d.getHours() * 60 + d.getMinutes(); };
   const tsHm = (ts) => { const d = new Date(ts); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
   const hm = (m) => { m = Math.max(0, Math.round(m)); return `${Math.floor(m / 60)}:${pad(m % 60)}`; };
-  // erledigt = „Fertig“ gedrückt, oder (ohne „Ich bin da“) die Zeit ist vorbei
-  const isDone = (j) => !!j.finished_at || (j.work_date === today && !j.arrived_at && toMin(j.start_time) + (j.duration_min || 0) <= nowMin);
-  const isNow = (j) => j.work_date === today && !isDone(j) && (!!j.arrived_at || toMin(j.start_time) <= nowMin);
+  // erledigt = „Fertig“ gedrückt. 05.12.2026 (Wunsch): ohne „Ich bin da“ und Zeit vorbei ist der Einsatz NICHT erledigt,
+  // sondern „nicht bestätigt“ – vielleicht war die Person gar nicht da. Mitarbeiter, Büro und Inhaber sehen einen Hinweis.
+  const isDone = (j) => !!j.finished_at;
+  const isUnconf = (j) => j.work_date === today && !j.arrived_at && !j.finished_at && toMin(j.start_time) + (j.duration_min || 0) <= nowMin;
+  const unconfIds = new Set((unconf || []).map((u) => u.id));
+  const isNow = (j) => j.work_date === today && !isDone(j) && !isUnconf(j) && (!!j.arrived_at || toMin(j.start_time) <= nowMin);
   const endMin = (j) => toMin(j.start_time) + (j.duration_min || 0);
-  async function checkin(j) {
+  async function checkin(j, at) {
     setAct(true); setErr(null);
-    const r = await org.supabase.rpc("job_checkin", { p_job: j.id });
+    const r = await org.supabase.rpc("job_checkin", at ? { p_job: j.id, p_at: atToday(at) } : { p_job: j.id });
+    setArrEdit(null);
     setAct(false);
     if (r.error) { setErr(r.error.message); return; }
     setLock(true); setTimeout(() => setLock(false), 3000);
@@ -81,15 +94,42 @@ export default function EmployeeJobs({ org }) {
   }
   async function finish(outcome) {
     const j = sheet.job; setAct(true); setErr(null);
-    const r = await org.supabase.rpc("job_finish", { p_job: j.id, p_outcome: outcome, p_remaining_min: outcome === "partial" ? sheet.rest : null, p_reason: sheet.reason || null });
+    if (sheet.at) {
+      const m = toMin(sheet.at);
+      if (m > nowMin) { setAct(false); setErr(tx("Die Uhrzeit liegt in der Zukunft.")); return; }
+      if (j.arrived_at && m < tsMin(j.arrived_at)) { setAct(false); setErr(tx("Fertig kann nicht vor der Ankunft sein.")); return; }
+    }
+    const args = { p_job: j.id, p_outcome: outcome, p_remaining_min: outcome === "partial" ? sheet.rest : null, p_reason: sheet.reason || null };
+    if (sheet.at) args.p_at = atToday(sheet.at);
+    const r = await org.supabase.rpc("job_finish", args);
     setAct(false);
     if (r.error) { setErr(r.error.message); return; }
     setSheet(null); setThanks(outcome === "partial" ? tx("Gespeichert – das Büro plant den Rest mit dem Kunden.") : tx("Danke! Einsatz erledigt ✓"));
     setTimeout(() => setThanks(""), 4000);
     await load();
   }
-  // Hero: laufender oder nächster Einsatz (heute, sonst morgen)
-  const hero = listToday.find((j) => !isDone(j)) || listTomorrow[0] || null;
+  async function report() {
+    const j = rep.job; setAct(true); setErr(null);
+    const args = { p_job: j.id, p_absent: rep.mode === "no", p_arrived: null, p_finished: null, p_outcome: "done", p_remaining_min: null, p_note: rep.note || null };
+    if (rep.mode === "yes") {
+      if (!rep.from || !rep.to) { setAct(false); setErr(tx("Bitte Ankunft und Ende angeben.")); return; }
+      if (toMin(rep.to) <= toMin(rep.from)) { setAct(false); setErr(tx("Fertig kann nicht vor der Ankunft sein.")); return; }
+      if (j.work_date === today && toMin(rep.to) > nowMin) { setAct(false); setErr(tx("Die Uhrzeit liegt in der Zukunft.")); return; }
+      Object.assign(args, { p_arrived: atDay(j.work_date, rep.from), p_finished: atDay(j.work_date, rep.to), p_outcome: rep.outcome, p_remaining_min: rep.outcome === "partial" ? rep.rest : null });
+    }
+    const r = await org.supabase.rpc("job_report", args);
+    setAct(false);
+    if (r.error) { setErr(r.error.message); return; }
+    setRep(null); setThanks(rep.mode === "no" ? tx("Gemeldet – das Büro kümmert sich darum.") : tx("Danke! Zeiten gespeichert ✓"));
+    setTimeout(() => setThanks(""), 4000);
+    await load();
+  }
+  const openRep = (u, mode) => {
+    const nowHm = `${pad(Math.floor(nowMin / 60))}:${pad(nowMin % 60)}`; const end = endOf(u.start_time, u.duration_min);
+    setErr(null); setRep({ job: u, mode, from: u.start_time, to: u.work_date === today && end > nowHm ? nowHm : end, outcome: "done", rest: 60, note: "" });
+  };
+  // Hero: laufender oder nächster Einsatz (heute, sonst morgen) – nicht bestätigte Einsätze stehen oben im gelben Hinweis
+  const hero = listToday.find((j) => !isDone(j) && !isUnconf(j)) || listTomorrow[0] || null;
   const countdown = (j) => {
     if (j.arrived_at && j.work_date === today) {
       const left = endMin(j) - nowMin;
@@ -113,6 +153,24 @@ export default function EmployeeJobs({ org }) {
       </div>
       {err && <div role="alert" style={{ background: "#FDECEC", color: "#8F1B1B", borderRadius: 12, padding: "10px 12px", fontSize: 14, marginBottom: 10 }}>{err}</div>}
       {rows === null && <div style={{ fontSize: 14, color: MUTED }}>{tx("Lädt …")}</div>}
+
+      {/* 05.12.2026: nicht bestätigte Einsätze (letzte 3 Tage) – „Warst du da?“ */}
+      {unconf && unconf.length > 0 && (
+        <div role="alert" data-unconfirmed style={{ background: "#FEF3C7", border: "1.5px solid #F59E0B", borderRadius: 18, padding: "12px 14px", marginBottom: 14, color: "#78350F" }}>
+          <div style={{ fontSize: 16, fontWeight: 750 }}>⚠ {unconf.length > 1 ? tx("{0} Einsätze nicht bestätigt", unconf.length) : tx("Einsatz nicht bestätigt")}</div>
+          <div style={{ fontSize: 13, marginTop: 2 }}>{tx("Du hast weder „Ich bin da“ noch „Fertig“ gedrückt. Warst du da? Das Büro sieht diesen Hinweis auch.")}</div>
+          {unconf.map((u) => (
+            <div key={u.id} style={{ background: "#fff", borderRadius: 14, padding: "10px 12px", marginTop: 10, color: INK }}>
+              <div style={{ fontSize: 13, color: MUTED }}>{u.work_date === today ? tx("Heute") : `${wdShort(new Date(u.work_date + "T12:00:00").getDay())} ${dm(new Date(u.work_date + "T12:00:00"))}`} · <span className="tn">{u.start_time} – {endOf(u.start_time, u.duration_min)}</span></div>
+              <div style={{ fontSize: 16, fontWeight: 700 }}>{u.customer}</div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 8 }}>
+                <button type="button" onClick={() => openRep(u, "yes")} style={{ border: 0, minHeight: 44, borderRadius: 12, background: "#22C55E", color: "#fff", fontSize: 14, fontWeight: 750, cursor: "pointer" }}>{tx("Ja – Zeiten eintragen")}</button>
+                <button type="button" onClick={() => openRep(u, "no")} style={{ border: "1.5px solid #CBD5E1", minHeight: 44, borderRadius: 12, background: "#fff", color: INK, fontSize: 14, fontWeight: 650, cursor: "pointer" }}>{tx("Nein, war nicht da")}</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Große Karte: nächster Einsatz – oder freie Tage */}
       {rows !== null && (hero ? (
@@ -146,11 +204,29 @@ export default function EmployeeJobs({ org }) {
               )}
             </div>
           )}
+          {hero.work_date === today && !hero.arrived_at && (
+            // 05.12.2026 (Wunsch): „Ich bin da“ vergessen → Ankunftszeit nachtragen (das Büro sieht „korrigiert“)
+            arrEdit ? (
+              <div style={{ marginTop: 10, background: "rgba(255,255,255,.12)", borderRadius: 14, padding: "10px 12px" }} data-arrive-edit>
+                <label style={{ fontSize: 14, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>{tx("Angekommen um")}
+                  <input type="time" value={arrEdit.at} max={`${pad(Math.floor(nowMin / 60))}:${pad(nowMin % 60)}`} onChange={(e) => setArrEdit({ at: e.target.value })} style={{ fontSize: 16, borderRadius: 10, border: 0, padding: "6px 8px", color: INK }} />
+                </label>
+                <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
+                  <button type="button" disabled={act || !arrEdit.at || toMin(arrEdit.at) > nowMin} onClick={() => checkin(hero, arrEdit.at)} style={{ flex: 1, border: 0, minHeight: 42, borderRadius: 12, background: "#fff", color: PRIMARY, fontSize: 15, fontWeight: 750, cursor: "pointer" }}>{tx("Ich bin seit {0} da", arrEdit.at || "–")}</button>
+                  <button type="button" onClick={() => setArrEdit(null)} style={{ border: 0, minHeight: 42, borderRadius: 12, background: "transparent", color: "#fff", fontSize: 14, cursor: "pointer", padding: "0 10px" }}>{tx("Abbrechen")}</button>
+                </div>
+                {arrEdit.at && toMin(arrEdit.at) > nowMin && <div style={{ fontSize: 13, marginTop: 6, color: "#FECACA" }}>{tx("Die Uhrzeit liegt in der Zukunft.")}</div>}
+              </div>
+            ) : (
+              <button type="button" onClick={() => setArrEdit({ at: hero.start_time.slice(0, 5) <= `${pad(Math.floor(nowMin / 60))}:${pad(nowMin % 60)}` ? hero.start_time.slice(0, 5) : `${pad(Math.floor(nowMin / 60))}:${pad(nowMin % 60)}` })}
+                style={{ marginTop: 8, border: 0, background: "none", color: "rgba(255,255,255,.85)", fontSize: 13, textDecoration: "underline", cursor: "pointer", padding: 0 }} data-arrive-earlier>{tx("„Ich bin da“ vergessen? Uhrzeit nachtragen")}</button>
+            )
+          )}
         </div>
       ) : (
         <div style={{ background: "linear-gradient(135deg, #E6F4EA 0%, #F3FAF5 100%)", borderRadius: 22, padding: "20px 18px", marginBottom: 16, color: "#14532D", textAlign: "center" }}>
           <div aria-hidden="true" style={{ fontSize: 40, lineHeight: 1 }}>🌴</div>
-          <div style={{ fontSize: 18, fontWeight: 700, marginTop: 8 }}>{listToday.length ? tx("Für heute alles erledigt – danke!") : tx("Heute und morgen frei")}</div>
+          <div style={{ fontSize: 18, fontWeight: 700, marginTop: 8 }}>{listToday.length ? (listToday.some(isUnconf) ? tx("Heute keine weiteren Einsätze") : tx("Für heute alles erledigt – danke!")) : tx("Heute und morgen frei")}</div>
           <div style={{ fontSize: 14, marginTop: 4, opacity: 0.85 }}>
             {next ? tx("Nächster Einsatz: {0} · {1}", `${wdShort(new Date(next.work_date + "T12:00:00").getDay())} ${dm(new Date(next.work_date + "T12:00:00"))}`, next.start_time)
               : next === null ? tx("Noch nichts geplant – erhol dich gut!") : ""}
@@ -181,7 +257,9 @@ export default function EmployeeJobs({ org }) {
                   {!j.arrived_at && isNow(j) && <span style={{ fontSize: 12, fontWeight: 700, color: "#15803D", background: "#DCFCE7", borderRadius: 999, padding: "3px 9px" }}>● {tx("jetzt")}</span>}
                   {j.finished_at && j.outcome === "partial" && <span style={{ fontSize: 12, fontWeight: 700, color: "#6B21A8", background: "#F3E8FF", borderRadius: 999, padding: "3px 9px" }}>⏸ {tx("nicht fertig")}</span>}
                   {j.finished_at && j.outcome !== "partial" && <span style={{ fontSize: 12, fontWeight: 700, color: "#15803D" }}>✓ {tx("fertig {0}", tsHm(j.finished_at))}</span>}
-                  {done && !j.finished_at && <span style={{ fontSize: 12, fontWeight: 700, color: MUTED }}>✓ {tx("vorbei")}</span>}
+                  {isUnconf(j) && (unconf && !unconfIds.has(j.id)
+                    ? <span style={{ fontSize: 12, fontWeight: 700, color: "#9F1239", background: "#FFE4E6", borderRadius: 999, padding: "3px 9px" }}>✗ {tx("abwesend gemeldet")}</span>
+                    : <span style={{ fontSize: 12, fontWeight: 700, color: "#92400E", background: "#FEF3C7", borderRadius: 999, padding: "3px 9px" }}>⚠ {tx("nicht bestätigt")}</span>)}
                   {hero && hero.id === j.id && !isNow(j) && <span style={{ fontSize: 12, fontWeight: 700, color: PRIMARY, background: "#E9EEF8", borderRadius: 999, padding: "3px 9px" }}>{tx("als Nächstes")}</span>}
                 </div>
                 <div style={{ fontSize: 17, fontWeight: 700, marginTop: 8 }}>{j.customer}</div>
@@ -198,7 +276,7 @@ export default function EmployeeJobs({ org }) {
                   </div>
                 )}
                 {/* nur EIN Route-Knopf je Einsatz: für den nächsten Einsatz steht er oben in der großen Karte */}
-                {href && !done && !(hero && hero.id === j.id) && (
+                {href && !done && !isUnconf(j) && !(hero && hero.id === j.id) && (
                   <a href={href} target="_blank" rel="noopener noreferrer" style={{ marginTop: 12, display: "flex", alignItems: "center", justifyContent: "center", gap: 6, minHeight: 44, borderRadius: 12, border: `1.5px solid ${PRIMARY}`, color: PRIMARY, fontSize: 15, fontWeight: 650, textDecoration: "none" }}>
                     <MapPin size={17} />{tx("Route")}
                   </a>
@@ -210,8 +288,57 @@ export default function EmployeeJobs({ org }) {
         </>
       )}
       {thanks && <div role="status" style={{ position: "fixed", left: 16, right: 16, bottom: 96, zIndex: 60, background: "#14532D", color: "#fff", borderRadius: 14, padding: "12px 14px", fontSize: 15, fontWeight: 650, textAlign: "center", boxShadow: "0 6px 20px rgba(0,0,0,.2)" }}>{thanks}</div>}
+      {rep && (() => {
+        const j = rep.job; const yes = rep.mode === "yes";
+        const chip = (on) => ({ border: `1.5px solid ${on ? PRIMARY : "#CBD5E1"}`, background: on ? PRIMARY : "#fff", color: on ? "#fff" : INK, borderRadius: 999, padding: "8px 13px", fontSize: 14, margin: "6px 6px 0 0", cursor: "pointer" });
+        const inp = { fontSize: 16, borderRadius: 10, border: "1.5px solid #CBD5E1", padding: "6px 8px", width: "100%", boxSizing: "border-box" };
+        const RESTS = [[60, "1 Std."], [120, "2 Std."], [180, "3 Std."], [240, "4 Std."], [480, "ganzer Tag"]];
+        const dayTxt = j.work_date === today ? tx("Heute") : `${wdShort(new Date(j.work_date + "T12:00:00").getDay())} ${dm(new Date(j.work_date + "T12:00:00"))}`;
+        return (
+          <div role="dialog" aria-modal="true" aria-label={tx("Einsatz nachtragen")} data-report-sheet style={{ position: "fixed", inset: 0, zIndex: 70 }}>
+            <div onClick={() => !act && setRep(null)} style={{ position: "absolute", inset: 0, background: "rgba(15,23,42,.4)" }} />
+            <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, background: "#fff", borderRadius: "24px 24px 0 0", padding: "14px 18px 26px", maxWidth: 560, margin: "0 auto", color: INK }}>
+              <div style={{ width: 40, height: 5, borderRadius: 5, background: "#CBD5E1", margin: "0 auto 12px" }} />
+              <div style={{ fontSize: 18, fontWeight: 750 }}>{tx("Einsatz bei {0}", j.customer)}</div>
+              <div className="tn" style={{ fontSize: 13, color: MUTED, marginTop: 2 }}>{dayTxt} · {tx("geplant {0} – {1}", j.start_time, endOf(j.start_time, j.duration_min))}</div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 12 }}>
+                <button type="button" onClick={() => setRep({ ...rep, mode: "yes" })} style={{ ...chip(yes), margin: 0, minHeight: 42 }}>{tx("Ich war da")}</button>
+                <button type="button" onClick={() => setRep({ ...rep, mode: "no" })} style={{ ...chip(!yes), margin: 0, minHeight: 42 }}>{tx("Ich war nicht da")}</button>
+              </div>
+              {yes ? (
+                <>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginTop: 14 }}>
+                    <label style={{ fontSize: 14, fontWeight: 700 }}>{tx("Angekommen")}<input type="time" value={rep.from} onChange={(e) => setRep({ ...rep, from: e.target.value })} style={{ ...inp, marginTop: 4 }} /></label>
+                    <label style={{ fontSize: 14, fontWeight: 700 }}>{tx("Fertig um")}<input type="time" value={rep.to} onChange={(e) => setRep({ ...rep, to: e.target.value })} style={{ ...inp, marginTop: 4 }} /></label>
+                  </div>
+                  <div style={{ marginTop: 12 }}>
+                    <button type="button" onClick={() => setRep({ ...rep, outcome: "done" })} style={chip(rep.outcome === "done")}>✅ {tx("Alles erledigt")}</button>
+                    <button type="button" onClick={() => setRep({ ...rep, outcome: "partial" })} style={chip(rep.outcome === "partial")}>⏸ {tx("Nicht fertig")}</button>
+                  </div>
+                  {rep.outcome === "partial" && (
+                    <div style={{ marginTop: 8 }}>
+                      <div style={{ fontSize: 14, fontWeight: 700 }}>{tx("Wie lange dauert es noch?")}</div>
+                      <div>{RESTS.map(([m, l]) => <button key={m} type="button" onClick={() => setRep({ ...rep, rest: m })} style={chip(rep.rest === m)}>{tx(l)}</button>)}</div>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <label style={{ display: "block", marginTop: 14, fontSize: 14, fontWeight: 700 }}>{tx("Grund")} <span style={{ color: MUTED, fontWeight: 400 }}>{tx("(optional)")}</span>
+                  <textarea value={rep.note} maxLength={300} rows={2} onChange={(e) => setRep({ ...rep, note: e.target.value })} placeholder={tx("z. B. krank, Kunde nicht da")} style={{ ...inp, marginTop: 4, resize: "vertical", fontFamily: "inherit" }} />
+                </label>
+              )}
+              <button type="button" disabled={act} onClick={report} style={{ width: "100%", border: 0, minHeight: 52, borderRadius: 16, fontSize: 16, fontWeight: 750, cursor: "pointer", marginTop: 16, background: yes ? "#22C55E" : "#E11D48", color: "#fff" }}>{yes ? tx("Zeiten speichern") : tx("Abwesenheit melden")}</button>
+              <div style={{ fontSize: 12, color: MUTED, marginTop: 8, textAlign: "center" }}>{yes ? tx("Das Büro sieht, dass die Zeiten nachgetragen wurden.") : tx("Das Büro wird informiert und klärt den Termin.")}</div>
+              {err && <div role="alert" style={{ marginTop: 10, color: "#8F1B1B", fontSize: 14 }}>{err}</div>}
+            </div>
+          </div>
+        );
+      })()}
       {sheet && (() => {
-        const j = sheet.job; const arr = j.arrived_at ? tsMin(j.arrived_at) : nowMin; const actual = nowMin - arr; const longer = actual - (j.duration_min || 0) > 15;
+        const j = sheet.job; const endM = sheet.at ? toMin(sheet.at) : nowMin; const arr = j.arrived_at ? tsMin(j.arrived_at) : endM; const actual = endM - arr; const longer = actual - (j.duration_min || 0) > 15;
+        const nowHm = `${pad(Math.floor(nowMin / 60))}:${pad(nowMin % 60)}`;
+        const planEnd = endOf(j.start_time, j.duration_min); // Vorschlag für „Früher …“: geplantes Ende, sonst jetzt
+        const earlier = () => setSheet({ ...sheet, at: planEnd < nowHm && (!j.arrived_at || toMin(planEnd) >= tsMin(j.arrived_at)) ? planEnd : nowHm });
         const REASONS = ["Mehr Arbeit", "Kunde wollte mehr", "Später angefangen", "Anderes"];
         const RESTS = [[60, "1 Std."], [120, "2 Std."], [180, "3 Std."], [240, "4 Std."], [480, "ganzer Tag"]];
         const big = { width: "100%", border: 0, minHeight: 56, borderRadius: 16, fontSize: 16, fontWeight: 750, cursor: "pointer", marginTop: 10, display: "flex", alignItems: "center", gap: 10, padding: "0 16px" };
@@ -222,7 +349,16 @@ export default function EmployeeJobs({ org }) {
             <div style={{ position: "absolute", left: 0, right: 0, bottom: 0, background: "#fff", borderRadius: "24px 24px 0 0", padding: "14px 18px 26px", maxWidth: 560, margin: "0 auto", color: INK }}>
               <div style={{ width: 40, height: 5, borderRadius: 5, background: "#CBD5E1", margin: "0 auto 12px" }} />
               <div style={{ fontSize: 18, fontWeight: 750 }}>{tx("Einsatz bei {0}", j.customer)}</div>
-              <div className="tn" style={{ fontSize: 13, color: MUTED, marginTop: 2 }}>{tx("{0} – {1} · {2} Std. (geplant {3})", j.arrived_at ? tsHm(j.arrived_at) : "–", `${pad(Math.floor(nowMin / 60))}:${pad(nowMin % 60)}`, hm(actual), hm(j.duration_min))}</div>
+              <div className="tn" style={{ fontSize: 13, color: MUTED, marginTop: 2 }}>{tx("{0} – {1} · {2} Std. (geplant {3})", j.arrived_at ? tsHm(j.arrived_at) : "–", sheet.at || nowHm, hm(actual), hm(j.duration_min))}</div>
+              {/* 05.12.2026 (Wunsch): „Fertig“ vergessen → richtige Uhrzeit wählen; das Büro sieht „korrigiert“ */}
+              <div style={{ marginTop: 12 }} data-finish-time>
+                <div style={{ fontSize: 14, fontWeight: 700 }}>{tx("Wann warst du fertig?")}</div>
+                <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap" }}>
+                  <button type="button" onClick={() => setSheet({ ...sheet, at: null })} style={chip(!sheet.at)}>{tx("Jetzt ({0})", nowHm)}</button>
+                  <button type="button" onClick={earlier} style={chip(!!sheet.at)}>{tx("Früher …")}</button>
+                  {sheet.at && <input type="time" value={sheet.at} max={nowHm} min={j.arrived_at ? tsHm(j.arrived_at) : undefined} onChange={(e) => setSheet({ ...sheet, at: e.target.value || null })} aria-label={tx("Fertig um")} style={{ fontSize: 16, borderRadius: 10, border: "1.5px solid #CBD5E1", padding: "6px 8px", marginTop: 6 }} />}
+                </div>
+              </div>
               {sheet.step === "choose" ? (
                 <>
                   <button type="button" disabled={act} onClick={() => finish("done")} style={{ ...big, background: "#22C55E", color: "#fff" }}>✅ {tx("Alles erledigt")}</button>

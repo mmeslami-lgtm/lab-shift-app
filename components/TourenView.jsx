@@ -159,12 +159,20 @@ function liveStatus(j) {
   if (j.status === "done" && j.outcome === "completed") return { label: txRaw("✓ fertig (mit Fortsetzung)"), cls: "bg-emerald-50 text-emerald-800 border-emerald-200" };
   if (j.finished_at) {
     const act = j.arrived_at ? (new Date(j.finished_at) - new Date(j.arrived_at)) / 60000 : null; const diff = act === null ? 0 : act - j.duration_min;
-    return { label: txRaw("✓ fertig {0}", tsHm(j.finished_at)) + (diff >= 5 ? ` · +${hm(diff)}` : diff <= -5 ? ` · −${hm(diff)}` : ""), cls: "bg-emerald-50 text-emerald-800 border-emerald-200" };
+    // 05.12.2026: ✎ = Uhrzeit von der Mitarbeiterin / dem Mitarbeiter nachgetragen (Ankunft oder Fertig)
+    const corr = j.finished_corrected || j.arrived_corrected ? ` · ✎ ${txRaw("nachgetragen")}` : "";
+    return { label: txRaw("✓ fertig {0}", tsHm(j.finished_at)) + (diff >= 5 ? ` · +${hm(diff)}` : diff <= -5 ? ` · −${hm(diff)}` : "") + corr, cls: "bg-emerald-50 text-emerald-800 border-emerald-200" };
   }
   if (j.arrived_at) {
     const now = new Date(); const nowMin = now.getHours() * 60 + now.getMinutes(); const end = toMin(j.start_time) + j.duration_min;
     if (j.work_date === isoOf(now) && nowMin > end) return { label: txRaw("⏱ läuft länger +{0}", hm(nowMin - end)), cls: "bg-orange-50 text-orange-800 border-orange-200" };
-    return { label: txRaw("● vor Ort {0}", tsHm(j.arrived_at)), cls: "bg-blue-50 text-blue-800 border-blue-200" };
+    return { label: txRaw("● vor Ort {0}", tsHm(j.arrived_at)) + (j.arrived_corrected ? ` · ✎ ${txRaw("nachgetragen")}` : ""), cls: "bg-blue-50 text-blue-800 border-blue-200" };
+  }
+  // 05.12.2026 (Wunsch): ohne „Ich bin da“ ist ein vergangener Einsatz NICHT erledigt – vielleicht war niemand da
+  if (j.absent_reported) return { label: txRaw("✗ abwesend gemeldet"), cls: "bg-rose-50 text-rose-800 border-rose-200" };
+  if (j.status === "new" || j.status === "accepted") {
+    const now = new Date(); const today = isoOf(now); const end = toMin(j.start_time) + j.duration_min;
+    if (j.work_date < today || (j.work_date === today && now.getHours() * 60 + now.getMinutes() > end && end < 1440)) return { label: txRaw("⚠ nicht bestätigt"), cls: "bg-amber-50 text-amber-800 border-amber-300" };
   }
   return null;
 }
@@ -457,7 +465,9 @@ function JobDialog({ org, data, job, preset, onClose, onSaved, onAssign }) {
   const [series, setSeries] = useState(null);
   const [scopeFor, setScopeFor] = useState(null); // save | cancel | delete
   useEffect(() => { if (!job || !job.series_id) return; org.supabase.from("job_series").select("*").eq("id", job.series_id).single().then(({ data: d }) => setSeries(d || null)); }, [job, org]);
-  const showIst = !!(job && (job.arrived_at || job.finished_at || job.outcome)); // Ist-Zeiten aus der Mitarbeiter-App (Büro kann korrigieren)
+  // 05.12.2026: auch bei „nicht bestätigt“ / „abwesend gemeldet“ – das Büro kann die Zeiten selbst eintragen
+  const unconfirmed = !!(job && !job.arrived_at && !job.finished_at && (job.absent_reported || ((liveStatus(job) || {}).label || "").startsWith("⚠")));
+  const showIst = !!(job && (job.arrived_at || job.finished_at || job.outcome || unconfirmed)); // Ist-Zeiten aus der Mitarbeiter-App (Büro kann korrigieren)
   const [ist, setIst] = useState({ arr: job ? tsHm(job.arrived_at) : "", fin: job ? tsHm(job.finished_at) : "" });
   const [cancelReason, setCancelReason] = useState("");
   const [busy, setBusy] = useState(false);
@@ -530,8 +540,15 @@ function JobDialog({ org, data, job, preset, onClose, onSaved, onAssign }) {
           const at = (t) => (t ? zonedIso(f.work_date, t) : null);
           if (ist.arr && ist.fin && ist.fin <= ist.arr) throw new Error(tx("„Fertig“ muss nach „Angekommen“ liegen."));
           Object.assign(row, { arrived_at: at(ist.arr), finished_at: at(ist.fin) });
+          // Büro hat die Zeiten geprüft/geändert → Hinweis „nachgetragen“ weg (Spalten ab SQL 80)
+          if ("arrived_corrected" in job && (tsHm(job.arrived_at) !== ist.arr || tsHm(job.finished_at) !== ist.fin)) Object.assign(row, { arrived_corrected: false, finished_corrected: false });
         }
-        const up = await sb.from("jobs").update({ ...row, status: f.status }).eq("id", job.id).select().single();
+        let stat = f.status;
+        if (showIst && unconfirmed && ist.arr) { // Büro trägt die Zeiten für einen nicht bestätigten Einsatz ein
+          if (!ist.fin) throw new Error(tx("Bitte auch „Fertig um“ eintragen."));
+          Object.assign(row, { absent_reported: false }); if (stat === "new" || stat === "accepted") { stat = "done"; row.outcome = "done"; }
+        }
+        const up = await sb.from("jobs").update({ ...row, status: stat }).eq("id", job.id).select().single();
         if (up.error) throw up.error;
         if (scope === "all") { // auch alle folgenden Termine der Reihe
           const p = { address_id: row.address_id || "", address_text: row.address_text, maps_url: row.maps_url || "", lat: row.lat, lng: row.lng, start_time: row.start_time, duration_min: row.duration_min,
@@ -736,6 +753,8 @@ function JobDialog({ org, data, job, preset, onClose, onSaved, onAssign }) {
       {showIst && (
         <section className="mb-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
           <div className="mb-2 text-sm font-semibold text-slate-700">{tx("Ist-Zeiten (aus der Mitarbeiter-App)")}</div>
+          {unconfirmed && <p className="mb-2 rounded-md bg-amber-50 px-2 py-1 text-xs text-amber-900" data-ist-unconfirmed>⚠ {job.absent_reported ? tx("Als abwesend gemeldet{0}. Der Einsatz gilt nicht als erledigt.", job.absent_note ? ` („${job.absent_note}“)` : "") : tx("Nicht bestätigt: weder „Ich bin da“ noch „Fertig“. Der Einsatz gilt nicht als erledigt.")} {tx("War jemand da? Dann die Zeiten hier eintragen – sonst den Auftrag stornieren oder verschieben.")}</p>}
+          {(job.arrived_corrected || job.finished_corrected) && <p className="mb-2 rounded-md bg-amber-50 px-2 py-1 text-xs text-amber-900" data-ist-corrected>✎ {tx("Nachgetragen von der Mitarbeiterin / dem Mitarbeiter: {0}. Bitte prüfen – Sie können die Zeiten hier ändern.", [job.arrived_corrected ? tx("Ankunft") : "", job.finished_corrected ? tx("Fertig") : ""].filter(Boolean).join(" + "))}</p>}
           <div className="flex flex-wrap items-end gap-3">
             <label className="block"><span className={lbl}>{tx("Angekommen um")}</span><input type="time" className={`${inpBase} w-32`} value={ist.arr} onChange={(e) => setIst({ ...ist, arr: e.target.value })} /></label>
             <label className="block"><span className={lbl}>{tx("Fertig um")}</span><input type="time" className={`${inpBase} w-32`} value={ist.fin} onChange={(e) => setIst({ ...ist, fin: e.target.value })} /></label>
@@ -1327,9 +1346,9 @@ function AssignPanel({ org, job, data, onClose, onChanged, onTeamAll }) {
 
 // ---------- Abwesend: betroffene Aufträge (Krankmeldung aus der App oder von der Leitung eingetragen) ----------
 function ConflictBox({ items, onReplace, onReplaceAll, busy, attention, onOpenJob, onPlan, onMove }) {
-  const over = (attention && attention.overrun) || [], conf = (attention && attention.confirm) || [];
-  if (!items.length && !over.length && !conf.length) return null;
-  const n = items.length + over.length + conf.length;
+  const over = (attention && attention.overrun) || [], conf = (attention && attention.confirm) || [], unc = ((attention && attention.unconfirmed) || []).filter((u) => !items.some((c) => c.job_id === u.job_id)); // schon als „abwesend – Ersatz nötig“ gelistet → nicht doppelt
+  if (!items.length && !over.length && !conf.length && !unc.length) return null;
+  const n = items.length + over.length + conf.length + unc.length;
   const row = "flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white/70 px-2 py-1.5 text-sm text-rose-900";
   return (
     <div role="alert" className="mb-3 rounded-xl border border-rose-300 bg-rose-50 p-3">
@@ -1339,6 +1358,13 @@ function ConflictBox({ items, onReplace, onReplaceAll, busy, attention, onOpenJo
           <li key={"o" + o.job_id} className={row}>
             <span><b>{(o.staff || []).join(", ")}</b> · {o.customer} · {tx("läuft länger (+{0})", hm(o.over_min))}{o.next ? ` · ${tx("danach {0} {1} – wird knapp", o.next.start, o.next.customer)}` : ""}</span>
             <button type="button" className={btnPrimary} onClick={() => onOpenJob(o.job_id)}>{tx("Ansehen")}</button>
+          </li>
+        ))}
+        {/* 05.12.2026: Einsatz vorbei, aber weder „Ich bin da“ noch „Fertig“ – oder als abwesend gemeldet */}
+        {unc.map((u) => (
+          <li key={"u" + u.job_id} className={row} data-unconfirmed>
+            <span><b>{(u.staff || []).join(", ")}</b> · {u.customer} · {dayLbl(u.work_date)} {u.start_time} · {u.absent ? <>{tx("als abwesend gemeldet")}{u.note ? ` („${u.note}“)` : ""}</> : tx("nicht bestätigt – kein „Ich bin da“")}</span>
+            <button type="button" className={btnPrimary} onClick={() => onOpenJob(u.job_id)}>{tx("Klären")}</button>
           </li>
         ))}
         {conf.map((c) => (
@@ -1368,6 +1394,7 @@ function ConflictBox({ items, onReplace, onReplaceAll, busy, attention, onOpenJo
           </React.Fragment>
         ); })}
       </ul>
+      {unc.length > 0 && <p className="mt-1.5 text-[11px] text-rose-700">{tx("„Nicht bestätigt“: Der Einsatz gilt nicht als erledigt. Mitarbeitende können die Zeiten in der App nachtragen – oder Sie tragen die Ist-Zeiten im Auftrag ein bzw. stornieren ihn.")}</p>}
       {items.length > 0 && <p className="mt-1.5 text-[11px] text-rose-700">{tx("„Ersatz finden“ nimmt die Person aus dem Auftrag und zeigt gleich die besten Vorschläge.")} {onMove ? tx("Kein Ersatz frei? „Verschieben …“: neuen Termin suchen, mit dem Kunden klären, dann bestätigen.") : ""}</p>}
     </div>
   );
@@ -3020,7 +3047,7 @@ export default function TourenView() {
     if ((dateOf(to) - dateOf(from)) / 86400000 > 62) { from = range[0]; to = addDays(range[0], 62); }
     const [r, a] = await Promise.all([sb.rpc("touren_absence_conflicts", { p_org: org.orgId, p_from: from, p_to: to }), sb.rpc("touren_attention", { p_org: org.orgId })]);
     setConflicts(r.error ? [] : r.data || []);
-    setAttention(!a.error && a.data ? { overrun: a.data.overrun || [], confirm: a.data.confirm || [] } : { overrun: [], confirm: [] });
+    setAttention(!a.error && a.data ? { overrun: a.data.overrun || [], confirm: a.data.confirm || [], unconfirmed: a.data.unconfirmed || [] } : { overrun: [], confirm: [], unconfirmed: [] });
   }, [sb, org.orgId, range[0], range[1]]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { loadBase(); }, [loadBase]);
