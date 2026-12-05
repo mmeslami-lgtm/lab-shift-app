@@ -162,7 +162,7 @@ export default function PublishPanel({ conflicts = 0, schedule, staffList, year,
   function startMain() {
     // conflicts in the plan (red box): planned despite Urlaub / krank / Wunsch „Frei“ / befreit / doppelt – ask once before showing it to everyone
     if (conflicts > 0 && !window.confirm(tx("{0} {1} im Plan (rot markiert): eingeteilt trotz Urlaub, Krankheit, Wunsch oder Befreiung.\n\nOK = trotzdem fortfahren\nAbbrechen = zurück und zuerst ändern", conflicts, conflicts === 1 ? tx("Konflikt") : tx("Konflikte")))) return;
-    setReason(""); setDialog({ step: hasPublished && editMode ? "choose" : "confirm", action: mainAction }); }
+    setReason(""); setDialog({ step: hasPublished ? "choose" : "confirm", action: mainAction }); } // 05.12.2026 (Nutzer): auch ohne „Plan bearbeiten“ fragen – sonst zählt ein Tausch nie als Einspringen
   const status = row ? row.status : null;
   const chip = !status ? { t: tx("Noch nicht gespeichert"), c: "bg-slate-100 text-slate-600" }
     : status === "pending" ? { t: tx("Wartet auf Freigabe durch die Leitung"), c: "bg-amber-100 text-amber-800" }
@@ -221,7 +221,7 @@ export default function PublishPanel({ conflicts = 0, schedule, staffList, year,
             <button className={primary} onClick={() => setDialog({ ...dialog, step: "reason" })}>{tx("Einspringen / kurzfristig (z. B. Krankheit)")}</button>
             <button className={secondary} onClick={() => run(dialog.action, { normal: true })}>{tx("Normale Planänderung (kein Einspringen)")}</button>
             <button className={ghost} onClick={() => setDialog(null)}>{tx("Abbrechen")}</button>
-          </>}>{tx("Die Mitarbeitenden sehen diesen Monat schon. Wer eine Schicht kurzfristig übernimmt, wird der Leitung als „Einspringen“ angezeigt. Änderungen, die mehr als ")}{days}{tx(" Tage vor der Schicht liegen, zählen automatisch als normale Planänderung.")}</Dialog>
+          </>}>{replacing && <div className="mb-2 rounded-md bg-amber-50 px-2 py-1 text-[12px] text-amber-900" data-choose-replacing>{tx("Der Plan auf dem Bildschirm ersetzt die veröffentlichte Fassung von {0} {1}{2}.", monthName(monthIdx), year, changeCount ? tx(" ({0} Änderungen)", changeCount) : "")}</div>}{tx("Die Mitarbeitenden sehen diesen Monat schon. Wer eine Schicht kurzfristig übernimmt, wird der Leitung als „Einspringen“ angezeigt. Änderungen, die mehr als ")}{days}{tx(" Tage vor der Schicht liegen, zählen automatisch als normale Planänderung.")}</Dialog>
       )}
       {dialog && dialog.step === "reason" && (
         <Dialog title={tx("Grund für das Einspringen")} onClose={() => setDialog(null)}
