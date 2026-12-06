@@ -9,7 +9,7 @@ import { tx } from "../lib/i18n";
 import { useLang } from "../lib/useLang";
 import { loadLetterhead } from "../lib/letterhead";
 import {
-  GULF, GULF_VAT, EMIRATES, pension, DED_KINDS, loanState, SALARY_METHODS, cashReceiptsHtml, emirateName, VAT_CATS, EXPENSE_CATS, PAY_METHODS, r2, num, money, isoToday, addDays, ymd,
+  GULF, GULF_VAT, EMIRATES, pension, DED_KINDS, loanState, SALARY_METHODS, cashReceiptsHtml, emirateName, VAT_CATS, EXPENSE_CATS, PAY_METHODS, r2, num, money, rcOf, isoToday, addDays, ymd,
   lineCalc, docTotals, docState, balanceOf, toAed, calcSlip, gratuity, gratuityAccrual, lastDayOf, buildSif, sifProblems,
   buildUbl, vatReturn, quarterOf, journal, csvDownload, fileDownload, invoiceHtml, payslipsHtml, openHtml,
 } from "../lib/gulfAcc";
@@ -237,7 +237,7 @@ function useNumbers(ctx) {
   const { d } = ctx;
   return useMemo(() => {
     const rev = {}, exp = {}, pay = {};
-    d.docs.filter((x) => x.status !== "draft" && x.kind !== "quote").forEach((x) => { const k = monthKey(x.issue_date); const t = docTotals(d.linesByDoc[x.id] || []); rev[k] = (rev[k] || 0) + toAed(t.subtotal, x) * (x.kind === "credit" ? -1 : 1); });
+    d.docs.filter((x) => x.status !== "draft" && x.kind !== "quote").forEach((x) => { const k = monthKey(x.issue_date); const t = docTotals(d.linesByDoc[x.id] || [], rcOf(x)); rev[k] = (rev[k] || 0) + toAed(t.subtotal, x) * (x.kind === "credit" ? -1 : 1); });
     d.expenses.forEach((e) => { const k = monthKey(e.exp_date); exp[k] = (exp[k] || 0) + num(e.net) + (e.vat_recoverable ? 0 : num(e.vat)); });
     d.payruns.forEach((r) => { const k = `${r.year}-${String(r.month).padStart(2, "0")}`; pay[k] = (pay[k] || 0) + d.payslips.filter((s) => s.payrun_id === r.id).reduce((a, s) => a + num(s.gross) - num(s.unpaid_amount) + num(s.gratuity_accrual) + num(s.pension_employer), 0); });
     return { rev, exp, pay };
@@ -389,16 +389,21 @@ function DocEditor({ ctx, doc, onClose, onOpen }) {
   }) }));
   const addLine = () => setF((p) => ({ ...p, lines: [...p.lines, { description: "", qty: 1, unit: "", unit_price: 0, discount_pct: 0, vat_cat: ctx.rate > 0 ? "S" : "O", vat_rate: ctx.rate }] }));
   useEffect(() => { if (draft && !f.lines.length) addLine(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const t = docTotals(f.lines);
+  const t = docTotals(f.lines, rcOf(f));
   const contact = ctx.contactById(f.contact_id);
   const customers = d.contacts.filter((c) => c.active && c.kind !== "supplier");
   const title = f.kind === "credit" ? tx("Gutschrift") : f.kind === "quote" ? tx("Angebot") : tx("Rechnung");
   const refDoc = f.ref_doc_id ? d.docs.find((x) => x.id === f.ref_doc_id) : null;
+  // 06.12.2026: schon ausgestellte Gutschriften zur selben Rechnung – Summe darf die Rechnung nicht übersteigen
+  const creditsOf = (invId, exceptId) => d.docs.filter((x) => x.kind === "credit" && x.ref_doc_id === invId && x.id !== exceptId && x.status !== "void" && x.status !== "draft");
+  const otherCredits = f.kind === "credit" && refDoc ? creditsOf(refDoc.id, f.id) : [];
+  const creditLeft = refDoc ? r2(num(refDoc.total) - otherCredits.reduce((a, x) => a + num(x.total), 0)) : null;
+  const creditTooHigh = f.kind === "credit" && refDoc && t.total > creditLeft + 0.005;
 
   async function save() {
     const lines = f.lines.filter((l) => String(l.description || "").trim());
     if (!lines.length) { setMsg({ kind: "err", text: tx("Bitte mindestens eine Position mit Beschreibung eintragen.") }); return null; }
-    const tt = docTotals(lines);
+    const tt = docTotals(lines, rcOf(f));
     const row = { org_id: org.orgId, kind: f.kind, contact_id: f.contact_id || null, issue_date: f.issue_date, supply_date: f.supply_date || null, due_date: f.due_date || null, currency: f.currency || "AED", fx_rate: num(f.fx_rate) || 1, ref_doc_id: f.ref_doc_id || null, place_emirate: f.place_emirate || null, reverse_charge: !!f.reverse_charge, notes: f.notes || null, ...tt };
     let id = f.id;
     if (id) { const r = await sb.from("acc_docs").update(row).eq("id", id); if (r.error) throw r.error; }
@@ -413,6 +418,7 @@ function DocEditor({ ctx, doc, onClose, onOpen }) {
   const onSave = () => run(async () => { const id = await save(); if (id) { await ctx.load(); setMsg({ kind: "ok", text: tx("Entwurf gespeichert ✓") }); } });
   const onIssue = () => run(async () => {
     if (f.kind !== "quote" && !f.contact_id) { setMsg({ kind: "err", text: tx("Bitte zuerst einen Kunden wählen.") }); return; }
+    if (creditTooHigh) { setMsg({ kind: "err", text: tx("Die Gutschriften wären zusammen höher als die Rechnung. Höchstens noch {0}.", money(Math.max(0, creditLeft), f.currency)) }); return; }
     if (!window.confirm(tx("Beleg jetzt ausstellen? Er bekommt eine feste Nummer und kann danach nicht mehr geändert werden (nur per Gutschrift)."))) return;
     const id = await save(); if (!id) return;
     const r = await sb.rpc("acc_issue", { p_doc: id }); if (r.error) throw r.error;
@@ -423,7 +429,8 @@ function DocEditor({ ctx, doc, onClose, onOpen }) {
   });
   const onDelete = () => run(async () => { if (!f.id) { onClose(); return; } if (!window.confirm(tx("Entwurf löschen?"))) return; const r = await sb.from("acc_docs").delete().eq("id", f.id); if (r.error) throw r.error; await ctx.load(); onClose(); });
   const onVoid = () => run(async () => { if (!window.confirm(tx("Beleg stornieren? Er bleibt mit Nummer erhalten, zählt aber nicht mehr als offen. Für die MwSt bitte zusätzlich eine Gutschrift erstellen."))) return; const r = await sb.from("acc_docs").update({ status: "void" }).eq("id", f.id); if (r.error) throw r.error; await ctx.load(); set("status", "void"); });
-  const onCredit = () => onOpen({ kind: "credit", status: "draft", issue_date: isoToday(), currency: f.currency, fx_rate: f.fx_rate, contact_id: f.contact_id, place_emirate: f.place_emirate, ref_doc_id: f.id, reverse_charge: f.reverse_charge, notes: tx("Gutschrift zu {0}", f.number), lines: f.lines.map((l) => ({ description: l.description, workers: l.workers, hours: l.hours, qty: l.qty, unit: l.unit, unit_price: l.unit_price, discount_pct: l.discount_pct, vat_cat: l.vat_cat, vat_rate: l.vat_rate })) });
+  const onCredit = () => { const ex = creditsOf(f.id); if (ex.length && !window.confirm(tx("Für {0} gibt es schon eine Gutschrift: {1}. Trotzdem eine weitere erstellen?", f.number, ex.map((x) => `${x.number} (${money(x.total, x.currency)})`).join(", ")))) return; openCredit(); };
+  const openCredit = () => onOpen({ kind: "credit", status: "draft", issue_date: isoToday(), currency: f.currency, fx_rate: f.fx_rate, contact_id: f.contact_id, place_emirate: f.place_emirate, ref_doc_id: f.id, reverse_charge: f.reverse_charge, notes: tx("Gutschrift zu {0}", f.number), lines: f.lines.map((l) => ({ description: l.description, workers: l.workers, hours: l.hours, qty: l.qty, unit: l.unit, unit_price: l.unit_price, discount_pct: l.discount_pct, vat_cat: l.vat_cat, vat_rate: l.vat_rate })) });
   const onToInvoice = () => onOpen({ kind: "invoice", status: "draft", issue_date: isoToday(), currency: f.currency, fx_rate: f.fx_rate, contact_id: f.contact_id, place_emirate: f.place_emirate, notes: f.notes, lines: f.lines.map((l) => ({ description: l.description, workers: l.workers, hours: l.hours, qty: l.qty, unit: l.unit, unit_price: l.unit_price, discount_pct: l.discount_pct, vat_cat: l.vat_cat, vat_rate: l.vat_rate })) });
   const onPrint = () => { if (!openHtml(invoiceHtml({ doc: f, lines: f.lines, seller: ctx.seller(), buyer: ctx.buyerOf(contact), lh: ctx.lh, refNumber: refDoc && refDoc.number }))) setMsg({ kind: "warn", text: tx("Bitte Pop-ups für diese Seite erlauben.") }); };
   const onXml = () => fileDownload(`${f.number}.xml`, buildUbl({ doc: { ...f, ref_number: refDoc && refDoc.number }, lines: f.lines, seller: ctx.seller(), buyer: ctx.buyerOf(contact) }), "application/xml");
@@ -434,6 +441,13 @@ function DocEditor({ ctx, doc, onClose, onOpen }) {
     <Modal title={`${title}${f.number ? ` ${f.number}` : ` – ${tx("Entwurf")}`}`} onClose={onClose} wide>
       <div className="space-y-3" data-doc-editor>
         <div className="flex flex-wrap items-center gap-2"><StateChip doc={f} />{refDoc && <span className="text-xs text-slate-600">{tx("zu Rechnung {0}", refDoc.number)}</span>}</div>
+        {f.kind === "credit" && draft && refDoc && (
+          <p className={`rounded-lg px-3 py-2 text-xs ${creditTooHigh ? "bg-rose-50 text-rose-900" : otherCredits.length ? "bg-amber-50 text-amber-900" : "bg-sky-50 text-sky-900"}`} data-credit-info>
+            {tx("Gutschrift = Rechnung {0} ganz oder teilweise zurücknehmen (z. B. Fehler, Rabatt, Absage). Positionen sind aus der Rechnung übernommen – bitte auf den Betrag anpassen, der zurückgeht.", refDoc.number)}
+            {otherCredits.length > 0 && <> {tx("Schon ausgestellt: {0}.", otherCredits.map((x) => `${x.number} (${money(x.total, x.currency)})`).join(", "))}</>}
+            {" "}{tx("Höchstens noch {0}.", money(Math.max(0, creditLeft), f.currency))}
+          </p>
+        )}
         {f.kind === "quote" && draft && <p className="rounded-lg bg-sky-50 px-3 py-2 text-xs text-sky-900">{tx("Angebot = Preisvorschlag an den Kunden, bevor der Auftrag fest ist. Es zählt nicht für MwSt und Umsatz. Nimmt der Kunde an: „In Rechnung umwandeln“.")}</p>}
         <div className="grid gap-3 sm:grid-cols-3">
           <Field label={f.kind === "quote" ? tx("Kunde (optional)") : tx("Kunde")} className="sm:col-span-2">
@@ -461,14 +475,14 @@ function DocEditor({ ctx, doc, onClose, onOpen }) {
             <select className={inp} disabled={ro} value={f.currency || "AED"} onChange={(e) => set("currency", e.target.value)}>{["AED", "USD", "EUR", "GBP", "SAR", "OMR", "BHD", "QAR", "KWD", "INR"].map((c) => <option key={c}>{c}</option>)}</select>
           </Field>
           {(f.currency || "AED") !== "AED" && <Field label={tx("Kurs: 1 {0} = … AED", f.currency)}><input className={inp} disabled={ro} inputMode="decimal" value={f.fx_rate ?? 1} onChange={(e) => set("fx_rate", e.target.value)} /></Field>}
-          <label className="flex items-center gap-2 self-end pb-2 text-sm text-slate-700"><input type="checkbox" disabled={ro} checked={!!f.reverse_charge} onChange={(e) => set("reverse_charge", e.target.checked)} />{tx("Reverse Charge (Empfänger schuldet MwSt)")}</label>
+          <label className="flex items-start gap-2 self-end pb-2 text-sm text-slate-700"><input type="checkbox" className="mt-1" disabled={ro} checked={!!f.reverse_charge} onChange={(e) => set("reverse_charge", e.target.checked)} /><span>{tx("Reverse Charge (Empfänger schuldet MwSt)")}<span className="block text-[11px] text-slate-500">{tx("Dann keine MwSt auf der Rechnung. Nur in Sonderfällen (z. B. Kunde im Ausland) – bei normalen Kunden in den VAE nicht ankreuzen.")}</span></span></label>
         </div>
 
         <div className="overflow-x-auto">
           <table className="w-full min-w-[920px] text-sm" data-lines>
             <thead className="text-left text-xs text-slate-700"><tr><th className="py-1 pr-2">{tx("Beschreibung")}</th><th className="w-20 py-1 pr-2" title={tx("Anzahl Arbeiter (leer = ohne)")}>{tx("Personen")}</th><th className="w-20 py-1 pr-2" title={tx("Stunden je Person")}>{tx("Std./Person")}</th><th className="w-20 py-1 pr-2">{tx("Menge")}</th><th className="w-20 py-1 pr-2">{tx("Einheit")}</th><th className="w-28 py-1 pr-2">{tx("Preis")}</th><th className="w-20 py-1 pr-2">{tx("Rabatt %")}</th><th className="w-36 py-1 pr-2">{tx("MwSt")}</th><th className="w-28 py-1 pr-2 text-right">{tx("Betrag")}</th><th className="w-8" /></tr></thead>
             <tbody>
-              {f.lines.map((l, i) => { const c = lineCalc(l); return (
+              {f.lines.map((l, i) => { const c = lineCalc(l, rcOf(f)); return (
                 <tr key={i} className="align-top">
                   <td className="py-1 pr-2"><textarea rows={1} className={`${inp} min-h-[34px]`} disabled={ro} value={l.description || ""} onChange={(e) => setLine(i, "description", e.target.value)} data-line-desc />{l.touren_job_id && <div className="text-[10px] text-teal-700">↳ {tx("Touren")}</div>}</td>
                   <td className="py-1 pr-2"><input className={inp} disabled={ro} inputMode="decimal" value={l.workers ?? ""} placeholder="–" onChange={(e) => setLine(i, "workers", e.target.value)} data-line-workers /></td>
