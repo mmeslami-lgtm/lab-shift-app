@@ -365,7 +365,7 @@ function DocsView({ ctx }) {
           </tbody>
         </table>
       </div>
-      {edit && <DocEditor ctx={ctx} doc={edit} onClose={() => setEdit(null)} onOpen={setEdit} />}
+      {edit && <DocEditor key={edit.id || `new-${edit.kind}-${edit.ref_doc_id || ""}`} ctx={ctx} doc={edit} onClose={() => setEdit(null)} onOpen={setEdit} />}
     </div>
   );
 }
