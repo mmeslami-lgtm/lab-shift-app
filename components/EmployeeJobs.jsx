@@ -48,6 +48,7 @@ export default function EmployeeJobs({ org }) {
   const [day, setDay] = useState(0); // 0 = heute, 1 = morgen
   const [now, setNow] = useState(() => new Date());
   const [act, setAct] = useState(false); // Knopf gedrückt (warten auf Server)
+  const [conf, setConf] = useState(null); // 06.12.2026 (Wunsch): Sicherheitsfrage nach „Ich bin da“ und „Fertig“ – { title, sub, yes, go }
   const [sheet, setSheet] = useState(null); // { job, step: "choose" | "rest", reason, rest }
   const [thanks, setThanks] = useState("");
   const [arrEdit, setArrEdit] = useState(null); // 05.12.2026: „Schon früher angekommen?“ → { at: "HH:MM" }
@@ -174,14 +175,14 @@ export default function EmployeeJobs({ org }) {
 
       {/* Große Karte: nächster Einsatz – oder freie Tage */}
       {rows !== null && (hero ? (
-        <div style={{ background: `linear-gradient(135deg, ${PRIMARY} 0%, #34539A 100%)`, color: "#fff", borderRadius: 20, padding: "12px 14px", marginBottom: 14, boxShadow: "0 6px 18px rgba(36,59,107,.25)" }}>
+        <div style={{ background: `linear-gradient(135deg, ${PRIMARY} 0%, #34539A 100%)`, color: "#fff", borderRadius: 18, padding: "10px 12px", marginBottom: 12, boxShadow: "0 6px 18px rgba(36,59,107,.25)" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, opacity: 0.9 }}>
             {(isNow(hero) || hero.arrived_at) && <span aria-hidden="true" style={{ width: 9, height: 9, borderRadius: 999, background: hero.arrived_at && endMin(hero) < nowMin ? "#FB923C" : "#4ADE80", boxShadow: "0 0 0 4px rgba(74,222,128,.25)" }} />}
             <span>{isNow(hero) || hero.arrived_at ? "" : tx("Dein nächster Einsatz") + " · "}{countdown(hero)}</span>
           </div>
-          <div className="tn" style={{ fontSize: 26, fontWeight: 750, letterSpacing: -0.6, margin: "2px 0 0", lineHeight: 1.15 }}>{hero.start_time} – {endOf(hero.start_time, hero.duration_min)}</div>
+          <div className="tn" style={{ fontSize: 22, fontWeight: 750, letterSpacing: -0.5, margin: "2px 0 0", lineHeight: 1.15 }}>{hero.start_time} – {endOf(hero.start_time, hero.duration_min)}</div>
           {/* 06.12.2026 (Wunsch): kompakter fürs Handy – Kunde und Adresse je eine Zeile, Team in einer Zeile */}
-          <div style={{ fontSize: 17, fontWeight: 650, marginTop: 2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{hero.customer}</div>
+          <div style={{ fontSize: 16, fontWeight: 650, marginTop: 1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{hero.customer}</div>
           <div style={{ fontSize: 13, opacity: 0.85, marginTop: 1, display: "flex", gap: 5, alignItems: "center", minWidth: 0 }}><MapPin size={14} style={{ flex: "0 0 auto" }} /><span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{hero.address}</span></div>
           {hero.service && <span style={{ display: "inline-block", marginTop: 6, background: "rgba(255,255,255,.16)", borderRadius: 999, padding: "2px 9px", fontSize: 12, maxWidth: "100%", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", boxSizing: "border-box" }}>{hero.service}</span>}
           {hero.team && hero.team.length > 0 && <div style={{ marginTop: 6 }}><Avatars names={hero.team} light compact /></div>}
@@ -189,19 +190,19 @@ export default function EmployeeJobs({ org }) {
             // 04.12.2026 (Wunsch): „Fertig“ nicht an derselben Stelle wie „Ich bin da“ – dort steht jetzt nur der Hinweis „Vor Ort“,
             // der Knopf liegt weiter unten und ist nach dem Ankommen 3 Sekunden gesperrt.
             <div>
-              <div aria-live="polite" style={{ marginTop: 10, minHeight: 40, borderRadius: 14, background: "rgba(255,255,255,.14)", color: "#fff", fontSize: 15, fontWeight: 650, display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}>📍 {tx("Vor Ort seit {0}", tsHm(hero.arrived_at))}</div>
+              <div aria-live="polite" style={{ marginTop: 8, minHeight: 34, borderRadius: 12, background: "rgba(255,255,255,.14)", color: "#fff", fontSize: 14, fontWeight: 650, display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}>📍 {tx("Vor Ort seit {0}", tsHm(hero.arrived_at))}</div>
               <button type="button" onClick={() => setSheet({ job: hero, step: "choose", reason: "", rest: 60 })} disabled={act || lock}
-                style={{ marginTop: 22, width: "100%", border: 0, minHeight: 46, borderRadius: 14, background: "#22C55E", color: "#fff", fontSize: 17, fontWeight: 750, cursor: act || lock ? "default" : "pointer", opacity: lock ? 0.55 : 1 }}>✓ {tx("Fertig")}</button>
+                style={{ marginTop: 18, width: "100%", border: 0, minHeight: 40, borderRadius: 12, background: "#22C55E", color: "#fff", fontSize: 15, fontWeight: 750, cursor: act || lock ? "default" : "pointer", opacity: lock ? 0.55 : 1 }}>✓ {tx("Fertig")}</button>
             </div>
           ) : (
-            <div style={{ display: "grid", gridTemplateColumns: hero.work_date === today && routeOf(hero) ? "1fr 1fr" : "1fr", gap: 8, marginTop: 10 }}>
+            <div style={{ display: "grid", gridTemplateColumns: hero.work_date === today && routeOf(hero) ? "1fr 1fr" : "1fr", gap: 8, marginTop: 8 }}>
               {routeOf(hero) && (
-                <a href={routeOf(hero)} target="_blank" rel="noopener noreferrer" style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8, minHeight: 44, borderRadius: 14, background: hero.work_date === today ? "rgba(255,255,255,.16)" : "#fff", color: hero.work_date === today ? "#fff" : PRIMARY, fontSize: 15, fontWeight: 700, textDecoration: "none" }}>
-                  <Navigation size={18} />{hero.work_date === today ? tx("Route") : tx("Route starten")}
+                <a href={routeOf(hero)} target="_blank" rel="noopener noreferrer" style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, minHeight: 36, borderRadius: 12, background: hero.work_date === today ? "rgba(255,255,255,.16)" : "#fff", color: hero.work_date === today ? "#fff" : PRIMARY, fontSize: 14, fontWeight: 700, textDecoration: "none" }}>
+                  <Navigation size={15} />{hero.work_date === today ? tx("Route") : tx("Route starten")}
                 </a>
               )}
               {hero.work_date === today && (
-                <button type="button" onClick={() => checkin(hero)} disabled={act} style={{ border: 0, minHeight: 44, borderRadius: 14, background: "#fff", color: PRIMARY, fontSize: 15, fontWeight: 750, cursor: "pointer" }}>▶ {tx("Ich bin da")}</button>
+                <button type="button" onClick={() => setConf({ title: tx("Bist du wirklich bei {0} angekommen?", hero.customer), sub: tx("Ankunft: {0}", `${pad(Math.floor(nowMin / 60))}:${pad(nowMin % 60)}`), yes: tx("Ja, ich bin da"), go: () => checkin(hero) })} disabled={act} style={{ border: 0, minHeight: 36, borderRadius: 12, background: "#fff", color: PRIMARY, fontSize: 14, fontWeight: 750, cursor: "pointer" }}>▶ {tx("Ich bin da")}</button>
               )}
             </div>
           )}
@@ -213,7 +214,7 @@ export default function EmployeeJobs({ org }) {
                   <input type="time" value={arrEdit.at} max={`${pad(Math.floor(nowMin / 60))}:${pad(nowMin % 60)}`} onChange={(e) => setArrEdit({ at: e.target.value })} style={{ fontSize: 16, borderRadius: 10, border: 0, padding: "6px 8px", color: INK }} />
                 </label>
                 <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-                  <button type="button" disabled={act || !arrEdit.at || toMin(arrEdit.at) > nowMin} onClick={() => checkin(hero, arrEdit.at)} style={{ flex: 1, border: 0, minHeight: 42, borderRadius: 12, background: "#fff", color: PRIMARY, fontSize: 15, fontWeight: 750, cursor: "pointer" }}>{tx("Ich bin seit {0} da", arrEdit.at || "–")}</button>
+                  <button type="button" disabled={act || !arrEdit.at || toMin(arrEdit.at) > nowMin} onClick={() => { const at = arrEdit.at; setConf({ title: tx("Bist du wirklich bei {0} angekommen?", hero.customer), sub: tx("Ankunft: {0}", at), yes: tx("Ja, ich bin da"), go: () => checkin(hero, at) }); }} style={{ flex: 1, border: 0, minHeight: 42, borderRadius: 12, background: "#fff", color: PRIMARY, fontSize: 15, fontWeight: 750, cursor: "pointer" }}>{tx("Ich bin seit {0} da", arrEdit.at || "–")}</button>
                   <button type="button" onClick={() => setArrEdit(null)} style={{ border: 0, minHeight: 42, borderRadius: 12, background: "transparent", color: "#fff", fontSize: 14, cursor: "pointer", padding: "0 10px" }}>{tx("Abbrechen")}</button>
                 </div>
                 {arrEdit.at && toMin(arrEdit.at) > nowMin && <div style={{ fontSize: 13, marginTop: 6, color: "#FECACA" }}>{tx("Die Uhrzeit liegt in der Zukunft.")}</div>}
@@ -289,6 +290,19 @@ export default function EmployeeJobs({ org }) {
         </>
       )}
       {thanks && <div role="status" style={{ position: "fixed", left: 16, right: 16, bottom: 96, zIndex: 60, background: "#14532D", color: "#fff", borderRadius: 14, padding: "12px 14px", fontSize: 15, fontWeight: 650, textAlign: "center", boxShadow: "0 6px 20px rgba(0,0,0,.2)" }}>{thanks}</div>}
+      {conf && (
+        <div role="alertdialog" aria-modal="true" aria-label={conf.title} data-confirm style={{ position: "fixed", inset: 0, zIndex: 90, display: "grid", placeItems: "center", padding: 20 }}>
+          <div onClick={() => setConf(null)} style={{ position: "absolute", inset: 0, background: "rgba(15,23,42,.5)" }} />
+          <div style={{ position: "relative", background: "#fff", borderRadius: 20, padding: "18px 16px 14px", width: "100%", maxWidth: 360, color: INK, textAlign: "center", boxShadow: "0 12px 40px rgba(15,23,42,.3)" }}>
+            <div style={{ fontSize: 17, fontWeight: 750 }}>{conf.title}</div>
+            {conf.sub && <div className="tn" style={{ fontSize: 14, color: MUTED, marginTop: 4 }}>{conf.sub}</div>}
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10, marginTop: 16 }}>
+              <button type="button" onClick={() => setConf(null)} style={{ border: "1.5px solid #CBD5E1", minHeight: 46, borderRadius: 14, background: "#fff", color: INK, fontSize: 15, fontWeight: 650, cursor: "pointer" }}>{tx("Nein, zurück")}</button>
+              <button type="button" onClick={() => { const go = conf.go; setConf(null); go(); }} style={{ border: 0, minHeight: 46, borderRadius: 14, background: "#22C55E", color: "#fff", fontSize: 15, fontWeight: 750, cursor: "pointer" }}>{conf.yes}</button>
+            </div>
+          </div>
+        </div>
+      )}
       {rep && (() => {
         const j = rep.job; const yes = rep.mode === "yes";
         const chip = (on) => ({ border: `1.5px solid ${on ? PRIMARY : "#CBD5E1"}`, background: on ? PRIMARY : "#fff", color: on ? "#fff" : INK, borderRadius: 999, padding: "8px 13px", fontSize: 14, margin: "6px 6px 0 0", cursor: "pointer" });
@@ -362,14 +376,14 @@ export default function EmployeeJobs({ org }) {
               </div>
               {sheet.step === "choose" ? (
                 <>
-                  <button type="button" disabled={act} onClick={() => finish("done")} style={{ ...big, background: "#22C55E", color: "#fff" }}>✅ {tx("Alles erledigt")}</button>
+                  <button type="button" disabled={act} onClick={() => setConf({ title: tx("Ist der Einsatz wirklich fertig?"), sub: `${sheet.job.customer} · ${tx("Fertig um {0}", sheet.at || `${pad(Math.floor(nowMin / 60))}:${pad(nowMin % 60)}`)}`, yes: tx("Ja, fertig"), go: () => finish("done") })} style={{ ...big, background: "#22C55E", color: "#fff" }}>✅ {tx("Alles erledigt")}</button>
                   <button type="button" disabled={act} onClick={() => setSheet({ ...sheet, step: "rest" })} style={{ ...big, background: "#F3E8FF", color: "#6B21A8" }}>⏸ {tx("Nicht fertig – muss weitergehen")}</button>
                 </>
               ) : (
                 <>
                   <div style={{ marginTop: 14, fontSize: 15, fontWeight: 700 }}>{tx("Wie lange dauert es noch?")}</div>
                   <div>{RESTS.map(([m, l]) => <button key={m} type="button" onClick={() => setSheet({ ...sheet, rest: m })} style={chip(sheet.rest === m)}>{tx(l)}</button>)}</div>
-                  <button type="button" disabled={act} onClick={() => finish("partial")} style={{ ...big, background: "#7C3AED", color: "#fff", justifyContent: "center" }}>{tx("Speichern")}</button>
+                  <button type="button" disabled={act} onClick={() => setConf({ title: tx("Wirklich als „nicht fertig“ speichern?"), sub: `${sheet.job.customer} · ${tx("Fertig um {0}", sheet.at || `${pad(Math.floor(nowMin / 60))}:${pad(nowMin % 60)}`)}`, yes: tx("Ja, speichern"), go: () => finish("partial") })} style={{ ...big, background: "#7C3AED", color: "#fff", justifyContent: "center" }}>{tx("Speichern")}</button>
                   <button type="button" onClick={() => setSheet({ ...sheet, step: "choose" })} style={{ border: 0, background: "none", color: MUTED, fontSize: 14, marginTop: 8, cursor: "pointer", width: "100%" }}>{tx("Zurück")}</button>
                 </>
               )}

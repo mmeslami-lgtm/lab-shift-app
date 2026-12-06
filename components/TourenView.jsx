@@ -544,6 +544,8 @@ function JobDialog({ org, data, job, preset, onClose, onSaved, onAssign }) {
           if ("arrived_corrected" in job && (tsHm(job.arrived_at) !== ist.arr || tsHm(job.finished_at) !== ist.fin)) Object.assign(row, { arrived_corrected: false, finished_corrected: false });
         }
         let stat = f.status;
+        // 06.12.2026: versehentlich „Fertig“ → Büro leert die Zeiten und stellt den Status zurück → auch das Ergebnis zurücksetzen
+        if (showIst && !ist.arr && !ist.fin && stat !== "done") row.outcome = null;
         if (showIst && unconfirmed && ist.arr) { // Büro trägt die Zeiten für einen nicht bestätigten Einsatz ein
           if (!ist.fin) throw new Error(tx("Bitte auch „Fertig um“ eintragen."));
           Object.assign(row, { absent_reported: false }); if (stat === "new" || stat === "accepted") { stat = "done"; row.outcome = "done"; }
