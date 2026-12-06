@@ -64,7 +64,7 @@ function Msg({ msg }) {
   const cls = msg.kind === "ok" ? "bg-emerald-50 text-emerald-800" : msg.kind === "warn" ? "bg-amber-50 text-amber-800" : "bg-rose-50 text-rose-800";
   return <div role="status" className={`mt-3 rounded-lg px-3 py-2 text-sm ${cls}`}>{msg.text}</div>;
 }
-const Field = ({ label, children, className }) => <label className={className}><span className={lbl}>{label}</span>{children}</label>;
+const Field = ({ label, children, className, hint, warn }) => <label className={className}><span className={lbl}>{label}</span>{children}{hint && <span className="mt-0.5 block text-[11px] leading-snug text-slate-500" data-field-hint>{hint}</span>}{warn && <span className="mt-0.5 block text-[11px] leading-snug text-amber-700">{warn}</span>}</label>;
 const Stat = ({ label, value, sub, tone }) => (
   <div className="rounded-xl border border-slate-300 bg-slate-50 p-3">
     <div className="text-xs text-slate-600">{label}</div>
@@ -72,7 +72,7 @@ const Stat = ({ label, value, sub, tone }) => (
     {sub && <div className="text-[11px] text-slate-600">{sub}</div>}
   </div>
 );
-const StateChip = ({ doc }) => { const s = docState(doc); return <span className={`${chip} ${TONE[s.tone]}`}>{tx(s.label)}{s.key === "overdue" ? ` · ${tx("{0} Tage", s.days)}` : s.key === "open" && s.days <= 7 ? ` · ${tx("in {0} Tagen", s.days)}` : ""}</span>; };
+const StateChip = ({ doc }) => { const s = docState(doc); return <span className={`${chip} ${TONE[s.tone]}`}>{tx(s.label)}{s.key === "overdue" ? ` · ${s.days === 1 ? tx("1 Tag") : tx("{0} Tage", s.days)}` : s.key === "open" && s.days <= 7 ? ` · ${s.days === 1 ? tx("in 1 Tag") : tx("in {0} Tagen", s.days)}` : ""}</span>; };
 const MONTHS = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
 
 // ---------- Daten ----------
@@ -451,10 +451,12 @@ function DocEditor({ ctx, doc, onClose, onOpen }) {
               {EMIRATES.map(([c, n]) => <option key={c} value={c}>{n}</option>)}
             </select>
           </Field>
-          <Field label={tx("Datum")}><input type="date" className={inp} disabled={ro} value={f.issue_date || ""} onChange={(e) => set("issue_date", e.target.value)} /></Field>
-          {f.kind !== "quote" && <Field label={tx("Leistungsdatum (wenn anders)")}><input type="date" className={inp} disabled={ro} value={f.supply_date || ""} onChange={(e) => set("supply_date", e.target.value)} title={tx("Tag, an dem die Arbeit gemacht oder die Ware geliefert wurde – nur nötig, wenn er nicht dem Rechnungsdatum entspricht.")} /></Field>}
-          {f.kind === "quote" && <Field label={tx("Gültig bis")}><input type="date" className={inp} disabled={ro} value={f.due_date || ""} onChange={(e) => set("due_date", e.target.value)} data-valid-until /></Field>}
-          {f.kind === "invoice" && <Field label={tx("Fällig am")}><input type="date" className={inp} disabled={ro} value={f.due_date || ""} placeholder={addDays(f.issue_date || isoToday(), (contact && contact.payment_days) ?? ctx.s.payment_days)} onChange={(e) => set("due_date", e.target.value)} /></Field>}
+          <Field label={tx("Datum")} hint={f.kind === "quote" ? tx("Tag des Angebots.") : tx("Tag, an dem die Rechnung ausgestellt wird – meist heute.")}><input type="date" className={inp} disabled={ro} value={f.issue_date || ""} onChange={(e) => set("issue_date", e.target.value)} /></Field>
+          {f.kind !== "quote" && <Field label={tx("Leistungsdatum (wenn anders)")} hint={tx("Nur ausfüllen, wenn die Arbeit an einem anderen Tag war. Leer = gleicher Tag wie die Rechnung.")}><input type="date" className={inp} disabled={ro} value={f.supply_date || ""} onChange={(e) => set("supply_date", e.target.value)} title={tx("Tag, an dem die Arbeit gemacht oder die Ware geliefert wurde – nur nötig, wenn er nicht dem Rechnungsdatum entspricht.")} /></Field>}
+          {f.kind === "quote" && <Field label={tx("Gültig bis")} hint={tx("Bis zu diesem Tag gilt der angebotene Preis.")}><input type="date" className={inp} disabled={ro} value={f.due_date || ""} onChange={(e) => set("due_date", e.target.value)} data-valid-until /></Field>}
+          {f.kind === "invoice" && <Field label={tx("Fällig am")}
+            hint={tx("Bis zu diesem Tag muss der Kunde zahlen, danach „überfällig“. Leer = Rechnungsdatum + {0} Tage.", (contact && contact.payment_days) ?? ctx.s.payment_days)}
+            warn={f.due_date && f.issue_date && f.due_date <= f.issue_date ? tx("Fällig am Rechnungstag – die Rechnung ist schon ab morgen überfällig.") : null}><input type="date" className={inp} disabled={ro} value={f.due_date || ""} placeholder={addDays(f.issue_date || isoToday(), (contact && contact.payment_days) ?? ctx.s.payment_days)} onChange={(e) => set("due_date", e.target.value)} /></Field>}
           <Field label={tx("Währung")}>
             <select className={inp} disabled={ro} value={f.currency || "AED"} onChange={(e) => set("currency", e.target.value)}>{["AED", "USD", "EUR", "GBP", "SAR", "OMR", "BHD", "QAR", "KWD", "INR"].map((c) => <option key={c}>{c}</option>)}</select>
           </Field>
