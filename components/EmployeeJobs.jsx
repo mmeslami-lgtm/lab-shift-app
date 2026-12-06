@@ -27,14 +27,14 @@ const endOf = (start, dur) => { const e = (toMin(start) + (dur || 0)) % 1440; re
 const colorOf = (s) => { let h = 0; for (const c of String(s || "")) h = (h * 31 + c.charCodeAt(0)) >>> 0; return COLORS[h % COLORS.length]; };
 const initials = (n) => String(n || "?").trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
 
-function Avatars({ names, light }) {
+function Avatars({ names, light, compact }) {
   if (!names || !names.length) return null;
   return (
-    <span style={{ display: "inline-flex", alignItems: "center" }} title={names.join(", ")}>
+    <span style={{ display: compact ? "flex" : "inline-flex", alignItems: "center", minWidth: 0 }} title={names.join(", ")}>
       {names.slice(0, 4).map((n, i) => (
         <span key={i} aria-hidden="true" style={{ width: 26, height: 26, borderRadius: 999, marginLeft: i ? -7 : 0, display: "grid", placeItems: "center", fontSize: 10, fontWeight: 700, color: "#fff", background: colorOf(n), border: `2px solid ${light ? PRIMARY : "#fff"}` }}>{initials(n)}</span>
       ))}
-      <span style={{ marginLeft: 6, fontSize: 13, color: light ? "rgba(255,255,255,.85)" : MUTED }}>{tx("mit {0}", names.join(", "))}</span>
+      <span style={{ marginLeft: 6, fontSize: 13, color: light ? "rgba(255,255,255,.85)" : MUTED, ...(compact ? { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", minWidth: 0 } : {}) }}>{tx("mit {0}", names.join(", "))}</span>
     </span>
   );
 }
@@ -174,33 +174,34 @@ export default function EmployeeJobs({ org }) {
 
       {/* Große Karte: nächster Einsatz – oder freie Tage */}
       {rows !== null && (hero ? (
-        <div style={{ background: `linear-gradient(135deg, ${PRIMARY} 0%, #34539A 100%)`, color: "#fff", borderRadius: 22, padding: "16px 18px", marginBottom: 16, boxShadow: "0 6px 18px rgba(36,59,107,.25)" }}>
+        <div style={{ background: `linear-gradient(135deg, ${PRIMARY} 0%, #34539A 100%)`, color: "#fff", borderRadius: 20, padding: "12px 14px", marginBottom: 14, boxShadow: "0 6px 18px rgba(36,59,107,.25)" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, opacity: 0.9 }}>
             {(isNow(hero) || hero.arrived_at) && <span aria-hidden="true" style={{ width: 9, height: 9, borderRadius: 999, background: hero.arrived_at && endMin(hero) < nowMin ? "#FB923C" : "#4ADE80", boxShadow: "0 0 0 4px rgba(74,222,128,.25)" }} />}
             <span>{isNow(hero) || hero.arrived_at ? "" : tx("Dein nächster Einsatz") + " · "}{countdown(hero)}</span>
           </div>
-          <div className="tn" style={{ fontSize: 32, fontWeight: 750, letterSpacing: -0.8, margin: "6px 0 2px" }}>{hero.start_time} – {endOf(hero.start_time, hero.duration_min)}</div>
-          <div style={{ fontSize: 18, fontWeight: 650 }}>{hero.customer}</div>
-          <div style={{ fontSize: 14, opacity: 0.85, marginTop: 2, display: "flex", gap: 5, alignItems: "flex-start" }}><MapPin size={15} style={{ flex: "0 0 auto", marginTop: 2 }} />{hero.address}</div>
-          {hero.service && <span style={{ display: "inline-block", marginTop: 8, background: "rgba(255,255,255,.16)", borderRadius: 999, padding: "3px 10px", fontSize: 13 }}>{hero.service}</span>}
-          {hero.team && hero.team.length > 0 && <div style={{ marginTop: 10 }}><Avatars names={hero.team} light /></div>}
+          <div className="tn" style={{ fontSize: 26, fontWeight: 750, letterSpacing: -0.6, margin: "2px 0 0", lineHeight: 1.15 }}>{hero.start_time} – {endOf(hero.start_time, hero.duration_min)}</div>
+          {/* 06.12.2026 (Wunsch): kompakter fürs Handy – Kunde und Adresse je eine Zeile, Team in einer Zeile */}
+          <div style={{ fontSize: 17, fontWeight: 650, marginTop: 2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{hero.customer}</div>
+          <div style={{ fontSize: 13, opacity: 0.85, marginTop: 1, display: "flex", gap: 5, alignItems: "center", minWidth: 0 }}><MapPin size={14} style={{ flex: "0 0 auto" }} /><span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{hero.address}</span></div>
+          {hero.service && <span style={{ display: "inline-block", marginTop: 6, background: "rgba(255,255,255,.16)", borderRadius: 999, padding: "2px 9px", fontSize: 12, maxWidth: "100%", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", boxSizing: "border-box" }}>{hero.service}</span>}
+          {hero.team && hero.team.length > 0 && <div style={{ marginTop: 6 }}><Avatars names={hero.team} light compact /></div>}
           {hero.work_date === today && hero.arrived_at ? (
             // 04.12.2026 (Wunsch): „Fertig“ nicht an derselben Stelle wie „Ich bin da“ – dort steht jetzt nur der Hinweis „Vor Ort“,
             // der Knopf liegt weiter unten und ist nach dem Ankommen 3 Sekunden gesperrt.
             <div>
-              <div aria-live="polite" style={{ marginTop: 14, minHeight: 48, borderRadius: 14, background: "rgba(255,255,255,.14)", color: "#fff", fontSize: 15, fontWeight: 650, display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}>📍 {tx("Vor Ort seit {0}", tsHm(hero.arrived_at))}</div>
+              <div aria-live="polite" style={{ marginTop: 10, minHeight: 40, borderRadius: 14, background: "rgba(255,255,255,.14)", color: "#fff", fontSize: 15, fontWeight: 650, display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}>📍 {tx("Vor Ort seit {0}", tsHm(hero.arrived_at))}</div>
               <button type="button" onClick={() => setSheet({ job: hero, step: "choose", reason: "", rest: 60 })} disabled={act || lock}
-                style={{ marginTop: 34, width: "100%", border: 0, minHeight: 50, borderRadius: 14, background: "#22C55E", color: "#fff", fontSize: 17, fontWeight: 750, cursor: act || lock ? "default" : "pointer", opacity: lock ? 0.55 : 1 }}>✓ {tx("Fertig")}</button>
+                style={{ marginTop: 22, width: "100%", border: 0, minHeight: 46, borderRadius: 14, background: "#22C55E", color: "#fff", fontSize: 17, fontWeight: 750, cursor: act || lock ? "default" : "pointer", opacity: lock ? 0.55 : 1 }}>✓ {tx("Fertig")}</button>
             </div>
           ) : (
-            <div style={{ display: "grid", gridTemplateColumns: hero.work_date === today && routeOf(hero) ? "1fr 1fr" : "1fr", gap: 8, marginTop: 14 }}>
+            <div style={{ display: "grid", gridTemplateColumns: hero.work_date === today && routeOf(hero) ? "1fr 1fr" : "1fr", gap: 8, marginTop: 10 }}>
               {routeOf(hero) && (
-                <a href={routeOf(hero)} target="_blank" rel="noopener noreferrer" style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8, minHeight: 48, borderRadius: 14, background: hero.work_date === today ? "rgba(255,255,255,.16)" : "#fff", color: hero.work_date === today ? "#fff" : PRIMARY, fontSize: 16, fontWeight: 700, textDecoration: "none" }}>
+                <a href={routeOf(hero)} target="_blank" rel="noopener noreferrer" style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8, minHeight: 44, borderRadius: 14, background: hero.work_date === today ? "rgba(255,255,255,.16)" : "#fff", color: hero.work_date === today ? "#fff" : PRIMARY, fontSize: 15, fontWeight: 700, textDecoration: "none" }}>
                   <Navigation size={18} />{hero.work_date === today ? tx("Route") : tx("Route starten")}
                 </a>
               )}
               {hero.work_date === today && (
-                <button type="button" onClick={() => checkin(hero)} disabled={act} style={{ border: 0, minHeight: 48, borderRadius: 14, background: "#fff", color: PRIMARY, fontSize: 16, fontWeight: 750, cursor: "pointer" }}>▶ {tx("Ich bin da")}</button>
+                <button type="button" onClick={() => checkin(hero)} disabled={act} style={{ border: 0, minHeight: 44, borderRadius: 14, background: "#fff", color: PRIMARY, fontSize: 15, fontWeight: 750, cursor: "pointer" }}>▶ {tx("Ich bin da")}</button>
               )}
             </div>
           )}
@@ -219,7 +220,7 @@ export default function EmployeeJobs({ org }) {
               </div>
             ) : (
               <button type="button" onClick={() => setArrEdit({ at: hero.start_time.slice(0, 5) <= `${pad(Math.floor(nowMin / 60))}:${pad(nowMin % 60)}` ? hero.start_time.slice(0, 5) : `${pad(Math.floor(nowMin / 60))}:${pad(nowMin % 60)}` })}
-                style={{ marginTop: 8, border: 0, background: "none", color: "rgba(255,255,255,.85)", fontSize: 13, textDecoration: "underline", cursor: "pointer", padding: 0 }} data-arrive-earlier>{tx("„Ich bin da“ vergessen? Uhrzeit nachtragen")}</button>
+                style={{ marginTop: 6, border: 0, background: "none", color: "rgba(255,255,255,.8)", fontSize: 12, textDecoration: "underline", cursor: "pointer", padding: 0 }} data-arrive-earlier>{tx("„Ich bin da“ vergessen? Uhrzeit nachtragen")}</button>
             )
           )}
         </div>
