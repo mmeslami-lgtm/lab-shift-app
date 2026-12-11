@@ -99,6 +99,7 @@ export async function POST(request) {
     }
     return json({ text: lang === "en" ? "That took too many steps. Shall I send the question to support?" : "Das war zu aufwendig. Soll ich die Frage an den Support senden?", support: true });
   } catch (e) {
-    return json({ text: lang === "en" ? "The assistant is not reachable right now. I can send your question to our support team." : "Der Assistent ist gerade nicht erreichbar. Ich kann Ihre Frage an unseren Support senden.", support: true, error: String(e.message || e).slice(0, 200) });
+    console.error("assistant", String(e.message || e).slice(0, 300));
+    return json({ text: lang === "en" ? "The assistant is not reachable right now. I can send your question to our support team." : "Der Assistent ist gerade nicht erreichbar. Ich kann Ihre Frage an unseren Support senden.", support: true }); /* Fehler nur im Server-Log */
   }
 }

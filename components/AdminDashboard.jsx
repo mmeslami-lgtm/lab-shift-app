@@ -1029,10 +1029,10 @@ function Ticket({ t, api, reload, claudeOk }) {
           <div style={{ ...box, background: "#fff", whiteSpace: "pre-wrap" }} data-claude-draft>{draft}</div>
         </>
       )}
-      <div style={lbl}>Antwort an den Kunden (erscheint im Assistenten + per E-Mail)</div>
+      <div style={lbl}>Antwort an den Kunden (erscheint nur im Assistenten / Roboter)</div>
       <textarea rows={6} value={answer} onChange={(e) => setAnswer(e.target.value)} style={box} placeholder="Antwort hier einfügen oder schreiben …" data-support-answer-input />
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 6, alignItems: "center" }}>
-        <button type="button" style={{ ...ghost, background: "#1F6347", color: "#fff", borderColor: "#1F6347" }} disabled={!!busy || !answer.trim()} onClick={async () => { const r = await run("a", { action: "support_answer", id: t.id, answer }); if (r) { setMsg(r.mailSent ? "Gesendet ✓ (App + E-Mail)" : "Gesendet ✓ (in der App; E-Mail ging nicht)"); reload(); } }} data-support-send>{busy === "a" ? "Sendet …" : t.status === "answered" ? "Antwort ändern und erneut senden" : "Antwort senden"}</button>
+        <button type="button" style={{ ...ghost, background: "#1F6347", color: "#fff", borderColor: "#1F6347" }} disabled={!!busy || !answer.trim()} onClick={async () => { const r = await run("a", { action: "support_answer", id: t.id, answer }); if (r) { setMsg("Gesendet ✓ (im Assistenten)"); reload(); } }} data-support-send>{busy === "a" ? "Sendet …" : t.status === "answered" ? "Antwort ändern und erneut senden" : "Antwort senden"}</button>
         {t.status !== "closed" ? <button type="button" style={ghost} disabled={!!busy} onClick={async () => { if (await run("x", { action: "support_status", id: t.id, status: "closed" }, "Als erledigt markiert.")) reload(); }}>Als erledigt markieren</button>
           : <button type="button" style={ghost} disabled={!!busy} onClick={async () => { if (await run("x", { action: "support_status", id: t.id, status: "open" }, "Wieder offen.")) reload(); }}>Wieder öffnen</button>}
         {msg && <span role="status" style={{ fontSize: 13, color: /Fehler|ging nicht|nicht/.test(msg) && !/✓/.test(msg) ? "#B3263E" : "#1F6347" }}>{msg}</span>}
