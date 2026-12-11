@@ -9,6 +9,15 @@ import { myAreas } from "../lib/homeRoute";
 export default function SignedInRedirect() {
   useEffect(() => {
     if (!supabaseConfigured) return;
+    // 11.12.2026 (Wunsch): „← www.dienstigo.de“ auf /login führt mit ?web=1 hierher – dann die Website zeigen
+    // und in diesem Tab nicht mehr umleiten (sonst landet man sofort wieder auf der Bereichsauswahl).
+    try {
+      if (new URLSearchParams(window.location.search).get("web") === "1") {
+        sessionStorage.setItem("dg-web", "1");
+        const u = new URL(window.location.href); u.searchParams.delete("web"); window.history.replaceState(null, "", u);
+      }
+      if (sessionStorage.getItem("dg-web") === "1") return;
+    } catch (e) { /* ohne sessionStorage: wie bisher */ }
     let cancelled = false;
     supabase.auth.getSession().then(async ({ data }) => {
       if (cancelled || !data.session) return;

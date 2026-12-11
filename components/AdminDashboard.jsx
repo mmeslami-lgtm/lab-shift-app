@@ -54,6 +54,8 @@ export default function AdminDashboard({ view = "admin" }) {
   const [openId, setOpenId] = useState(null);
   const [detail, setDetail] = useState(null);
   const openIdRef = useRef(openId); openIdRef.current = openId;
+  const [fromFin, setFromFin] = useState(false);
+  useEffect(() => { try { setFromFin(new URLSearchParams(window.location.search).get("von") === "finanzen"); } catch (e) { /* ignore */ } }, [openId]);
   const [showDone, setShowDone] = useState(false);
   const [tzPlan, setTzPlan] = useState({}); // Demo-Anfrage -> gewählte Art der Testfirma (Standard: allgemein)
   const [regSel, setRegSel] = useState({}); // Registrierung -> Auswahl vor „Annehmen“ (vorbelegt aus dem Formular)
@@ -97,7 +99,7 @@ export default function AdminDashboard({ view = "admin" }) {
   }, []);
   const openFirm = useCallback((id) => {
     setDetail(null); setOpenId(id); openIdRef.current = id;
-    try { const u = new URL(window.location.href); if (id) u.searchParams.set("firma", id); else u.searchParams.delete("firma"); window.history.pushState({ firma: id || null }, "", u); } catch (e) { /* ignore */ }
+    try { const u = new URL(window.location.href); if (id) u.searchParams.set("firma", id); else { u.searchParams.delete("firma"); u.searchParams.delete("von"); } window.history.pushState({ firma: id || null }, "", u); } catch (e) { /* ignore */ }
     if (id) { loadFirm(id); window.scrollTo({ top: 0 }); }
   }, [loadFirm]);
   useEffect(() => {
@@ -112,7 +114,7 @@ export default function AdminDashboard({ view = "admin" }) {
 
   const load = useCallback(async () => {
     const r = await api("GET");
-    if (r.status === 200) setState({ status: "ok", me: r.me, firms: r.firms, demo: r.demoRequests || [], holidays: r.holidays });
+    if (r.status === 200) setState({ status: "ok", me: r.me, firms: r.firms, demo: r.demoRequests || [], holidays: r.holidays, supportOpen: r.supportOpen || 0 });
     else if (r.status === 403) setState({ status: "forbidden" });
     else if (r.status === 401) setState({ status: "login" });
     else setState({ status: "error", message: r.error || "Fehler" });
@@ -174,7 +176,7 @@ export default function AdminDashboard({ view = "admin" }) {
   if (state.status === "forbidden") return shell(<><h1 style={{ fontSize: 22, fontWeight: 750 }}>Kein Zugriff</h1><div style={card}>Dieses Konto ist kein Plattform-Administrator.<div style={{ marginTop: 12 }}><button style={logoutBtn} onClick={() => supabase.auth.signOut()}>Abmelden</button></div></div></>);
   if (state.status === "error") return shell(<div style={{ ...card, background: "#FCE5EA", color: "#8A2A3E" }}>Fehler: {state.message}</div>);
 
-  const { firms, me, demo = [], holidays = null } = state;
+  const { firms, me, demo = [], holidays = null, supportOpen = 0 } = state;
   const isClosed = (d) => d.status === "erledigt" || d.status === "abgelehnt";
   const demoOpen = demo.filter((d) => !isClosed(d)).length;
   const demoShown = showDone ? demo : demo.filter((d) => !isClosed(d));
@@ -199,6 +201,22 @@ export default function AdminDashboard({ view = "admin" }) {
   const toggleProducts = (key) => setNf((f) => ({ ...f, products: { ...f.products, [key]: !f.products[key] } }));
 
   // Finanzen = eigene Seite /admin/finanzen (gleiche Anmeldung, gleiche Daten, nur Abrechnung).
+  // 11.12.2026: Support – Fragen aus dem KI-Assistenten beantworten (eigene Seite /admin/support)
+  if (view === "support") {
+    return shell(
+      <>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 12 }}>
+          <div><div style={{ fontSize: 13, color: MUTED }}>Angemeldet als {me}</div><h1 style={{ fontSize: 24, fontWeight: 750, letterSpacing: -0.4, margin: 0 }}>Support</h1></div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <a href="/admin" style={navBtn}>← Plattform-Verwaltung</a>
+            <button style={logoutBtn} onClick={() => supabase.auth.signOut()}>Abmelden</button>
+          </div>
+        </div>
+        <SupportView api={api} />
+      </>
+    );
+  }
+
   if (view === "finanzen") {
     const sorted = [...firms].sort((a, b) => {
       const rank = (f) => { const k = (dueState(f.billing) || {}).kind; return k === "over" ? 0 : k === "soon" ? 1 : f.billing ? 2 : 3; };
@@ -229,7 +247,7 @@ export default function AdminDashboard({ view = "admin" }) {
                     <button type="button" style={ghost} onClick={() => openFirm(null)} aria-label="Schließen">✕</button>
                   </div>
                   <div style={{ marginTop: 10 }}><BillingBox f={detail} act={act} busy={busy} label={label} full /></div>
-                  <a href={`/admin?firma=${detail.id}`} style={{ fontSize: 13, color: PRIMARY }}>Alle Einstellungen der Firma →</a>
+                  <a href={`/admin?firma=${detail.id}&von=finanzen`} style={{ fontSize: 13, color: PRIMARY }}>Alle Einstellungen der Firma →</a>
                 </>
               )}
             </div>
@@ -244,6 +262,7 @@ export default function AdminDashboard({ view = "admin" }) {
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 12 }}>
         <div><div style={{ fontSize: 13, color: MUTED }}>Angemeldet als {me}</div><h1 style={{ fontSize: 24, fontWeight: 750, letterSpacing: -0.4, margin: 0 }}>Plattform-Verwaltung</h1></div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <a href="/admin/support" data-support-link style={navBtn}>Support{supportOpen > 0 && <span style={{ fontSize: 12, fontWeight: 750, color: "#fff", background: "#1E8A73", borderRadius: 999, padding: "1px 8px" }}>{supportOpen} offen</span>}</a>
           <FinanzenLink firms={firms} />
           <button style={logoutBtn} onClick={() => supabase.auth.signOut()}>Abmelden</button>
         </div>
@@ -409,7 +428,13 @@ export default function AdminDashboard({ view = "admin" }) {
       <HolidaysUAE holidays={holidays} act={act} busy={busy} label={label} />
       </>)}
 
-      {openId && <button type="button" style={{ ...ghost, margin: "4px 0 10px" }} onClick={() => openFirm(null)} data-firm-back>← Alle Firmen</button>}
+      {openId && (
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "4px 0 10px" }}>
+          <button type="button" style={ghost} onClick={() => openFirm(null)} data-firm-back>← Alle Firmen</button>
+          {/* 11.12.2026: aus „Finanzen“ gekommen → zurück zur selben Firma in Finanzen */}
+          {fromFin && <a href={`/admin/finanzen?firma=${openId}`} style={{ ...ghost, textDecoration: "none" }} data-firm-back-fin>← Zurück zu Finanzen</a>}
+        </div>
+      )}
       {openId && !detail && <div style={{ ...card, color: MUTED }}>Firma wird geladen …</div>}
       {!openId && <FirmList firms={firms} onOpen={openFirm} />}
       {(detail ? [detail] : []).map((f) => (
@@ -670,18 +695,21 @@ function BillingBox({ f, act, busy, label, full = false }) {
             <span><span style={{ color: MUTED }}>Bezahlt gesamt:</span> <b>{eur(pays.reduce((a, p) => a + Number(p.amount || 0), 0))}</b></span>
             {b && b.next_due && <span><span style={{ color: MUTED }}>Nächste Fälligkeit:</span> <b>{dayDE(b.next_due)}</b></span>}
           </div>
-          {pays.length === 0 ? <div style={{ fontSize: 13, color: MUTED }}>Noch keine Zahlungen erfasst.</div> : (
+          {pays.length === 0 ? <div style={{ fontSize: 13, color: MUTED }}>Noch keine Zahlungen erfasst. Jede Zahlung, die Sie hier mit „Zahlung erhalten“ bestätigen, bleibt dauerhaft in dieser Liste – nach Jahren gruppiert.</div> : (
             <div style={{ overflowX: "auto" }}>
               <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
                 <thead><tr style={{ textAlign: "left", color: MUTED }}><th style={{ padding: "4px 6px" }}>Eingegangen am</th><th style={{ padding: "4px 6px", textAlign: "right" }}>Betrag</th><th style={{ padding: "4px 6px" }}>für Fälligkeit</th><th style={{ padding: "4px 6px" }}>erfasst am</th><th /></tr></thead>
-                <tbody>{pays.map((p, i) => (
-                  <tr key={p.id} data-payment={p.id} style={{ borderTop: `1px solid ${LINE}` }}>
+                <tbody>{pays.map((p, i) => (<React.Fragment key={p.id}>
+                  {(i === 0 || String(pays[i - 1].paid_on).slice(0, 4) !== String(p.paid_on).slice(0, 4)) && (
+                    <tr data-pay-year={String(p.paid_on).slice(0, 4)}><td colSpan={5} style={{ padding: "8px 6px 3px", fontWeight: 750, fontSize: 13 }}>
+                      {String(p.paid_on).slice(0, 4)} <span style={{ color: MUTED, fontWeight: 500 }}>· {eur(pays.filter((x) => String(x.paid_on).slice(0, 4) === String(p.paid_on).slice(0, 4)).reduce((a, x) => a + Number(x.amount || 0), 0))}</span></td></tr>)}
+                  <tr data-payment={p.id} style={{ borderTop: `1px solid ${LINE}` }}>
                     <td style={{ padding: "5px 6px" }}>{dayDE(p.paid_on)}</td>
                     <td style={{ padding: "5px 6px", textAlign: "right", fontWeight: 650 }}>{eur(p.amount)}</td>
                     <td style={{ padding: "5px 6px" }}>{p.for_due ? dayDE(p.for_due) : "–"}</td>
                     <td style={{ padding: "5px 6px", color: MUTED }}>{p.created_at ? fmt(p.created_at) : "–"}</td>
                     <td style={{ padding: "5px 6px", textAlign: "right" }}>{i === 0 && <button style={{ ...small, padding: "2px 8px", fontSize: 12, color: "#B3263E" }} disabled={busy} onClick={() => { if (window.confirm(`Zahlung vom ${dayDE(p.paid_on)} über ${eur(p.amount)} löschen? Die Fälligkeit wird wieder offen.`)) act({ action: "billing_payment_delete", id: p.id }, { key: "pd" + p.id, okText: "Zahlung gelöscht." }); }}>{label("pd" + p.id, "Rückgängig")}</button>}</td>
-                  </tr>))}</tbody>
+                  </tr></React.Fragment>))}</tbody>
               </table>
             </div>
           )}
@@ -882,31 +910,133 @@ function FirmList({ firms, onOpen }) {
   );
 }
 
+// 11.12.2026 (Wunsch): farbige Punkte wie in der Firmenliste – rot überfällig, orange bald fällig, grün bezahlt, grau ohne Abrechnung
+const finShort = (b) => { const n = daysUntil(b.next_due); return n < 0 ? `überfällig · ${-n} ${n === -1 ? "Tag" : "Tage"}` : n === 0 ? "heute fällig" : n <= 7 ? `fällig in ${n} ${n === 1 ? "Tag" : "Tagen"}` : `fällig am ${dayDE(b.next_due)}`; };
+const FIN_DOT = { over: "#C0262D", soon: "#E07B00", ok: "#1F9D63", none: "#A7B0C0" };
 function FinanceList({ firms, onOpen }) {
   const [state, setState] = useState("all");
-  const C = useListControls(firms, (f) => { const k = (dueState(f.billing) || {}).kind; return state === "all" || (state === "none" ? !f.billing : k === state); });
+  const [country, setCountry] = useState("");
+  const [product, setProduct] = useState("");
+  const [cycle, setCycle] = useState("");
+  const [active, setActive] = useState("");
+  const C = useListControls(firms, (f) => { const k = (dueState(f.billing) || {}).kind;
+    return (state === "all" || (state === "none" ? !f.billing : k === state)) && (!country || f.land.country === country) && (!product || (f.products && f.products[product]))
+      && (!cycle || (f.billing && f.billing.cycle === cycle)) && (!active || (active === "on" ? f.active : !f.active)); });
+  const sel = { ...fld, width: "auto", marginTop: 0, padding: "7px 9px", fontSize: 14 };
   const n = (k) => firms.filter((f) => (k === "none" ? !f.billing : (dueState(f.billing) || {}).kind === k)).length;
   return (
     <div style={card} data-fin-list>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <input type="search" value={C.q} onChange={(e) => C.setQ(e.target.value)} placeholder="🔍 Firma suchen …" aria-label="Firma suchen" style={{ ...fld, marginTop: 0, flex: "1 1 220px", width: "auto" }} />
+        <select aria-label="Land" value={country} onChange={(e) => { setCountry(e.target.value); C.setPage(0); }} style={sel} data-fin-country><option value="">Land: alle</option>{Object.keys(COUNTRIES).map((k) => <option key={k} value={k}>{countryName(k)}</option>)}</select>
+        <select aria-label="Produkt" value={product} onChange={(e) => { setProduct(e.target.value); C.setPage(0); }} style={sel}><option value="">Produkt: alle</option>{Object.keys(PRODUCT_LABEL).map((k) => <option key={k} value={k}>{PRODUCT_LABEL[k]}</option>)}</select>
+        <select aria-label="Zahlweise" value={cycle} onChange={(e) => { setCycle(e.target.value); C.setPage(0); }} style={sel}><option value="">Zahlweise: alle</option><option value="monatlich">monatlich</option><option value="jaehrlich">jährlich</option></select>
+        <select aria-label="Firma aktiv" value={active} onChange={(e) => { setActive(e.target.value); C.setPage(0); }} style={sel}><option value="">aktiv + deaktiviert</option><option value="on">nur aktive</option><option value="off">nur deaktivierte</option></select>
       </div>
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
-        {[["all", "Alle", firms.length], ["over", "überfällig", n("over")], ["soon", "bald fällig", n("soon")], ["none", "ohne Abrechnung", n("none")]].map(([k, t, c]) => (
-          <button key={k} type="button" style={chipBtn(state === k)} onClick={() => { setState(k); C.setPage(0); }} data-fin-filter={k}>{t} {c}</button>
+        {[["all", "Alle", firms.length], ["over", "überfällig", n("over")], ["soon", "bald fällig", n("soon")], ["ok", "bezahlt", n("ok")], ["none", "ohne Abrechnung", n("none")]].map(([k, t, c]) => (
+          <button key={k} type="button" style={chipBtn(state === k)} onClick={() => { setState(k); C.setPage(0); }} data-fin-filter={k}>{FIN_DOT[k] && <span style={{ width: 8, height: 8, borderRadius: 999, background: FIN_DOT[k] }} />}{t} {c}</button>
         ))}
       </div>
       <div style={{ marginTop: 10, borderBottom: `1px solid ${LINE}` }}>
         {C.slice.length === 0 && <div style={{ padding: 12, color: MUTED, fontSize: 14 }}>Keine Firma gefunden.</div>}
         {C.slice.map((f) => { const st = dueState(f.billing); const b = f.billing; return (
-          <button key={f.id} type="button" className="dg-row" style={rowBtn} onClick={() => onOpen(f.id)} data-fin-firm={f.id}>
+          <button key={f.id} type="button" className="dg-row" style={rowBtn} onClick={() => onOpen(f.id)} data-fin-firm={f.id} title={st ? st.text : "ohne Abrechnung"}>
+            <span data-fin-dot={st ? st.kind : "none"} style={{ width: 9, height: 9, borderRadius: 999, background: FIN_DOT[st ? st.kind : "none"], flex: "0 0 auto" }} />
             <span style={{ fontWeight: 650, flex: "1 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{f.name}{!f.active ? <span style={{ fontSize: 12, color: "#8A2A3E", fontWeight: 500 }}> · deaktiviert</span> : null}</span>
             <span style={{ flex: "0 0 auto", color: MUTED, fontSize: 13 }}>{FLAG[f.land.country] || ""} {countryName(f.land.country)}</span>
             <span style={{ flex: "0 0 7rem", textAlign: "right", fontSize: 13 }}>{b ? `${eur(b.amount)} / ${b.cycle === "jaehrlich" ? "J." : "M."}` : <span style={{ color: MUTED }}>–</span>}</span>
-            <span style={{ flex: "0 0 9.5rem", textAlign: "right" }}>{st ? <span style={{ fontSize: 12, fontWeight: 650, borderRadius: 999, padding: "2px 9px", background: st.bg, color: st.fg }}>{st.text}</span> : null}</span>
+            <span style={{ flex: "0 0 10rem", textAlign: "right" }}>{st ? <span style={{ fontSize: 12, fontWeight: 650, borderRadius: 999, padding: "2px 9px", background: st.bg, color: st.fg, whiteSpace: "nowrap" }}>{finShort(b)}</span> : null}</span>
           </button>); })}
       </div>
       <Pager pg={C.pg} pages={C.pages} total={C.list.length} setPage={C.setPage} />
+    </div>
+  );
+}
+
+
+// ---------- 11.12.2026: Support ----------
+function SupportView({ api }) {
+  const [list, setList] = useState(null);
+  const [claudeOk, setClaudeOk] = useState(true);
+  const [filter, setFilter] = useState("open");
+  const [openT, setOpenT] = useState(null);
+  const [err, setErr] = useState("");
+  const load = useCallback(async () => {
+    const { data } = await supabase.auth.getSession();
+    const res = await fetch("/api/admin?support=1", { headers: { Authorization: `Bearer ${data.session ? data.session.access_token : ""}` } });
+    let out = {}; try { out = await res.json(); } catch (e) { /* ignore */ }
+    if (!res.ok) { setErr(out.error || "Konnte nicht geladen werden."); setList([]); return; }
+    setList(out.tickets || []); setClaudeOk(!!out.claude);
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  if (!list) return <div style={{ ...card, color: MUTED }}>Lädt …</div>;
+  const shown = list.filter((t) => filter === "all" || t.status === filter);
+  const n = (k) => list.filter((t) => t.status === k).length;
+  return (
+    <>
+      {err && <div role="alert" style={{ ...errBox, marginBottom: 12 }}>{err}</div>}
+      {!claudeOk && <div style={{ ...card, background: "#FFF4DB", fontSize: 14 }}>Claude ist noch nicht verbunden: in Vercel unter Settings → Environment Variables den Schlüssel <code>ANTHROPIC_API_KEY</code> eintragen und neu bereitstellen. Bis dahin beantwortet der Assistent keine Fragen und schickt sie direkt hierher.</div>}
+      <div style={card}>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 8 }}>
+          {[["open", "Offen", n("open")], ["answered", "Beantwortet", n("answered")], ["closed", "Erledigt", n("closed")], ["all", "Alle", list.length]].map(([k, t, c]) => (
+            <button key={k} type="button" style={chipBtn(filter === k)} onClick={() => setFilter(k)} data-support-filter={k}>{t} {c}</button>))}
+        </div>
+        {shown.length === 0 && <div style={{ padding: 12, color: MUTED, fontSize: 14 }}>Keine Fragen.</div>}
+        {shown.map((t) => (
+          <div key={t.id} style={{ borderTop: `1px solid ${LINE}` }}>
+            <button type="button" className="dg-row" style={{ ...rowBtn, borderTop: 0 }} onClick={() => setOpenT(openT === t.id ? null : t.id)} data-ticket={t.id}>
+              <span style={{ width: 9, height: 9, borderRadius: 999, background: t.status === "open" ? "#E07B00" : t.status === "answered" ? "#1F9D63" : "#A7B0C0", flex: "0 0 auto" }} />
+              <span style={{ flex: "0 0 7.5rem", color: MUTED, fontSize: 12.5 }}>{fmt(t.created_at)}</span>
+              <span style={{ flex: "0 0 13rem", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}><b>{t.org_name}</b> · {t.user_name || t.user_email}</span>
+              <span style={{ flex: "1 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "#46516A" }}>{t.question}</span>
+            </button>
+            {openT === t.id && <Ticket t={t} api={api} reload={load} claudeOk={claudeOk} />}
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}
+
+function Ticket({ t, api, reload, claudeOk }) {
+  const [prompt, setPrompt] = useState(`Kundenfrage (Firma „${t.org_name}“, Bereich ${t.area || "–"}):\n${t.question}`);
+  const [draft, setDraft] = useState("");
+  const [answer, setAnswer] = useState(t.answer || "");
+  const [busy, setBusy] = useState("");
+  const [msg, setMsg] = useState("");
+  const copy = async (text) => { try { await navigator.clipboard.writeText(text); setMsg("Kopiert ✓"); } catch (e) { setMsg("Kopieren ging nicht – bitte markieren und Strg+C."); } };
+  const run = async (key, body, ok) => { setBusy(key); setMsg(""); const r = await api("POST", body); setBusy(""); if (r.status !== 200) { setMsg(r.error || "Fehler."); return null; } if (ok) setMsg(ok); return r; };
+  const box = { width: "100%", boxSizing: "border-box", border: `1.5px solid ${LINE}`, borderRadius: 10, padding: "8px 10px", fontSize: 14, fontFamily: "inherit" };
+  const lbl = { fontSize: 12, fontWeight: 650, color: MUTED, margin: "10px 0 4px", display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center" };
+  const small = { ...ghost, padding: "3px 9px", fontSize: 12 };
+  return (
+    <div data-ticket-open={t.id} style={{ background: "#F7F9FC", borderRadius: 12, padding: "10px 12px", margin: "0 0 10px" }}>
+      <div style={{ fontSize: 12.5, color: MUTED }}>{t.user_name ? `${t.user_name} · ` : ""}{t.user_email} · {t.area || "–"} · Status: {t.status === "open" ? "offen" : t.status === "answered" ? `beantwortet ${fmt(t.answered_at)}${t.mail_sent ? " · E-Mail ✓" : ""}${t.seen_at ? " · gelesen ✓" : ""}` : "erledigt"}</div>
+      <div style={lbl}>Frage des Kunden <button type="button" style={small} onClick={() => copy(t.question)}>⧉ Kopieren</button></div>
+      <div style={{ ...box, background: "#fff", whiteSpace: "pre-wrap" }}>{t.question}</div>
+      {Array.isArray(t.transcript) && t.transcript.length > 1 && (
+        <details style={{ marginTop: 6 }}><summary style={{ cursor: "pointer", fontSize: 12.5, color: MUTED }}>Verlauf mit dem Assistenten ({t.transcript.length})</summary>
+          {t.transcript.map((m, i) => <div key={i} style={{ fontSize: 13, margin: "4px 0", whiteSpace: "pre-wrap" }}><b>{m.role === "user" ? "Kunde" : "Assistent"}:</b> {m.content}</div>)}</details>)}
+      <div style={lbl}>Claude (direkt verbunden) {!claudeOk && <span style={{ color: "#A35400" }}>noch nicht eingerichtet</span>}</div>
+      <textarea rows={4} value={prompt} onChange={(e) => setPrompt(e.target.value)} style={box} data-claude-prompt />
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 6 }}>
+        <button type="button" style={{ ...ghost, background: PRIMARY, color: "#fff", borderColor: PRIMARY }} disabled={!!busy || !claudeOk} onClick={async () => { const r = await run("c", { action: "claude_ask", prompt }); if (r) setDraft(r.text || ""); }} data-claude-ask>{busy === "c" ? "Claude denkt …" : "Claude fragen ➜"}</button>
+      </div>
+      {draft && (
+        <>
+          <div style={lbl}>Antwort von Claude <span style={{ display: "flex", gap: 6 }}><button type="button" style={small} onClick={() => copy(draft)}>⧉ Kopieren</button><button type="button" style={small} onClick={() => setAnswer(draft)} data-claude-take>→ In die Antwort übernehmen</button></span></div>
+          <div style={{ ...box, background: "#fff", whiteSpace: "pre-wrap" }} data-claude-draft>{draft}</div>
+        </>
+      )}
+      <div style={lbl}>Antwort an den Kunden (erscheint im Assistenten + per E-Mail)</div>
+      <textarea rows={6} value={answer} onChange={(e) => setAnswer(e.target.value)} style={box} placeholder="Antwort hier einfügen oder schreiben …" data-support-answer-input />
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 6, alignItems: "center" }}>
+        <button type="button" style={{ ...ghost, background: "#1F6347", color: "#fff", borderColor: "#1F6347" }} disabled={!!busy || !answer.trim()} onClick={async () => { const r = await run("a", { action: "support_answer", id: t.id, answer }); if (r) { setMsg(r.mailSent ? "Gesendet ✓ (App + E-Mail)" : "Gesendet ✓ (in der App; E-Mail ging nicht)"); reload(); } }} data-support-send>{busy === "a" ? "Sendet …" : t.status === "answered" ? "Antwort ändern und erneut senden" : "Antwort senden"}</button>
+        {t.status !== "closed" ? <button type="button" style={ghost} disabled={!!busy} onClick={async () => { if (await run("x", { action: "support_status", id: t.id, status: "closed" }, "Als erledigt markiert.")) reload(); }}>Als erledigt markieren</button>
+          : <button type="button" style={ghost} disabled={!!busy} onClick={async () => { if (await run("x", { action: "support_status", id: t.id, status: "open" }, "Wieder offen.")) reload(); }}>Wieder öffnen</button>}
+        {msg && <span role="status" style={{ fontSize: 13, color: /Fehler|ging nicht|nicht/.test(msg) && !/✓/.test(msg) ? "#B3263E" : "#1F6347" }}>{msg}</span>}
+      </div>
     </div>
   );
 }

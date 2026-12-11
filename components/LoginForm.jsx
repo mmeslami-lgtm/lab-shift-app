@@ -76,7 +76,7 @@ export default function LoginForm({ title, phone = false, brand = true }) {
     <form onSubmit={signIn} style={{ background: "#fff", borderRadius: 18, padding: 16, marginBottom: 12 }}>
       <div style={{ textAlign: "center", padding: "6px 0 14px", marginBottom: 12, borderBottom: `1px solid ${LINE}` }}>
         {brand && (
-          <a href="/" aria-label="Dienstigo" data-login-brand style={{ display: "inline-flex", alignItems: "center", gap: 9, textDecoration: "none", marginBottom: 12 }}>
+          <a href="/?web=1" aria-label="Dienstigo" data-login-brand style={{ display: "inline-flex", alignItems: "center", gap: 9, textDecoration: "none", marginBottom: 12 }}>
             <img src="/icons/icon-192.png" alt="" width="36" height="36" style={{ width: 36, height: 36, borderRadius: 10 }} />
             <span style={{ fontSize: 24, fontWeight: 800, letterSpacing: -0.5, color: PRIMARY }}>Dienstigo</span>
           </a>
