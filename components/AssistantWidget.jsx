@@ -124,7 +124,7 @@ export default function AssistantWidget({ org }) {
 
   return (
     <>
-      <style>{`.dg-bot-btn{right:22px;bottom:calc(env(safe-area-inset-bottom,0px) + 20px)}.dg-bot-bubble{right:20px;bottom:calc(env(safe-area-inset-bottom,0px) + 108px)}@media (max-width:767px){.dg-bot-btn{right:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 72px)}.dg-bot-bubble{right:10px;bottom:calc(env(safe-area-inset-bottom,0px) + 160px)}}`}</style>
+      <style>{`.dg-bot-btn{right:32px;bottom:calc(env(safe-area-inset-bottom,0px) + 20px)}.dg-bot-bubble{right:30px;bottom:calc(env(safe-area-inset-bottom,0px) + 108px)}@media (max-width:767px){.dg-bot-btn{right:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 50px)}.dg-bot-bubble{right:10px;bottom:calc(env(safe-area-inset-bottom,0px) + 138px)}}`}</style>
       {!open && (unread > 0 || hint) && (
         <button type="button" onClick={() => { setHint(false); setOpen(true); }} data-assistant-bubble className="dg-noprint dgp-noprint dg-bot-bubble" tabIndex={-1} aria-hidden="true"
           style={{ position: "fixed", zIndex: 70, background: "#1B2433", color: "#fff", border: "2px solid #F5C518", borderRadius: 16, padding: "7px 13px", fontSize: 14, fontWeight: 600, boxShadow: "0 6px 18px rgba(15,23,42,.25)", cursor: "pointer", whiteSpace: "nowrap" }}>
