@@ -123,16 +123,16 @@ export default function AssistantWidget({ org }) {
     <>
       {!open && (unread > 0 || hint) && (
         <button type="button" onClick={() => { setHint(false); setOpen(true); }} data-assistant-bubble className="dg-noprint dgp-noprint" tabIndex={-1} aria-hidden="true"
-          style={{ position: "fixed", right: 14, bottom: "calc(env(safe-area-inset-bottom, 0px) + 194px)", zIndex: 70, background: "#1B2433", color: "#fff", border: "2px solid #F5C518", borderRadius: 16, padding: "7px 13px", fontSize: 14, fontWeight: 600, boxShadow: "0 6px 18px rgba(15,23,42,.25)", cursor: "pointer", whiteSpace: "nowrap" }}>
+          style={{ position: "fixed", right: 10, bottom: "calc(env(safe-area-inset-bottom, 0px) + 108px)", zIndex: 70, background: "#1B2433", color: "#fff", border: "2px solid #F5C518", borderRadius: 16, padding: "7px 13px", fontSize: 14, fontWeight: 600, boxShadow: "0 6px 18px rgba(15,23,42,.25)", cursor: "pointer", whiteSpace: "nowrap" }}>
           {unread ? tx("Neue Antwort vom Support!") : tx("Hilfe? Fragen Sie mich!")}
-          <span aria-hidden="true" style={{ position: "absolute", right: 34, bottom: -8, width: 12, height: 12, background: "#1B2433", borderRight: "2px solid #F5C518", borderBottom: "2px solid #F5C518", transform: "rotate(45deg)" }} />
+          <span aria-hidden="true" style={{ position: "absolute", right: 30, bottom: -8, width: 12, height: 12, background: "#1B2433", borderRight: "2px solid #F5C518", borderBottom: "2px solid #F5C518", transform: "rotate(45deg)" }} />
         </button>
       )}
       {!open && (
         <button type="button" onClick={() => setOpen(true)} aria-label={unread ? tx("Assistent – neue Antwort vom Support") : tx("Dienstigo-Assistent öffnen")} data-assistant-open className="dg-noprint dgp-noprint"
-          style={{ position: "fixed", right: 14, bottom: "calc(env(safe-area-inset-bottom, 0px) + 84px)", zIndex: 70, width: 80, height: 104, border: 0, background: "transparent", display: "grid", placeItems: "center", cursor: "pointer", padding: 0, filter: "drop-shadow(0 3px 6px rgba(15,23,42,.18))" }}>
-          <Bot size={80} />
-          {unread > 0 && <span data-assistant-unread style={{ position: "absolute", top: 40, right: -2, minWidth: 20, height: 20, borderRadius: 999, background: "#E11D48", color: "#fff", fontSize: 12, fontWeight: 800, display: "grid", placeItems: "center", border: "2px solid #fff" }}>{unread}</span>}
+          style={{ position: "fixed", right: 12, bottom: "calc(env(safe-area-inset-bottom, 0px) + 20px)", zIndex: 70, width: 64, height: 83, border: 0, background: "transparent", display: "grid", placeItems: "center", cursor: "pointer", padding: 0, filter: "drop-shadow(0 3px 6px rgba(15,23,42,.18))" }}>
+          <Bot size={64} />
+          {unread > 0 && <span data-assistant-unread style={{ position: "absolute", top: 30, right: -4, minWidth: 20, height: 20, borderRadius: 999, background: "#E11D48", color: "#fff", fontSize: 12, fontWeight: 800, display: "grid", placeItems: "center", border: "2px solid #fff" }}>{unread}</span>}
         </button>
       )}
       {open && (
