@@ -14,7 +14,47 @@ const hm = (iso) => { try { const d = new Date(iso); return `${String(d.getDate(
 function Bot({ size = 44, still }) {
   const [reduce, setReduce] = useState(false);
   useEffect(() => { try { setReduce(window.matchMedia("(prefers-reduced-motion: reduce)").matches); } catch (e) { /* ignore */ } }, []);
-  return <img src={still || reduce ? "/icons/dienstigo-bot-static.svg" : "/icons/dienstigo-bot.svg"} alt="" width={size} height={size} style={{ display: "block", flex: "0 0 auto" }} />;
+  return <img src={still || reduce ? "/icons/dienstigo-bot-static.svg" : "/icons/dienstigo-bot.svg"} alt="" width={size} height={Math.round(size * 202 / 156)} style={{ display: "block", flex: "0 0 auto" }} />;
+}
+
+// Antworten lesbar zeigen: **fett**, Listen „1.“/„-“, Absätze; „---“ und # entfernen.
+function inline(t, key) {
+  const parts = String(t).split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((p, i) => /^\*\*[^*]+\*\*$/.test(p) ? <strong key={key + "-" + i}>{p.slice(2, -2)}</strong> : <React.Fragment key={key + "-" + i}>{p.replace(/\*\*/g, "")}</React.Fragment>);
+}
+// Interne Notizen (z. B. „Interne Notiz für das Team“) nie dem Kunden zeigen.
+export function cleanAnswer(t) {
+  const s = String(t || "");
+  const m = s.search(/(^|\n)\s*(\*\*)?\s*(یادداشت داخلی|interne notiz|internal note|hinweis für (das|unser) team|note for the team|ملاحظة داخلية)/i);
+  return (m >= 0 ? s.slice(0, m) : s).replace(/\n\s*[-–—_*]{3,}\s*$/,"").trim();
+}
+// Richtung nach dem ersten „starken“ Buchstaben (Persisch/Arabisch → rechts nach links).
+function rtlText(t) { const m = String(t || "").match(/[A-Za-zÄÖÜäöüß\u0590-\u08FF]/); return !!m && /[\u0590-\u08FF]/.test(m[0]); }
+function Rich({ text }) {
+  const lines = String(text || "").replace(/\r/g, "").split("\n");
+  const blocks = []; let para = [];
+  const flush = () => { if (para.length) { blocks.push({ k: "p", t: para.join(" ") }); para = []; } };
+  lines.forEach((raw) => {
+    const l = raw.trim();
+    if (!l || /^[-–—_*]{3,}$/.test(l)) { flush(); return; }
+    const h = l.replace(/^#{1,6}\s+/, "");
+    const num = h.match(/^(\d+)[.)]\s+(.*)$/), bul = h.match(/^[-•*]\s+(.*)$/);
+    if (num) { flush(); blocks.push({ k: "n", n: num[1], t: num[2] }); }
+    else if (bul) { flush(); blocks.push({ k: "b", t: bul[1] }); }
+    else if (h !== l) { flush(); blocks.push({ k: "h", t: h }); }
+    else para.push(h);
+  });
+  flush();
+  return (
+    <div dir={rtlText(text) ? "rtl" : "ltr"} style={{ display: "grid", gap: 6, lineHeight: 1.55, textAlign: "start" }}>
+      {blocks.map((b, i) => b.k === "n" || b.k === "b" ? (
+        <div key={i} style={{ display: "flex", gap: 7, alignItems: "baseline" }}>
+          <span style={{ flex: "0 0 auto", minWidth: 18, height: 18, borderRadius: 999, background: b.k === "n" ? NAVY : "transparent", color: b.k === "n" ? "#fff" : NAVY, fontSize: 11, fontWeight: 800, display: "inline-grid", placeItems: "center" }}>{b.k === "n" ? b.n : "•"}</span>
+          <span>{inline(b.t, i)}</span>
+        </div>
+      ) : <div key={i} style={b.k === "h" ? { fontWeight: 750 } : undefined}>{inline(b.t, i)}</div>)}
+    </div>
+  );
 }
 
 export default function AssistantWidget({ org }) {
@@ -83,16 +123,16 @@ export default function AssistantWidget({ org }) {
     <>
       {!open && (unread > 0 || hint) && (
         <button type="button" onClick={() => { setHint(false); setOpen(true); }} data-assistant-bubble className="dg-noprint dgp-noprint" tabIndex={-1} aria-hidden="true"
-          style={{ position: "fixed", right: 14, bottom: "calc(env(safe-area-inset-bottom, 0px) + 158px)", zIndex: 70, background: "#1B2433", color: "#fff", border: "2px solid #F5C518", borderRadius: 16, padding: "7px 13px", fontSize: 14, fontWeight: 600, boxShadow: "0 6px 18px rgba(15,23,42,.25)", cursor: "pointer", whiteSpace: "nowrap" }}>
+          style={{ position: "fixed", right: 14, bottom: "calc(env(safe-area-inset-bottom, 0px) + 194px)", zIndex: 70, background: "#1B2433", color: "#fff", border: "2px solid #F5C518", borderRadius: 16, padding: "7px 13px", fontSize: 14, fontWeight: 600, boxShadow: "0 6px 18px rgba(15,23,42,.25)", cursor: "pointer", whiteSpace: "nowrap" }}>
           {unread ? tx("Neue Antwort vom Support!") : tx("Hilfe? Fragen Sie mich!")}
-          <span aria-hidden="true" style={{ position: "absolute", right: 26, bottom: -8, width: 12, height: 12, background: "#1B2433", borderRight: "2px solid #F5C518", borderBottom: "2px solid #F5C518", transform: "rotate(45deg)" }} />
+          <span aria-hidden="true" style={{ position: "absolute", right: 34, bottom: -8, width: 12, height: 12, background: "#1B2433", borderRight: "2px solid #F5C518", borderBottom: "2px solid #F5C518", transform: "rotate(45deg)" }} />
         </button>
       )}
       {!open && (
         <button type="button" onClick={() => setOpen(true)} aria-label={unread ? tx("Assistent – neue Antwort vom Support") : tx("Dienstigo-Assistent öffnen")} data-assistant-open className="dg-noprint dgp-noprint"
-          style={{ position: "fixed", right: 14, bottom: "calc(env(safe-area-inset-bottom, 0px) + 84px)", zIndex: 70, width: 64, height: 64, borderRadius: 999, border: "2px solid #C9D2E3", background: "#fff", boxShadow: "0 8px 24px rgba(15,23,42,.22)", display: "grid", placeItems: "center", cursor: "pointer", padding: 0 }}>
-          <Bot size={52} />
-          {unread > 0 && <span data-assistant-unread style={{ position: "absolute", top: 2, right: 2, minWidth: 20, height: 20, borderRadius: 999, background: "#E11D48", color: "#fff", fontSize: 12, fontWeight: 800, display: "grid", placeItems: "center", border: "2px solid #fff" }}>{unread}</span>}
+          style={{ position: "fixed", right: 14, bottom: "calc(env(safe-area-inset-bottom, 0px) + 84px)", zIndex: 70, width: 80, height: 104, border: 0, background: "transparent", display: "grid", placeItems: "center", cursor: "pointer", padding: 0, filter: "drop-shadow(0 3px 6px rgba(15,23,42,.18))" }}>
+          <Bot size={80} />
+          {unread > 0 && <span data-assistant-unread style={{ position: "absolute", top: 40, right: -2, minWidth: 20, height: 20, borderRadius: 999, background: "#E11D48", color: "#fff", fontSize: 12, fontWeight: 800, display: "grid", placeItems: "center", border: "2px solid #fff" }}>{unread}</span>}
         </button>
       )}
       {open && (
@@ -115,20 +155,19 @@ export default function AssistantWidget({ org }) {
               </div>
             )}
             {all.map((m, k) => m.role === "support" ? (
-              <div key={"s" + m.id} data-support-answer style={{ display: "flex", gap: 8, alignItems: "flex-end", margin: "10px 0" }}>
-                <Bot size={58} />
-                <div style={{ background: "#E8F6F1", border: "1.5px solid #9ED9C6", borderRadius: "16px 16px 16px 4px", padding: "8px 11px", fontSize: 14, whiteSpace: "pre-wrap", maxWidth: "80%" }}>
+              <div key={"s" + m.id} data-support-answer style={{ display: "flex", margin: "10px 0" }}>
+                <div dir="auto" style={{ background: "#E8F6F1", border: "1.5px solid #9ED9C6", borderRadius: "16px 16px 16px 4px", padding: "9px 12px", fontSize: 14, maxWidth: "92%" }}>
                   <div style={{ fontSize: 11.5, fontWeight: 750, color: "#1E8A73", marginBottom: 3 }}>💬 {tx("Antwort vom Support")} · {hm(m.at)}</div>
-                  <div style={{ fontSize: 12, color: "#46516A", fontStyle: "italic", marginBottom: 4 }}>„{m.question.length > 120 ? m.question.slice(0, 120) + " …" : m.question}“</div>
-                  {m.content}
+                  <div dir="auto" style={{ fontSize: 12, color: "#46516A", fontStyle: "italic", marginBottom: 4, textAlign: "start" }}>„{m.question.length > 120 ? m.question.slice(0, 120) + " …" : m.question}“</div>
+                  <Rich text={cleanAnswer(m.content)} />
                 </div>
               </div>
             ) : m.role === "note" ? (
               <div key={k} style={{ fontSize: 12.5, color: "#1F6347", background: "#E7F6EE", borderRadius: 10, padding: "6px 10px", margin: "8px 0" }}>{m.content}</div>
             ) : (
               <div key={k} style={{ display: "flex", justifyContent: m.role === "user" ? "flex-end" : "flex-start", margin: "6px 0" }}>
-                <div style={{ maxWidth: "86%", borderRadius: m.role === "user" ? "14px 14px 4px 14px" : "14px 14px 14px 4px", padding: "8px 11px", fontSize: 14, whiteSpace: "pre-wrap", lineHeight: 1.45, background: m.role === "user" ? NAVY : "#F1F4F9", color: m.role === "user" ? "#fff" : "#1B2433" }}>
-                  {m.content}
+                <div dir="auto" style={{ maxWidth: "86%", borderRadius: m.role === "user" ? "14px 14px 4px 14px" : "14px 14px 14px 4px", padding: "8px 11px", fontSize: 14, whiteSpace: "pre-wrap", lineHeight: 1.45, background: m.role === "user" ? NAVY : "#F1F4F9", color: m.role === "user" ? "#fff" : "#1B2433" }}>
+                  {m.role === "assistant" ? <Rich text={m.content} /> : m.content}
                   {m.role === "assistant" && m.support && (
                     <div style={{ marginTop: 8 }}>
                       {sent[m.i] === "ok" ? <span style={{ fontSize: 12.5, color: "#1F6347", fontWeight: 650 }}>✓ {tx("Gesendet")}</span>
@@ -142,7 +181,7 @@ export default function AssistantWidget({ org }) {
             {busy && <div style={{ display: "flex", gap: 6, alignItems: "center", color: "#6B7588", fontSize: 13, margin: "6px 0" }}><Bot size={28} /> {tx("Denkt nach …")}</div>}
           </div>
           <form onSubmit={ask} style={{ display: "flex", gap: 8, padding: 10, borderTop: "1px solid #E6EAF1" }}>
-            <textarea value={input} onChange={(e) => setInput(e.target.value)} rows={2} maxLength={2000} placeholder={tx("Frage eingeben …")} aria-label={tx("Frage eingeben …")}
+            <textarea dir="auto" value={input} onChange={(e) => setInput(e.target.value)} rows={2} maxLength={2000} placeholder={tx("Frage eingeben …")} aria-label={tx("Frage eingeben …")}
               onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); ask(); } }}
               style={{ flex: 1, resize: "none", border: "1.5px solid #C9D2E3", borderRadius: 12, padding: "8px 10px", fontSize: 14, fontFamily: "inherit" }} />
             <button type="submit" disabled={busy || !input.trim()} style={{ border: 0, borderRadius: 12, background: NAVY, color: "#fff", fontWeight: 750, padding: "0 14px", cursor: "pointer", opacity: busy || !input.trim() ? 0.5 : 1 }}>{tx("Senden")}</button>

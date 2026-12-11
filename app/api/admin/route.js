@@ -215,21 +215,16 @@ export async function POST(request) {
     switch (body.action) {
       // ---------- Support (11.12.2026) ----------
       case "support_answer": {
-        const id = String(body.id || ""), answer = String(body.answer || "").trim().slice(0, 8000);
+        const id = String(body.id || "");
+        let answer = String(body.answer || "").slice(0, 8000);
+        { const cut = answer.search(/(^|\n)\s*(\*\*)?\s*(یادداشت داخلی|interne notiz|internal note|hinweis für (das|unser) team|note for the team|ملاحظة داخلية)/i); if (cut >= 0) answer = answer.slice(0, cut); }
+        answer = answer.replace(/\n\s*[-–—_*]{3,}\s*$/, "").trim();
         if (!answer) return json({ error: "Bitte eine Antwort eingeben." }, 400);
         const r = await supabaseAdmin.from("support_tickets").update({ answer, status: "answered", answered_at: new Date().toISOString(), answered_by: me.email, seen_at: null }).eq("id", id).select("id, org_id, user_email, question").single();
         if (r.error) throw r.error;
-        let mailSent = false;
-        if (smtpConfigured() && r.data.user_email) {
-          try {
-            await sendMail({ to: r.data.user_email, subject: "Antwort vom Dienstigo-Support / Answer from Dienstigo support", fromName: "Dienstigo Support",
-              text: [answer, "", "———", "Ihre Frage / Your question:", r.data.question, "", "Die Antwort steht auch im Assistenten in der App. / The answer is also in the assistant in the app."].join("\n") });
-            mailSent = true;
-          } catch (e) { /* Antwort ist gespeichert */ }
-        }
-        await supabaseAdmin.from("support_tickets").update({ mail_sent: mailSent }).eq("id", id);
+        // Antwort nur im Assistenten (Roboter) – keine E-Mail an den Kunden.
         await log(me, "support_answer", r.data.org_id, id, {});
-        return json({ ok: true, mailSent });
+        return json({ ok: true });
       }
       case "support_status": {
         const id = String(body.id || ""), st = body.status === "closed" ? "closed" : body.status === "open" ? "open" : null;
@@ -245,7 +240,7 @@ export async function POST(request) {
         if (!prompt) return json({ error: "Bitte eine Frage eingeben." }, 400);
         const kb = searchKb(prompt, /[äöüß]|\b(der|die|das|und|ich|wie)\b/i.test(prompt) ? "de" : "en");
         const out = await callClaude({ maxTokens: 1500, messages: [{ role: "user", content: prompt }],
-          system: `You help the Dienstigo support team (the platform owner) answer customer questions about the Dienstigo web app. Write a friendly, concrete answer the team can send to the customer, in the language of the question. Use the button and menu names from the manual excerpts. If something is unclear, say what to check.\n\nManual excerpts:\n${kb.map((c, i) => `--- [${i + 1}] ${c.a} (${c.l})\n${c.t}`).join("\n")}` });
+          system: `You help the Dienstigo support team answer customer questions about the Dienstigo web app. Output ONLY the finished reply that will be shown to the customer as it is – nothing else: no internal notes, no remarks for the team, no options, no "---" separators, no markdown (no ** or #). Write in the language of the customer's question (Persian, German, Arabic or English). Format: a short greeting line, then the answer in short paragraphs; for steps use numbered lines "1. … 2. …", one step per line, max. 7 steps; put app button and menu names in «» exactly as in the manual excerpts. End with one short line offering more help and the signature "Ihr Dienstigo-Support-Team" (or the same in the customer's language). Never mention Claude, Anthropic, AI or a model. If the manual excerpts do not cover something, give the most likely steps without saying you are unsure.\n\nManual excerpts:\n${kb.map((c, i) => `--- [${i + 1}] ${c.a} (${c.l})\n${c.t}`).join("\n")}` });
         const text = (out.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n").trim();
         return json({ text });
       }
