@@ -2,6 +2,7 @@
 // Übersicht (Statistik), Rechnungen/Gutschriften/Angebote, Ausgaben mit Beleg, Gehalt mit Gehaltszettel und WPS-Datei,
 // Kunden & Lieferanten, MwSt (Form 201) und Körperschaftsteuer-Schätzung, Berichte (GuV, Journal, CSV), E-Rechnung (wählbar),
 // Einstellungen. Zugriff: Inhaber und Büro (SQL 74). Rechnen/Drucken: lib/gulfAcc.js.
+import { DateField, MonthField } from "./DateFields";
 import React, { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { OrgContext } from "../lib/orgContext";
 import PlannerShell from "./PlannerShell";
@@ -994,7 +995,7 @@ function ExpensesView({ ctx }) {
   return (
     <div className="space-y-3" data-expenses>
       <div className="flex flex-wrap items-center gap-2">
-        <input type="month" className={inpBase} value={month} onChange={(e) => setMonth(e.target.value)} aria-label={tx("Monat")} />
+        <MonthField value={month} onChange={setMonth} />
         <button type="button" className="text-sm text-teal-700 underline" onClick={() => setMonth("")}>{tx("alle")}</button>
         <span className="flex-1" />
         <button type="button" className={btnPrimary} onClick={() => setEdit({ exp_date: isoToday(), category: "other", vat_recoverable: true, method: "bank", net: "", vat: "", total: "" })} data-new-expense><Plus size={15} />{tx("Neue Ausgabe")}</button>
@@ -1041,7 +1042,7 @@ function ExpenseDialog({ ctx, exp, onClose }) {
   return (
     <Modal title={f.id ? tx("Ausgabe") : tx("Neue Ausgabe")} onClose={onClose}>
       <div className="grid gap-3 sm:grid-cols-2" data-expense-dialog>
-        <Field label={tx("Datum")}><input type="date" className={inp} value={f.exp_date} onChange={(e) => set("exp_date", e.target.value)} /></Field>
+        <Field label={tx("Datum")}><DateField value={f.exp_date} onChange={(v) => set("exp_date", v)} /></Field>
         <Field label={tx("Kategorie")}><select className={inp} value={f.category} onChange={(e) => set("category", e.target.value)} data-exp-cat>{EXPENSE_CATS.map(([k, n]) => <option key={k} value={k}>{tx(n)}</option>)}</select></Field>
         <Field label={tx("Lieferant")}>
           <div className="flex gap-2">
@@ -1170,7 +1171,7 @@ function PayrollView({ ctx }) {
       <div className={card}>
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <div className="font-medium text-slate-800">{tx("Gehaltslauf")}</div>
-          <input type="month" className={inpBase} value={ym} onChange={(e) => setYm(e.target.value)} aria-label={tx("Monat")} data-pay-month />
+          <MonthField value={ym} onChange={(v) => v && setYm(v)} data-pay-month />
           {run && <span className={`${chip} ${TONE[final ? "emerald" : "amber"]}`}>{final ? tx("Abgeschlossen") : tx("Entwurf")}</span>}
           <span className="flex-1" />
           {!run && <button type="button" className={btnPrimary} onClick={create} data-create-run><Plus size={15} />{tx("Gehaltslauf anlegen")}</button>}
@@ -1316,8 +1317,8 @@ function LoanDialog({ ctx, loan, onClose }) {
         <Field label={tx("Art")}><select className={inp} value={f.kind} onChange={(e) => set("kind", e.target.value)}><option value="advance">{tx("Vorschuss")}</option><option value="loan">{tx("Darlehen")}</option></select></Field>
         <Field label={tx("Betrag (AED)")}><input className={inp} inputMode="decimal" value={f.amount ?? ""} onChange={(e) => set("amount", e.target.value)} data-loan-amount /></Field>
         <Field label={tx("Monatsrate (AED)")}><input className={inp} inputMode="decimal" value={f.installment ?? ""} onChange={(e) => set("installment", e.target.value)} data-loan-rate /></Field>
-        <Field label={tx("Ausgezahlt am")}><input type="date" className={inp} value={f.given_on || ""} onChange={(e) => set("given_on", e.target.value)} /></Field>
-        <Field label={tx("Erste Rate im Monat")}><input type="month" className={inp} value={f.start || ""} onChange={(e) => set("start", e.target.value)} data-loan-start /></Field>
+        <Field label={tx("Ausgezahlt am")}><DateField value={f.given_on || ""} onChange={(v) => set("given_on", v)} /></Field>
+        <Field label={tx("Erste Rate im Monat")}><MonthField value={f.start || ""} onChange={(v) => set("start", v)} data-loan-start /></Field>
         <Field label={tx("Notiz")} className="sm:col-span-2"><input className={inp} value={f.label || ""} onChange={(e) => set("label", e.target.value)} /></Field>
         {n > 0 && <div className="sm:col-span-2 text-sm text-slate-600">{tx("{0} Monatsraten", n)}</div>}
         {f.id && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.active !== false} onChange={(e) => set("active", e.target.checked)} />{tx("Raten weiter abziehen")}</label>}
@@ -1350,7 +1351,7 @@ function ProfileDialog({ ctx, p, onClose }) {
         <Field label={tx("Fahrtzulage")}><input className={inp} inputMode="decimal" value={f.transport ?? ""} onChange={(e) => set("transport", e.target.value)} /></Field>
         <Field label={tx("Weitere Zulagen")}><input className={inp} inputMode="decimal" value={f.other_allow ?? ""} onChange={(e) => set("other_allow", e.target.value)} /></Field>
         <div className="sm:col-span-2 text-sm text-slate-600">{tx("Gesamt je Monat: {0} · Abfindung bisher: {1}", money(total), money(gratuity(f.basic, f.join_date, isoToday())))}</div>
-        <Field label={tx("Eintrittsdatum")}><input type="date" className={inp} value={f.join_date || ""} onChange={(e) => set("join_date", e.target.value)} data-join /></Field>
+        <Field label={tx("Eintrittsdatum")}><DateField value={f.join_date || ""} onChange={(v) => set("join_date", v)} data-join /></Field>
         <Field label={tx("Stelle")}><input className={inp} value={f.job_title || ""} onChange={(e) => set("job_title", e.target.value)} /></Field>
         <Field label={tx("MOHRE Personal ID (14 Ziffern)")}><input className={inp} inputMode="numeric" value={f.mol_id || ""} onChange={(e) => set("mol_id", e.target.value.replace(/\D/g, "").slice(0, 14))} /></Field>
         <Field label={tx("Emirates ID")}><input className={inp} value={f.emirates_id || ""} onChange={(e) => set("emirates_id", e.target.value)} /></Field>

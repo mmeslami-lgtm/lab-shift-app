@@ -6,6 +6,7 @@ import { supabase, supabaseConfigured } from "../lib/supabaseClient";
 import LoginForm from "./LoginForm";
 import { LEGAL_DOCS } from "../lib/legal";
 import { COUNTRIES, LANGUAGES } from "../lib/country";
+import { INDUSTRY_KEYS, industryLabel, plannerOf, tourenOf } from "../lib/industries";
 
 const LEGAL_LABEL = { testphase: "Nutzungsbedingungen", avv: "AVV", fiktive_daten: "nur fiktive Daten" };
 const LEGAL_HREF = Object.fromEntries(LEGAL_DOCS.filter((d) => d.href).map((d) => [d.key, d.href]));
@@ -49,6 +50,10 @@ export default function AdminDashboard({ view = "admin" }) {
   const [copied, setCopied] = useState("");     // "ok" | "fail" | ""
   const [nf, setNf] = useState({ name: "", ownerEmail: "", password: "", products: { generic_planner: true, employee_app: true } });
   const [open, setOpen] = useState(null);
+  // 09.12.2026: viele Firmen – Liste + Detail einer Firma (?firma=<id> in der Adresse, „Zurück“ im Browser geht)
+  const [openId, setOpenId] = useState(null);
+  const [detail, setDetail] = useState(null);
+  const openIdRef = useRef(openId); openIdRef.current = openId;
   const [showDone, setShowDone] = useState(false);
   const [tzPlan, setTzPlan] = useState({}); // Demo-Anfrage -> gewählte Art der Testfirma (Standard: allgemein)
   const [regSel, setRegSel] = useState({}); // Registrierung -> Auswahl vor „Annehmen“ (vorbelegt aus dem Formular)
@@ -81,6 +86,30 @@ export default function AdminDashboard({ view = "admin" }) {
     return { status: res.status, ...out };
   }, []);
 
+  const loadFirm = useCallback(async (id) => {
+    if (!id) { setDetail(null); return; }
+    const { data } = await supabase.auth.getSession();
+    const token = data.session ? data.session.access_token : "";
+    const res = await fetch(`/api/admin?firm=${encodeURIComponent(id)}`, { headers: { Authorization: `Bearer ${token}` } });
+    let out = {}; try { out = await res.json(); } catch (e) { /* ignore */ }
+    if (openIdRef.current !== id) return;
+    if (res.ok && out.firm) setDetail(out.firm); else { setDetail(null); setErr(out.error || "Firma konnte nicht geladen werden."); }
+  }, []);
+  const openFirm = useCallback((id) => {
+    setDetail(null); setOpenId(id); openIdRef.current = id;
+    try { const u = new URL(window.location.href); if (id) u.searchParams.set("firma", id); else u.searchParams.delete("firma"); window.history.pushState({ firma: id || null }, "", u); } catch (e) { /* ignore */ }
+    if (id) { loadFirm(id); window.scrollTo({ top: 0 }); }
+  }, [loadFirm]);
+  useEffect(() => {
+    const pop = () => { let id = null; try { id = new URLSearchParams(window.location.search).get("firma"); } catch (e) { /* ignore */ } setOpenId(id); openIdRef.current = id; setDetail(null); if (id) loadFirm(id); };
+    window.addEventListener("popstate", pop); return () => window.removeEventListener("popstate", pop);
+  }, [loadFirm]);
+  useEffect(() => { // Adresse ?firma=<id> beim Öffnen der Seite
+    if (!session) return;
+    let id = null; try { id = new URLSearchParams(window.location.search).get("firma"); } catch (e) { /* ignore */ }
+    if (id) { setOpenId(id); openIdRef.current = id; loadFirm(id); }
+  }, [session, loadFirm]);
+
   const load = useCallback(async () => {
     const r = await api("GET");
     if (r.status === 200) setState({ status: "ok", me: r.me, firms: r.firms, demo: r.demoRequests || [], holidays: r.holidays });
@@ -109,7 +138,8 @@ export default function AdminDashboard({ view = "admin" }) {
     }
     if (r.password) { setSecret({ title: title || "Zugangsdaten", email: r.email, password: r.password }); setCopied(""); window.scrollTo({ top: 0, behavior: "smooth" }); }
     say(okText || "Erledigt.");
-    await load(); return true;
+    await load(); if (openIdRef.current) await loadFirm(openIdRef.current);
+    return true;
   }
   const label = (key, text) => (busyKey === key ? "Moment …" : text);
 
@@ -152,10 +182,10 @@ export default function AdminDashboard({ view = "admin" }) {
   const regDefault = (d) => {
     const x = d.details || {}, n = Array.isArray(x.needs) ? x.needs : [];
     return {
-      planner: n.includes("shift") ? (x.industry === "practice" ? "lab_planner" : "generic_planner") : "",
+      planner: n.includes("shift") ? plannerOf(x.industry) : "",
       time: n.includes("time"), touren: n.includes("touren"), app: n.includes("app") || n.includes("touren") || n.includes("shift"),
       country: x.country === "AE" ? "AE" : "DE", language: d.lang === "en" ? "en" : "de",
-      industry: ["cleaning", "care", "facility"].includes(x.industry) ? x.industry : "general",
+      industry: tourenOf(x.industry),
     };
   };
   const regOf = (d) => regSel[d.id] || regDefault(d);
@@ -163,8 +193,8 @@ export default function AdminDashboard({ view = "admin" }) {
   const regProducts = (v) => [v.planner, v.time && "time_tracking", v.touren && "touren", v.app && "employee_app"].filter(Boolean);
   const REG_TXT = {
     country: { DE: "Deutschland", AE: "VAE", OTHER: "anderes Land" },
-    industry: { cleaning: "Reinigung", care: "Pflege & Betreuung", practice: "Praxis / Labor", facility: "Hausmeister & Technik", other: "Andere" },
-    needs: { shift: "Dienstplan", time: "Zeiterfassung", touren: "Touren", app: "Mitarbeiter-App" },
+    industry: Object.fromEntries(INDUSTRY_KEYS.map((k) => [k, industryLabel(k, "de")])),
+    needs: { shift: "Dienstplan", time: "Zeiterfassung", touren: "Touren", lager: "Lagerverwaltung", app: "Mitarbeiter-App" },
   };
   const toggleProducts = (key) => setNf((f) => ({ ...f, products: { ...f.products, [key]: !f.products[key] } }));
 
@@ -186,16 +216,25 @@ export default function AdminDashboard({ view = "admin" }) {
         {err && <div role="alert" style={{ ...errBox, marginBottom: 12 }}>{err}</div>}
         <BillingSummary firms={firms} always />
         <div style={{ fontSize: 13, color: MUTED, margin: "2px 2px 8px" }}>Von Hand: Preis und Fälligkeit je Firma eintragen, eingegangene Zahlungen bestätigen. Überfällige stehen oben.</div>
-        {sorted.map((f) => (
-          <div key={f.id} data-fin-firm={f.id} style={{ ...card, padding: 12 }}>
-            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 6 }}>
-              <b style={{ fontSize: 16 }}>{f.name}</b>
-              {!f.active && <span style={{ fontSize: 12, color: "#8A2A3E" }}>deaktiviert</span>}
-              <TrialInfo f={f} compact />
+        <FinanceList firms={sorted} onOpen={openFirm} />
+        {openId && (
+          <div role="dialog" aria-modal="true" aria-label="Abrechnung der Firma" data-fin-modal style={{ position: "fixed", inset: 0, zIndex: 60, background: "rgba(15,23,42,.45)", display: "flex", alignItems: "flex-start", justifyContent: "center", padding: "5vh 12px", overflowY: "auto" }} onClick={(e) => { if (e.target === e.currentTarget) openFirm(null); }}>
+            <div style={{ ...card, width: "100%", maxWidth: 720, marginBottom: 0 }}>
+              {!detail ? <div style={{ color: MUTED }}>Lädt …</div> : (
+                <>
+                  <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "flex-start" }}>
+                    <div><b style={{ fontSize: 19 }}>{detail.name}</b>
+                      <div style={{ fontSize: 13, color: MUTED }}>{countryName(detail.land.country)} · Kunde seit {dayDE((detail.created_at || "").slice(0, 10))}{!detail.active ? " · deaktiviert" : ""}</div>
+                      <div style={{ marginTop: 4 }}><TrialInfo f={detail} compact /></div></div>
+                    <button type="button" style={ghost} onClick={() => openFirm(null)} aria-label="Schließen">✕</button>
+                  </div>
+                  <div style={{ marginTop: 10 }}><BillingBox f={detail} act={act} busy={busy} label={label} full /></div>
+                  <a href={`/admin?firma=${detail.id}`} style={{ fontSize: 13, color: PRIMARY }}>Alle Einstellungen der Firma →</a>
+                </>
+              )}
             </div>
-            <BillingBox f={f} act={act} busy={busy} label={label} />
           </div>
-        ))}
+        )}
       </>
     );
   }
@@ -226,6 +265,7 @@ export default function AdminDashboard({ view = "admin" }) {
         </div>
       )}
 
+      {!openId && (<>
       <details style={card} data-demo-list open={demoOpen > 0 ? true : undefined}>
         <summary style={{ cursor: "pointer", fontSize: 16, fontWeight: 700 }}>
           <span style={{ color: demoOpen > 0 ? "#C0262D" : INK }}>Demo-Anfragen & Registrierungen</span>
@@ -259,17 +299,19 @@ export default function AdminDashboard({ view = "admin" }) {
                     </summary>
                     <div style={{ padding: "0 12px 10px 30px" }}>
                       <div style={{ fontSize: 14 }}>
-                        {reg && (x.firstName || x.lastName) && <b style={{ marginRight: 8 }}>{`${x.firstName || ""} ${x.lastName || ""}`.trim()}</b>}
+                        {(x.firstName || x.lastName) && <b style={{ marginRight: 8 }}>{`${x.firstName || ""} ${x.lastName || ""}`.trim()}</b>}
                         <a href={`mailto:${d.email}?subject=${encodeURIComponent(reg ? (d.lang === "en" ? "Your registration with Dienstigo" : "Ihre Registrierung bei Dienstigo") : "Ihre Demo-Anfrage bei Dienstigo")}`} style={{ color: PRIMARY, fontWeight: 600 }}>{d.email}</a>
                         {d.phone && <> · <a href={`tel:${d.phone.replace(/[^0-9+]/g, "")}`} style={{ color: PRIMARY }}>{d.phone}</a></>}
                       </div>
-                      {reg && (
+                      {(reg || x.industry) && (
                         <div data-reg-details style={{ display: "grid", gridTemplateColumns: "max-content 1fr", gap: "2px 12px", fontSize: 13, marginTop: 6 }}>
                           <span style={{ color: MUTED }}>Land</span><span>{REG_TXT.country[x.country] || x.country || "–"}</span>
                           <span style={{ color: MUTED }}>Branche</span><span>{REG_TXT.industry[x.industry] || x.industry || "–"}</span>
                           <span style={{ color: MUTED }}>Mitarbeitende</span><span>{x.size || "–"}</span>
                           <span style={{ color: MUTED }}>Bereiche</span><span>{(x.needs || []).map((k) => REG_TXT.needs[k] || k).join(", ") || "–"}</span>
                           <span style={{ color: MUTED }}>Sprache</span><span>{d.lang === "en" ? "English" : "Deutsch"}</span>
+                          <span style={{ color: MUTED }}>Angefragt am</span><span>{fmt(d.created_at)}</span>
+                          {(() => { const o = d.org_id && firms.find((f) => f.id === d.org_id); return o ? <><span style={{ color: MUTED }}>Testphase</span><span data-req-trial>ab {fmt(o.created_at)}{o.trialUntil ? ` · endet am ${fmt(o.trialUntil)}` : " · dauerhaft freigeschaltet"}</span></> : null; })()}
                           {x.source && <><span style={{ color: MUTED }}>Gehört über</span><span style={{ overflowWrap: "anywhere" }}>{x.source}</span></>}
                         </div>
                       )}
@@ -365,9 +407,12 @@ export default function AdminDashboard({ view = "admin" }) {
       </div>
 
       <HolidaysUAE holidays={holidays} act={act} busy={busy} label={label} />
+      </>)}
 
-      <div style={{ fontSize: 14, color: MUTED, margin: "6px 2px 8px" }}>{firms.length} Firmen</div>
-      {firms.map((f) => (
+      {openId && <button type="button" style={{ ...ghost, margin: "4px 0 10px" }} onClick={() => openFirm(null)} data-firm-back>← Alle Firmen</button>}
+      {openId && !detail && <div style={{ ...card, color: MUTED }}>Firma wird geladen …</div>}
+      {!openId && <FirmList firms={firms} onOpen={openFirm} />}
+      {(detail ? [detail] : []).map((f) => (
         <div key={f.id} style={{ ...card, opacity: f.active ? 1 : 0.75 }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <div>
@@ -557,7 +602,7 @@ function BillingSummary({ firms, always = false }) {
   );
 }
 
-function BillingBox({ f, act, busy, label }) {
+function BillingBox({ f, act, busy, label, full = false }) {
   const b = f.billing;
   const [mode, setMode] = useState(""); // "" | "edit" | "pay"
   const [ed, setEd] = useState({ amount: "", cycle: "monatlich", nextDue: "", note: "" });
@@ -618,7 +663,31 @@ function BillingBox({ f, act, busy, label }) {
 
       {err && <div role="alert" style={{ ...errBox, marginTop: 8 }}>{err}</div>}
 
-      {pays.length > 0 && (
+      {full && (
+        <div data-payments-all style={{ marginTop: 10 }}>
+          <div style={{ display: "flex", gap: 16, flexWrap: "wrap", fontSize: 13, marginBottom: 6 }}>
+            <span><span style={{ color: MUTED }}>Zahlungen:</span> <b>{pays.length}</b></span>
+            <span><span style={{ color: MUTED }}>Bezahlt gesamt:</span> <b>{eur(pays.reduce((a, p) => a + Number(p.amount || 0), 0))}</b></span>
+            {b && b.next_due && <span><span style={{ color: MUTED }}>Nächste Fälligkeit:</span> <b>{dayDE(b.next_due)}</b></span>}
+          </div>
+          {pays.length === 0 ? <div style={{ fontSize: 13, color: MUTED }}>Noch keine Zahlungen erfasst.</div> : (
+            <div style={{ overflowX: "auto" }}>
+              <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
+                <thead><tr style={{ textAlign: "left", color: MUTED }}><th style={{ padding: "4px 6px" }}>Eingegangen am</th><th style={{ padding: "4px 6px", textAlign: "right" }}>Betrag</th><th style={{ padding: "4px 6px" }}>für Fälligkeit</th><th style={{ padding: "4px 6px" }}>erfasst am</th><th /></tr></thead>
+                <tbody>{pays.map((p, i) => (
+                  <tr key={p.id} data-payment={p.id} style={{ borderTop: `1px solid ${LINE}` }}>
+                    <td style={{ padding: "5px 6px" }}>{dayDE(p.paid_on)}</td>
+                    <td style={{ padding: "5px 6px", textAlign: "right", fontWeight: 650 }}>{eur(p.amount)}</td>
+                    <td style={{ padding: "5px 6px" }}>{p.for_due ? dayDE(p.for_due) : "–"}</td>
+                    <td style={{ padding: "5px 6px", color: MUTED }}>{p.created_at ? fmt(p.created_at) : "–"}</td>
+                    <td style={{ padding: "5px 6px", textAlign: "right" }}>{i === 0 && <button style={{ ...small, padding: "2px 8px", fontSize: 12, color: "#B3263E" }} disabled={busy} onClick={() => { if (window.confirm(`Zahlung vom ${dayDE(p.paid_on)} über ${eur(p.amount)} löschen? Die Fälligkeit wird wieder offen.`)) act({ action: "billing_payment_delete", id: p.id }, { key: "pd" + p.id, okText: "Zahlung gelöscht." }); }}>{label("pd" + p.id, "Rückgängig")}</button>}</td>
+                  </tr>))}</tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+      {!full && pays.length > 0 && (
         <details style={{ marginTop: 6 }}>
           <summary style={{ cursor: "pointer", fontSize: 12, color: MUTED }}>Letzte Zahlungen ({pays.length})</summary>
           {pays.map((p, i) => (
@@ -718,5 +787,126 @@ function HolidaysUAE({ holidays, act, busy, label }) {
         </div>
       ))}
     </details>
+  );
+}
+
+
+// ---------- 09.12.2026: Liste für viele Firmen (Suche, Filter, Seiten) ----------
+const countryName = (c) => (c === "DE" ? "Deutschland" : c === "AE" ? "VAE" : c || "–");
+const FLAG = { DE: "🇩🇪", AE: "🇦🇪" };
+// Status für Farbe und Filter: aktiv (grün) · Testphase (gelb) · endet bald (≤ 3 Tage, orange) · abgelaufen / deaktiviert (rot)
+function firmState(f) {
+  if (!f.active) return { key: "off", dot: "#C0262D", text: "deaktiviert" };
+  if (f.trialUntil) {
+    const left = (new Date(f.trialUntil) - Date.now()) / 864e5;
+    if (left < 0) return { key: "off", dot: "#C0262D", text: "Testphase abgelaufen" };
+    if (left <= 3) return { key: "soon", dot: "#E07B00", text: `Testphase endet in ${Math.max(0, Math.ceil(left))} T.` };
+    return { key: "trial", dot: "#E5A100", text: "Testphase" };
+  }
+  return { key: "active", dot: "#1F9D63", text: "aktiv" };
+}
+const PAGE = 50;
+function useListControls(firms, extraFilter) {
+  const [q, setQ] = useState("");
+  const [page, setPage] = useState(0);
+  const norm = (x) => String(x || "").toLocaleLowerCase("de").normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
+  const nq = norm(q.trim());
+  const list = firms.filter((f) => (!nq || norm(f.name).includes(nq)) && extraFilter(f));
+  const pages = Math.max(1, Math.ceil(list.length / PAGE));
+  const pg = Math.min(page, pages - 1);
+  return { q, setQ: (v) => { setQ(v); setPage(0); }, list, pages, pg, setPage, slice: list.slice(pg * PAGE, pg * PAGE + PAGE) };
+}
+function Pager({ pg, pages, total, setPage }) {
+  if (total <= PAGE) return <div style={{ fontSize: 12, color: MUTED, marginTop: 8 }}>{total} {total === 1 ? "Firma" : "Firmen"}</div>;
+  return (
+    <div style={{ display: "flex", gap: 10, alignItems: "center", justifyContent: "space-between", marginTop: 10, flexWrap: "wrap", fontSize: 13 }}>
+      <span style={{ color: MUTED }}>{pg * PAGE + 1}–{Math.min(total, pg * PAGE + PAGE)} von {total}</span>
+      <span style={{ display: "flex", gap: 6, alignItems: "center" }}>
+        <button type="button" style={{ ...ghost, padding: "4px 10px" }} disabled={pg === 0} onClick={() => setPage(pg - 1)} aria-label="Vorherige Seite">‹</button>
+        Seite {pg + 1} / {pages}
+        <button type="button" style={{ ...ghost, padding: "4px 10px" }} disabled={pg >= pages - 1} onClick={() => setPage(pg + 1)} aria-label="Nächste Seite">›</button>
+      </span>
+    </div>
+  );
+}
+const chipBtn = (on) => ({ border: `1.5px solid ${on ? PRIMARY : LINE}`, background: on ? PRIMARY : "#fff", color: on ? "#fff" : INK, borderRadius: 999, padding: "4px 11px", fontSize: 13, fontWeight: 600, cursor: "pointer", display: "inline-flex", gap: 6, alignItems: "center" });
+const rowBtn = { display: "flex", width: "100%", gap: 10, alignItems: "center", padding: "9px 10px", border: 0, borderTop: `1px solid ${LINE}`, background: "#fff", cursor: "pointer", textAlign: "left", fontSize: 14, color: INK };
+
+function FirmList({ firms, onOpen }) {
+  const [state, setState] = useState("all");
+  const [country, setCountry] = useState("");
+  const [product, setProduct] = useState("");
+  const [sort, setSort] = useState("new");
+  const C = useListControls(firms, (f) => (state === "all" || firmState(f).key === state) && (!country || f.land.country === country) && (!product || (f.products && f.products[product])));
+  const count = (k) => firms.filter((f) => firmState(f).key === k).length;
+  const sorted = [...C.list].sort((a, b) => sort === "name" ? a.name.localeCompare(b.name, "de")
+    : sort === "trial" ? (a.trialUntil ? new Date(a.trialUntil) : 8.64e15) - (b.trialUntil ? new Date(b.trialUntil) : 8.64e15)
+    : String(b.created_at).localeCompare(String(a.created_at)));
+  const shown = sorted.slice(C.pg * PAGE, C.pg * PAGE + PAGE);
+  const csv = () => {
+    const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const rows = [["Firma", "Land", "Status", "Testphase bis", "Seit", "Produkte", "Konten", "Personen"], ...sorted.map((f) => [f.name, f.land.country, firmState(f).text, f.trialUntil ? f.trialUntil.slice(0, 10) : "", String(f.created_at || "").slice(0, 10), Object.keys(f.products || {}).filter((k) => f.products[k]).map((k) => PRODUCT_LABEL[k] || k).join(", "), (f.counts || {}).m || 0, (f.counts || {}).s || 0])];
+    const blob = new Blob(["\ufeff" + rows.map((r) => r.map(esc).join(";")).join("\r\n")], { type: "text/csv;charset=utf-8" });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `dienstigo-firmen-${new Date().toISOString().slice(0, 10)}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  };
+  const sel = { ...fld, width: "auto", marginTop: 0, padding: "7px 9px", fontSize: 14 };
+  return (
+    <div style={card} data-firm-list>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
+        <div style={{ fontSize: 18, fontWeight: 750 }}>Firmen <span style={{ fontSize: 14, color: MUTED, fontWeight: 500 }}>· {firms.length}</span></div>
+        <button type="button" style={{ ...ghost, padding: "5px 10px", fontSize: 13 }} onClick={csv} data-firm-csv>⬇ CSV ({sorted.length})</button>
+      </div>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
+        <input type="search" value={C.q} onChange={(e) => C.setQ(e.target.value)} placeholder="🔍 Firmenname suchen …" aria-label="Firmenname suchen" style={{ ...fld, marginTop: 0, flex: "1 1 220px", width: "auto" }} data-firm-search />
+        <select aria-label="Land" value={country} onChange={(e) => { setCountry(e.target.value); C.setPage(0); }} style={sel}><option value="">Land: alle</option>{Object.keys(COUNTRIES).map((k) => <option key={k} value={k}>{countryName(k)}</option>)}</select>
+        <select aria-label="Produkt" value={product} onChange={(e) => { setProduct(e.target.value); C.setPage(0); }} style={sel}><option value="">Produkt: alle</option>{Object.keys(PRODUCT_LABEL).map((k) => <option key={k} value={k}>{PRODUCT_LABEL[k]}</option>)}</select>
+        <select aria-label="Sortieren" value={sort} onChange={(e) => setSort(e.target.value)} style={sel}><option value="new">neueste zuerst</option><option value="name">A–Z</option><option value="trial">Testphase endet zuerst</option></select>
+      </div>
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
+        {[["all", "Alle", firms.length, null], ["active", "Aktiv", count("active"), "#1F9D63"], ["trial", "Testphase", count("trial"), "#E5A100"], ["soon", "endet ≤ 3 Tage", count("soon"), "#E07B00"], ["off", "abgelaufen / deaktiviert", count("off"), "#C0262D"]].map(([k, t, n, c]) => (
+          <button key={k} type="button" style={chipBtn(state === k)} onClick={() => { setState(k); C.setPage(0); }} data-firm-filter={k}>{c && <span style={{ width: 8, height: 8, borderRadius: 999, background: c }} />}{t} {n}</button>
+        ))}
+      </div>
+      <div style={{ marginTop: 10, borderBottom: `1px solid ${LINE}` }}>
+        {shown.length === 0 && <div style={{ padding: 12, color: MUTED, fontSize: 14 }}>Keine Firma gefunden.</div>}
+        {shown.map((f) => { const st = firmState(f); return (
+          <button key={f.id} type="button" className="dg-row" style={rowBtn} onClick={() => onOpen(f.id)} data-firm-row={f.id} title={st.text}>
+            <span style={{ width: 9, height: 9, borderRadius: 999, background: st.dot, flex: "0 0 auto" }} />
+            <span style={{ fontWeight: 650, flex: "1 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{f.name}</span>
+            <span style={{ flex: "0 0 auto", color: MUTED, fontSize: 13 }}>{FLAG[f.land.country] || ""} {countryName(f.land.country)}</span>
+            <span style={{ flex: "0 0 7.5rem", textAlign: "right", color: st.key === "soon" ? "#A35400" : MUTED, fontSize: 12 }}>{f.trialUntil ? `bis ${dayDE(f.trialUntil.slice(0, 10))}` : ""}</span>
+          </button>); })}
+      </div>
+      <Pager pg={C.pg} pages={C.pages} total={sorted.length} setPage={C.setPage} />
+    </div>
+  );
+}
+
+function FinanceList({ firms, onOpen }) {
+  const [state, setState] = useState("all");
+  const C = useListControls(firms, (f) => { const k = (dueState(f.billing) || {}).kind; return state === "all" || (state === "none" ? !f.billing : k === state); });
+  const n = (k) => firms.filter((f) => (k === "none" ? !f.billing : (dueState(f.billing) || {}).kind === k)).length;
+  return (
+    <div style={card} data-fin-list>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <input type="search" value={C.q} onChange={(e) => C.setQ(e.target.value)} placeholder="🔍 Firma suchen …" aria-label="Firma suchen" style={{ ...fld, marginTop: 0, flex: "1 1 220px", width: "auto" }} />
+      </div>
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
+        {[["all", "Alle", firms.length], ["over", "überfällig", n("over")], ["soon", "bald fällig", n("soon")], ["none", "ohne Abrechnung", n("none")]].map(([k, t, c]) => (
+          <button key={k} type="button" style={chipBtn(state === k)} onClick={() => { setState(k); C.setPage(0); }} data-fin-filter={k}>{t} {c}</button>
+        ))}
+      </div>
+      <div style={{ marginTop: 10, borderBottom: `1px solid ${LINE}` }}>
+        {C.slice.length === 0 && <div style={{ padding: 12, color: MUTED, fontSize: 14 }}>Keine Firma gefunden.</div>}
+        {C.slice.map((f) => { const st = dueState(f.billing); const b = f.billing; return (
+          <button key={f.id} type="button" className="dg-row" style={rowBtn} onClick={() => onOpen(f.id)} data-fin-firm={f.id}>
+            <span style={{ fontWeight: 650, flex: "1 1 auto", minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{f.name}{!f.active ? <span style={{ fontSize: 12, color: "#8A2A3E", fontWeight: 500 }}> · deaktiviert</span> : null}</span>
+            <span style={{ flex: "0 0 auto", color: MUTED, fontSize: 13 }}>{FLAG[f.land.country] || ""} {countryName(f.land.country)}</span>
+            <span style={{ flex: "0 0 7rem", textAlign: "right", fontSize: 13 }}>{b ? `${eur(b.amount)} / ${b.cycle === "jaehrlich" ? "J." : "M."}` : <span style={{ color: MUTED }}>–</span>}</span>
+            <span style={{ flex: "0 0 9.5rem", textAlign: "right" }}>{st ? <span style={{ fontSize: 12, fontWeight: 650, borderRadius: 999, padding: "2px 9px", background: st.bg, color: st.fg }}>{st.text}</span> : null}</span>
+          </button>); })}
+      </div>
+      <Pager pg={C.pg} pages={C.pages} total={C.list.length} setPage={C.setPage} />
+    </div>
   );
 }

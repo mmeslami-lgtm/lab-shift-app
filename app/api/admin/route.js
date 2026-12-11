@@ -97,55 +97,95 @@ async function createLogin(email, password) {
   return data.user;
 }
 
+// Firmen-Daten für /admin. full=false: nur, was Liste und Finanzen brauchen (schnell, auch bei 2000 Firmen).
+// full=true: alles für die Detailseite einer Firma (Konten mit E-Mail, Personen, Zustimmungen, alle Zahlungen).
+// Supabase liefert höchstens 1000 Zeilen je Abfrage – darum seitenweise holen (mk = () => neue Abfrage)
+async function fetchAll(mk) {
+  const out = [];
+  for (let from = 0; from < 50000; from += 1000) {
+    const r = await mk().range(from, from + 999);
+    if (r.error) return { data: out.length ? out : null, error: r.error };
+    out.push(...(r.data || []));
+    if (!r.data || r.data.length < 1000) break;
+  }
+  return { data: out, error: null };
+}
+async function buildFirms(orgRows, { full }) {
+  const ids = orgRows.map((o) => o.id);
+  const one = full && ids.length === 1 ? ids[0] : null;
+  const by = (t, cols, second) => fetchAll(() => { const q = supabaseAdmin.from(t).select(cols); if (one) return q.eq("org_id", one); const o = q.order("org_id"); return second ? o.order(second) : o; });
+  const feats = await by("org_features", "org_id, feature, enabled", "feature"); // script 19; missing table = none
+  const prods = await by("org_products", "org_id, product, enabled", "product");
+  if (prods.error) throw prods.error;
+  const extra = await fetchAll(() => { const q = supabaseAdmin.from("organizations").select("id, trial_until, country, language, timezone, currency"); return one ? q.eq("id", one) : q.order("id"); });
+  const exOf = {}; if (!extra.error) (extra.data || []).forEach((t) => { exOf[t.id] = t; });
+  const bl = await by("org_billing", "org_id, amount, cycle, next_due, note");
+  const ti = await by("touren_settings", "org_id, industry");
+  const industryOf = {}; if (!ti.error) (ti.data || []).forEach((t) => { industryOf[t.org_id] = t.industry; });
+  const prodBy = {}; prods.data.forEach((x) => { if (x.enabled) (prodBy[x.org_id] = prodBy[x.org_id] || new Set()).add(x.product); });
+  const featBy = {}; if (!feats.error) (feats.data || []).forEach((x) => { if (x.enabled) (featBy[x.org_id] = featBy[x.org_id] || new Set()).add(x.feature); });
+  const billBy = {}; if (!bl.error) (bl.data || []).forEach((b) => { billBy[b.org_id] = b; });
+  let mems = { data: [] }, staff = { data: [] }, la = { data: [] }, py = { data: [] }, cnt = {};
+  const users = {};
+  if (full) {
+    [mems, staff] = await Promise.all([
+      supabaseAdmin.from("memberships").select("user_id, org_id, role, staff_id").eq("org_id", one),
+      supabaseAdmin.from("staff").select("id, org_id, name, active").eq("org_id", one),
+    ]);
+    if (mems.error || staff.error) throw mems.error || staff.error;
+    await Promise.all(mems.data.map(async (m) => { const r = await supabaseAdmin.auth.admin.getUserById(m.user_id); if (r.data && r.data.user) users[m.user_id] = { email: r.data.user.email, lastSignIn: r.data.user.last_sign_in_at }; }));
+    la = await supabaseAdmin.from("legal_acceptances").select("org_id, doc, version, accepted_at, user_email").eq("org_id", one).order("accepted_at");
+    py = await supabaseAdmin.from("org_payments").select("id, org_id, amount, paid_on, for_due, note, created_at").eq("org_id", one).order("paid_on", { ascending: false }).order("created_at", { ascending: false });
+  } else {
+    // nur Zahlen für die Liste: Personen und Konten je Firma
+    const [mc, sc] = await Promise.all([fetchAll(() => supabaseAdmin.from("memberships").select("org_id, user_id").order("org_id").order("user_id")), fetchAll(() => supabaseAdmin.from("staff").select("org_id, id").eq("active", true).order("id"))]);
+    (mc.data || []).forEach((m) => { (cnt[m.org_id] = cnt[m.org_id] || { m: 0, s: 0 }).m++; });
+    (sc.data || []).forEach((m) => { (cnt[m.org_id] = cnt[m.org_id] || { m: 0, s: 0 }).s++; });
+  }
+  const staffName = {}; (staff.data || []).forEach((x) => { staffName[x.id] = x.name; });
+  return orgRows.map((o) => {
+    const ex = exOf[o.id] || {};
+    const base = {
+      ...o,
+      products: Object.fromEntries(PRODUCTS.map((p) => [p, !!(prodBy[o.id] && prodBy[o.id].has(p))])),
+      features: Object.fromEntries(Object.keys(FEATURES).map((k) => [k, !!(featBy[o.id] && featBy[o.id].has(k))])),
+      trialUntil: ex.trial_until || null,
+      land: ex.country ? { country: ex.country, language: ex.language, timezone: ex.timezone, currency: ex.currency } : { country: "DE", language: "de", timezone: "Europe/Berlin", currency: "EUR" },
+      industry: ti.error ? null : (industryOf[o.id] || "general"),
+      billing: billBy[o.id] || null,
+    };
+    if (!full) return { ...base, counts: cnt[o.id] || { m: 0, s: 0 } };
+    return {
+      ...base,
+      members: mems.data.map((m) => ({ userId: m.user_id, email: (users[m.user_id] || {}).email || "?", lastSignIn: (users[m.user_id] || {}).lastSignIn || null, role: m.role, staffId: m.staff_id, staffName: m.staff_id ? staffName[m.staff_id] || null : null })),
+      staff: staff.data.filter((x) => x.active).map((x) => ({ id: x.id, name: x.name, hasLogin: mems.data.some((m) => m.staff_id === x.id) })),
+      payments: py.error ? [] : (py.data || []),
+      acceptances: la.error ? [] : (la.data || []).map((a) => ({ doc: a.doc, version: a.version, at: a.accepted_at, email: a.user_email })),
+    };
+  });
+}
+
 export async function GET(request) {
   const auth = await authorize(request);
   if (auth.error) return auth.error;
   // light check used by the profile page ("is this person a platform admin?")
   if (new URL(request.url).searchParams.get("check")) return json({ ok: true, me: auth.user.email });
+  // 09.12.2026: für viele Firmen (~2000) – die Liste ist leicht (ohne Konten/Personen), Details holt ?firm=<id> einzeln.
+  const sp = new URL(request.url).searchParams;
+  const firmId = sp.get("firm");
   try {
-    const feats = await supabaseAdmin.from("org_features").select("org_id, feature, enabled"); // script 19; missing table = none
-    const [orgs, prods, mems, staff] = await Promise.all([
-      supabaseAdmin.from("organizations").select("id, name, active, created_at, require_approval, retention_years, short_notice_days").order("created_at"),
-      supabaseAdmin.from("org_products").select("org_id, product, enabled"),
-      supabaseAdmin.from("memberships").select("user_id, org_id, role, staff_id"),
-      supabaseAdmin.from("staff").select("id, org_id, name, active"),
-    ]);
-    for (const r of [orgs, prods, mems, staff]) if (r.error) throw r.error;
-    const users = {};
-    for (let page = 1; page <= 50; page++) {
-      const { data, error } = await supabaseAdmin.auth.admin.listUsers({ page, perPage: 200 });
-      if (error) throw error;
-      data.users.forEach((u) => { users[u.id] = { email: u.email, lastSignIn: u.last_sign_in_at }; });
-      if (data.users.length < 200) break;
+    if (firmId) {
+      if (!/^[0-9a-f-]{36}$/i.test(firmId)) return json({ error: "Ungültige Firma." }, 400);
+      const one = await supabaseAdmin.from("organizations").select("id, name, active, created_at, require_approval, retention_years, short_notice_days").eq("id", firmId);
+      if (one.error) throw one.error;
+      if (!one.data.length) return json({ error: "Firma nicht gefunden." }, 404);
+      const [firm] = await buildFirms(one.data, { full: true });
+      return json({ me: auth.user.email, firm });
     }
-    const staffName = {}; staff.data.forEach((s) => { staffName[s.id] = s.name; });
-    // Testphase + Zustimmungen (script 34). Missing column/table = no test phase, never breaks the page.
-    const tr = await supabaseAdmin.from("organizations").select("id, trial_until");
-    const la = await supabaseAdmin.from("legal_acceptances").select("org_id, doc, version, accepted_at, user_email").order("accepted_at");
-    // Abrechnung von Hand (script 35). Missing tables = keine Angaben.
-    const bl = await supabaseAdmin.from("org_billing").select("org_id, amount, cycle, next_due, note");
-    const py = await supabaseAdmin.from("org_payments").select("id, org_id, amount, paid_on, for_due, note, created_at").order("created_at", { ascending: false }).limit(2000);
-    const trialOf = {}; if (!tr.error) (tr.data || []).forEach((t) => { trialOf[t.id] = t.trial_until; });
-    // Land & Sprache (script 45). Missing columns/table = Deutschland, keine UAE-Feiertage.
-    const lr = await supabaseAdmin.from("organizations").select("id, country, language, timezone, currency");
-    const landOf = {}; if (!lr.error) (lr.data || []).forEach((l) => { landOf[l.id] = { country: l.country, language: l.language, timezone: l.timezone, currency: l.currency }; });
+    const orgs = await fetchAll(() => supabaseAdmin.from("organizations").select("id, name, active, created_at, require_approval, retention_years, short_notice_days").order("created_at").order("id"));
+    if (orgs.error) throw orgs.error;
+    const firms = await buildFirms(orgs.data, { full: false });
     const ch = await supabaseAdmin.from("country_holidays").select("country, day, name").order("day");
-    // Touren D3b: Branche je Firma (script 48). Fehlt die Tabelle = „Allgemein“.
-    const ti = await supabaseAdmin.from("touren_settings").select("org_id, industry");
-    const industryOf = {}; if (!ti.error) (ti.data || []).forEach((t) => { industryOf[t.org_id] = t.industry; });
-    const firms = orgs.data.map((o) => ({
-      ...o,
-      products: Object.fromEntries(PRODUCTS.map((p) => [p, !!prods.data.find((x) => x.org_id === o.id && x.product === p && x.enabled)])),
-      features: Object.fromEntries(Object.keys(FEATURES).map((k) => [k, !feats.error && !!(feats.data || []).find((x) => x.org_id === o.id && x.feature === k && x.enabled)])),
-      members: mems.data.filter((m) => m.org_id === o.id).map((m) => ({ userId: m.user_id, email: (users[m.user_id] || {}).email || "?", lastSignIn: (users[m.user_id] || {}).lastSignIn || null, role: m.role, staffId: m.staff_id, staffName: m.staff_id ? staffName[m.staff_id] || null : null })),
-      staff: staff.data.filter((s) => s.org_id === o.id && s.active).map((s) => ({ id: s.id, name: s.name, hasLogin: mems.data.some((m) => m.staff_id === s.id) })),
-      trialUntil: trialOf[o.id] || null,
-      land: landOf[o.id] || { country: "DE", language: "de", timezone: "Europe/Berlin", currency: "EUR" },
-      industry: ti.error ? null : (industryOf[o.id] || "general"),
-      billing: bl.error ? null : ((bl.data || []).find((b) => b.org_id === o.id) || null),
-      payments: py.error ? [] : (py.data || []).filter((p) => p.org_id === o.id).slice(0, 6),
-      acceptances: la.error ? [] : (la.data || []).filter((a) => a.org_id === o.id).map((a) => ({ doc: a.doc, version: a.version, at: a.accepted_at, email: a.user_email })),
-    }));
     // Demo-Anfragen (script 33). Missing columns or table = empty list, never breaks the page.
     let dr = await supabaseAdmin.from("demo_requests").select("id, created_at, company, email, phone, message, status, mail_sent, mail_error, done_at, org_id, kind, details, lang").order("created_at", { ascending: false }).limit(300);
     if (dr.error) dr = await supabaseAdmin.from("demo_requests").select("id, created_at, company, email, phone, message, status, mail_sent, mail_error, done_at, org_id").order("created_at", { ascending: false }).limit(300); // script 59 missing

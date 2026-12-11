@@ -2763,7 +2763,7 @@ function HoursSection({ org, data, done }) {
     if (!v.days.length) return done({ error: { message: tx("Bitte mindestens einen Arbeitstag wählen.") } });
     const r = await org.supabase.from("touren_settings").upsert({ org_id: org.orgId, work_from: v.from, work_to: v.to, work_days: v.days }, { onConflict: "org_id" });
     if (r.error && /work_(from|to|days)|schema cache|column/.test(r.error.message || "")) return done({ error: { message: tx("Bitte zuerst Datenbank-Skript 66 ausführen.") } });
-    await done(r, tx("Arbeitszeiten gespeichert ✓"));
+    return done(r, tx("Arbeitszeiten gespeichert ✓"));
   };
   return (
     <section data-hours className="rounded-xl border border-slate-200 bg-white p-4">
@@ -2777,8 +2777,27 @@ function HoursSection({ org, data, done }) {
             <button key={d} type="button" aria-pressed={on} onClick={() => toggle(d)} className={`min-h-[36px] min-w-[44px] rounded-full border px-2.5 text-sm ${on ? "border-teal-600 bg-teal-600 text-white" : "border-slate-300 bg-white text-slate-600"}`}>{wdShort(d)}</button>); })}</div>
         </div>
       </div>
-      <button type="button" className={`${btnPrimary} mt-3`} onClick={save}>{tx("Speichern")}</button>
+      <div className="mt-3"><SaveBtn onClick={save} /></div>
     </section>
+  );
+}
+
+// 09.12.2026 (Wunsch): „Speichern“ zeigt sofort, was passiert – „Speichert …“, dann „✓ Gespeichert“ (oder rot bei Fehler)
+function SaveBtn({ onClick, className, children }) {
+  const [st, setSt] = useState("idle"); // idle | busy | ok | err
+  const t = useRef(null);
+  useEffect(() => () => clearTimeout(t.current), []);
+  const run = async () => {
+    if (st === "busy") return;
+    setSt("busy"); let ok = false;
+    try { ok = (await onClick()) !== false; } catch (e) { ok = false; }
+    setSt(ok ? "ok" : "err"); clearTimeout(t.current); t.current = setTimeout(() => setSt("idle"), 2500);
+  };
+  const look = st === "ok" ? "!bg-emerald-600 !border-emerald-600" : st === "err" ? "!bg-rose-600 !border-rose-600" : "";
+  return (
+    <button type="button" data-save-btn={st} className={`${className || btnPrimary} ${look} transition-colors`} disabled={st === "busy"} onClick={run} aria-live="polite">
+      {st === "busy" ? tx("Speichert …") : st === "ok" ? `✓ ${tx("Gespeichert")}` : st === "err" ? tx("Nicht gespeichert") : (children || tx("Speichern"))}
+    </button>
   );
 }
 
@@ -2790,7 +2809,7 @@ function RulesSection({ org, data, done }) {
   const save = async () => {
     const row = { org_id: org.orgId, near_km: Number(v.near_km), fairness_pp: Number(v.fairness_pp), travel_min: Math.round(Number(v.travel_min)) };
     if (![row.near_km, row.fairness_pp, row.travel_min].every((x) => Number.isFinite(x) && x >= 0) || row.near_km > 100 || row.fairness_pp > 100 || row.travel_min > 240) return done({ error: { message: tx("Bitte gültige Zahlen eintragen (Entfernung bis 100 km, Fairness bis 100 %, Fahrzeit bis 240 Min.).") } });
-    await done(await org.supabase.from("touren_settings").upsert(row, { onConflict: "org_id" }), tx("Regeln gespeichert ✓"));
+    return done(await org.supabase.from("touren_settings").upsert(row, { onConflict: "org_id" }), tx("Regeln gespeichert ✓"));
   };
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-4">
@@ -2802,7 +2821,7 @@ function RulesSection({ org, data, done }) {
         <label className="block"><span className={lbl}>{tx("Fahrzeit zwischen zwei Einsätzen (Min.)")}</span><input type="number" min="0" max="240" step="5" className={inp} value={v.travel_min} onChange={(e) => setV({ ...v, travel_min: e.target.value })} /></label>
       </div>
       <p className="mt-2 text-[11px] text-slate-500">{tx("Wer näher ist, wird zuerst vorgeschlagen – außer er hat in diesem Monat schon so viele Prozentpunkte mehr gearbeitet als der Durchschnitt. Die Fahrzeit ist nur ein Hinweis („knapp“).")}</p>
-      <button type="button" className={`${btnPrimary} mt-3`} onClick={save}>{tx("Speichern")}</button>
+      <div className="mt-3"><SaveBtn onClick={save} /></div>
     </section>
   );
 }
@@ -2814,7 +2833,7 @@ function PlacesSection({ org, data, done }) {
     if (blank(form.name)) return done({ error: { message: tx("Bitte einen Namen eintragen.") } });
     const row = await withCoords(org, { name: form.name.trim(), kind: form.kind, address: clean(form.address), maps_url: clean(form.maps_url), lat: form.lat ?? null, lng: form.lng ?? null });
     const q = form.id ? org.supabase.from("touren_places").update(row).eq("id", form.id) : org.supabase.from("touren_places").insert({ org_id: org.orgId, ...row });
-    if (await done(await q, tx("„{0}“ gespeichert ✓", row.name))) setForm(null);
+    const ok = await done(await q, tx("„{0}“ gespeichert ✓", row.name)); if (ok) setTimeout(() => setForm(null), 900); return ok;
   };
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-4">
@@ -2840,7 +2859,7 @@ function PlacesSection({ org, data, done }) {
             <label className="block"><span className={lbl}>{tx("Art")}</span><select className={inp} value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}>{PLACE_KINDS.map(([k, l]) => <option key={k} value={k}>{tx(l)}</option>)}</select></label>
           </div>
           <AddressFields value={form} onChange={setForm} org={org} optional noLabel />
-          <div className="mt-3 flex gap-2"><button type="button" className={btnPrimary} onClick={save}>{tx("Speichern")}</button><button type="button" className={btnLight} onClick={() => setForm(null)}>{tx("Abbrechen")}</button></div>
+          <div className="mt-3 flex gap-2"><SaveBtn onClick={save} /><button type="button" className={btnLight} onClick={() => setForm(null)}>{tx("Abbrechen")}</button></div>
         </div>
       ) : <button type="button" className={`${btnLight} mt-3`} onClick={() => setForm({ id: null, name: "", kind: "accommodation", ...emptyAddr() })}><Plus size={15} />{tx("Ort")}</button>}
     </section>
@@ -2879,7 +2898,10 @@ function SettingsView({ org, data, reload }) {
   const [nf, setNf] = useState({ entity: "customer", name: "", kind: "text", options: "", required: false, staff_visible: false });
   const [edit, setEdit] = useState({});
   const sb = org.supabase;
-  const done = async (r, okText) => { if (r.error) { setMsg({ kind: "err", text: errText(r.error) }); return false; } setMsg({ kind: "ok", text: okText }); await reload(); return true; };
+  const msgT = useRef(null);
+  const show = (m) => { setMsg(m); clearTimeout(msgT.current); msgT.current = setTimeout(() => setMsg(null), m.kind === "ok" ? 3500 : 7000); };
+  useEffect(() => () => clearTimeout(msgT.current), []);
+  const done = async (r, okText) => { if (r.error) { show({ kind: "err", text: errText(r.error) }); return false; } show({ kind: "ok", text: okText }); await reload(); return true; };
 
   const services = [...data.services].sort((a, b) => a.sort_order - b.sort_order);
   const addSvc = async () => { if (blank(newSvc)) return; if (await done(await sb.from("service_types").insert({ org_id: org.orgId, name: newSvc.trim(), sort_order: (services.length ? services[services.length - 1].sort_order : 0) + 1 }), tx("„{0}“ angelegt ✓", newSvc.trim()))) setNewSvc(""); };
@@ -2887,9 +2909,9 @@ function SettingsView({ org, data, reload }) {
   const moveSvc = async (i, d) => { const a = services[i], b = services[i + d]; if (!a || !b) return; await sb.from("service_types").update({ sort_order: b.sort_order }).eq("id", a.id); await done(await sb.from("service_types").update({ sort_order: a.sort_order }).eq("id", b.id), tx("Reihenfolge gespeichert ✓")); };
 
   const addField = async () => {
-    if (blank(nf.name)) return setMsg({ kind: "err", text: tx("Bitte einen Namen für das Feld eintragen.") });
+    if (blank(nf.name)) return show({ kind: "err", text: tx("Bitte einen Namen für das Feld eintragen.") });
     const options = nf.kind === "select" ? nf.options.split(",").map((s) => s.trim()).filter(Boolean) : [];
-    if (nf.kind === "select" && options.length < 2) return setMsg({ kind: "err", text: tx("Bitte mindestens zwei Auswahlwerte eintragen (mit Komma getrennt).") });
+    if (nf.kind === "select" && options.length < 2) return show({ kind: "err", text: tx("Bitte mindestens zwei Auswahlwerte eintragen (mit Komma getrennt).") });
     const same = data.fields.filter((f) => f.entity === nf.entity);
     if (await done(await sb.from("custom_fields").insert({ org_id: org.orgId, entity: nf.entity, name: nf.name.trim(), kind: nf.kind, options, required: nf.required, staff_visible: nf.staff_visible, sort_order: (same.length ? Math.max(...same.map((f) => f.sort_order)) : 0) + 1 }), tx("Feld „{0}“ angelegt ✓", nf.name.trim()))) setNf({ ...nf, name: "", options: "", required: false, staff_visible: false });
   };
@@ -2970,7 +2992,12 @@ function SettingsView({ org, data, reload }) {
           </div>
         </div>
       </section>
-      <Msg msg={msg} />
+      {/* 09.12.2026: Meldung schwebt unten im Bild – vorher stand sie ganz unten auf der Seite und war nicht zu sehen */}
+      {msg && (
+        <div role="status" aria-live="polite" data-settings-toast={msg.kind} className={`fixed inset-x-0 bottom-20 z-[80] mx-auto w-fit max-w-[92vw] rounded-xl px-4 py-2.5 text-sm font-semibold shadow-lg md:bottom-6 ${msg.kind === "ok" ? "bg-emerald-600 text-white" : msg.kind === "warn" ? "bg-amber-500 text-white" : "bg-rose-600 text-white"}`}>
+          {msg.text}
+        </div>
+      )}
     </div>
   );
 }
