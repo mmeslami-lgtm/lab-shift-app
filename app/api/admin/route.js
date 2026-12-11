@@ -1,5 +1,6 @@
 import { randomInt } from "crypto";
 import { supabaseAdmin } from "../../../lib/supabaseAdmin";
+import { assistantConfigured, callClaude, searchKb } from "../../../lib/assistant";
 import { FEATURES } from "../../../lib/features";
 import { sendMail, smtpConfigured } from "../../../lib/mailer";
 import { COUNTRIES, LANGUAGES } from "../../../lib/country";
@@ -174,6 +175,14 @@ export async function GET(request) {
   const sp = new URL(request.url).searchParams;
   const firmId = sp.get("firm");
   try {
+    if (sp.get("support")) { // 11.12.2026: Support-Fragen aus dem Assistenten
+      const t = await supabaseAdmin.from("support_tickets").select("id, org_id, user_email, user_name, area, question, transcript, status, answer, answered_at, answered_by, seen_at, mail_sent, created_at").order("created_at", { ascending: false }).limit(300);
+      if (t.error) throw t.error;
+      const ids = [...new Set(t.data.map((x) => x.org_id))];
+      const o = ids.length ? await supabaseAdmin.from("organizations").select("id, name").in("id", ids) : { data: [] };
+      const nm = {}; (o.data || []).forEach((x) => { nm[x.id] = x.name; });
+      return json({ me: auth.user.email, tickets: t.data.map((x) => ({ ...x, org_name: nm[x.org_id] || "?" })), claude: assistantConfigured() });
+    }
     if (firmId) {
       if (!/^[0-9a-f-]{36}$/i.test(firmId)) return json({ error: "Ungültige Firma." }, 400);
       const one = await supabaseAdmin.from("organizations").select("id, name, active, created_at, require_approval, retention_years, short_notice_days").eq("id", firmId);
@@ -190,7 +199,8 @@ export async function GET(request) {
     let dr = await supabaseAdmin.from("demo_requests").select("id, created_at, company, email, phone, message, status, mail_sent, mail_error, done_at, org_id, kind, details, lang").order("created_at", { ascending: false }).limit(300);
     if (dr.error) dr = await supabaseAdmin.from("demo_requests").select("id, created_at, company, email, phone, message, status, mail_sent, mail_error, done_at, org_id").order("created_at", { ascending: false }).limit(300); // script 59 missing
     if (dr.error) dr = await supabaseAdmin.from("demo_requests").select("id, created_at, company, email, phone, message, status, mail_sent, mail_error, done_at").order("created_at", { ascending: false }).limit(300); // script 44 missing
-    return json({ me: auth.user.email, firms, demoRequests: dr.error ? [] : dr.data, holidays: ch.error ? null : (ch.data || []) });
+    const so = await supabaseAdmin.from("support_tickets").select("id", { count: "exact", head: true }).eq("status", "open");
+    return json({ me: auth.user.email, firms, demoRequests: dr.error ? [] : dr.data, holidays: ch.error ? null : (ch.data || []), supportOpen: so.error ? 0 : so.count || 0 });
   } catch (e) {
     return json({ error: "Laden fehlgeschlagen." }, 500);
   }
@@ -203,6 +213,42 @@ export async function POST(request) {
   const me = auth.user;
   try {
     switch (body.action) {
+      // ---------- Support (11.12.2026) ----------
+      case "support_answer": {
+        const id = String(body.id || ""), answer = String(body.answer || "").trim().slice(0, 8000);
+        if (!answer) return json({ error: "Bitte eine Antwort eingeben." }, 400);
+        const r = await supabaseAdmin.from("support_tickets").update({ answer, status: "answered", answered_at: new Date().toISOString(), answered_by: me.email, seen_at: null }).eq("id", id).select("id, org_id, user_email, question").single();
+        if (r.error) throw r.error;
+        let mailSent = false;
+        if (smtpConfigured() && r.data.user_email) {
+          try {
+            await sendMail({ to: r.data.user_email, subject: "Antwort vom Dienstigo-Support / Answer from Dienstigo support", fromName: "Dienstigo Support",
+              text: [answer, "", "———", "Ihre Frage / Your question:", r.data.question, "", "Die Antwort steht auch im Assistenten in der App. / The answer is also in the assistant in the app."].join("\n") });
+            mailSent = true;
+          } catch (e) { /* Antwort ist gespeichert */ }
+        }
+        await supabaseAdmin.from("support_tickets").update({ mail_sent: mailSent }).eq("id", id);
+        await log(me, "support_answer", r.data.org_id, id, {});
+        return json({ ok: true, mailSent });
+      }
+      case "support_status": {
+        const id = String(body.id || ""), st = body.status === "closed" ? "closed" : body.status === "open" ? "open" : null;
+        if (!st) return json({ error: "Ungültig." }, 400);
+        const r = await supabaseAdmin.from("support_tickets").update({ status: st }).eq("id", id).select("id, org_id").single();
+        if (r.error) throw r.error;
+        await log(me, "support_" + st, r.data.org_id, id, {});
+        return json({ ok: true });
+      }
+      case "claude_ask": {
+        if (!assistantConfigured()) return json({ error: "Claude ist noch nicht eingerichtet: in Vercel ANTHROPIC_API_KEY eintragen und neu bereitstellen." }, 400);
+        const prompt = String(body.prompt || "").trim().slice(0, 12000);
+        if (!prompt) return json({ error: "Bitte eine Frage eingeben." }, 400);
+        const kb = searchKb(prompt, /[äöüß]|\b(der|die|das|und|ich|wie)\b/i.test(prompt) ? "de" : "en");
+        const out = await callClaude({ maxTokens: 1500, messages: [{ role: "user", content: prompt }],
+          system: `You help the Dienstigo support team (the platform owner) answer customer questions about the Dienstigo web app. Write a friendly, concrete answer the team can send to the customer, in the language of the question. Use the button and menu names from the manual excerpts. If something is unclear, say what to check.\n\nManual excerpts:\n${kb.map((c, i) => `--- [${i + 1}] ${c.a} (${c.l})\n${c.t}`).join("\n")}` });
+        const text = (out.content || []).filter((c) => c.type === "text").map((c) => c.text).join("\n").trim();
+        return json({ text });
+      }
       case "demo_status": {
         const id = String(body.id || ""), done = !!body.done;
         const r = await supabaseAdmin.from("demo_requests").update(done ? { status: "erledigt", done_at: new Date().toISOString(), done_by: me.id } : { status: "neu", done_at: null, done_by: null }).eq("id", id).select("id, company");

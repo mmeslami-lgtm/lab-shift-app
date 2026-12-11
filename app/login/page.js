@@ -47,7 +47,7 @@ export default function LoginPage() {
     <div style={{ background: "#F3F5F9", color: "#18233A", minHeight: "100vh", fontFamily: "system-ui, -apple-system, 'Segoe UI', sans-serif", padding: "28px 16px 40px" }}>
       <div style={{ maxWidth: 440, margin: "0 auto" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 20 }}>
-          <a href="/" style={{ display: "inline-block", fontSize: 14, fontWeight: 600, color: "#56617A", textDecoration: "none", paddingTop: 6 }}>← www.dienstigo.de</a>
+          <a href="/?web=1" style={{ display: "inline-block", fontSize: 14, fontWeight: 600, color: "#56617A", textDecoration: "none", paddingTop: 6 }}>← www.dienstigo.de</a>
           <div role="group" aria-label="Sprache / Language" data-lang-switch style={{ display: "flex", background: "#E3E8F1", borderRadius: 10, padding: 3, gap: 2 }}>
             {[["de", "DE"], ["en", "EN"]].map(([k, l]) => (
               <button key={k} type="button" aria-pressed={lang === k} onClick={() => setLang(k, true)}

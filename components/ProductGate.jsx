@@ -8,6 +8,7 @@ import { OrgContext } from "../lib/orgContext";
 import LoginForm from "./LoginForm";
 import LegalConsent from "./LegalConsent";
 import TrialBanner from "./TrialBanner";
+import AssistantWidget from "./AssistantWidget";
 import { legalComplete } from "../lib/legal";
 import { setCountryHolidays } from "../lib/timesheet";
 import { loadCountry } from "../lib/country";
@@ -188,6 +189,8 @@ export default function ProductGate({ product, supervisorOnly = false, roles = n
     <OrgContext.Provider value={state.ctx}>
       {(supervisorOnly || roles) && state.ctx.trialUntil && <TrialBanner supabase={supabase} orgId={state.ctx.orgId} role={state.ctx.role} trialUntil={state.ctx.trialUntil} timezone={state.ctx.timezone} />}
       {children}
+      {/* 11.12.2026: KI-Assistent für Inhaber, Leitung, Planer und Büro (nicht in der Mitarbeiter-App / am Scanner) */}
+      {(supervisorOnly || roles) && LEADERS.includes(state.ctx.role) && <AssistantWidget org={state.ctx} />}
     </OrgContext.Provider>
   );
 }
