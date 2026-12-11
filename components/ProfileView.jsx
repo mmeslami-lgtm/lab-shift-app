@@ -244,7 +244,7 @@ export default function ProfileView({ forced = false }) {
                     [tx("Vertragsstunden pro Woche"), x.staff.weekly_hours != null ? String(x.staff.weekly_hours) : null], [tx("Privatwohnung"), x.staff.home_address]);
                   if (x.staff.home_address) rows.push([tx("Einwilligung Fahrdienst"), x.staff.home_consent_on ? tx("unterschrieben am {0}", x.staff.home_consent_on.split("-").reverse().join(".")) : tx("fehlt noch")]);
                   if (x.staff.place) {
-                    const PK = { accommodation: "Firmenunterkunft", office: "Büro", depot: "Lager", other: "Ort" };
+                    const PK = { accommodation: "Sammelpunkt", office: "Büro", depot: "Lager", other: "Ort" };
                     rows.push([tx(PK[x.staff.place.kind] || "Ort"), [x.staff.place.name, x.staff.place.address].filter(Boolean).join(" – ")]);
                   }
                 }

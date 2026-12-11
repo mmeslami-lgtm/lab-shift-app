@@ -13,6 +13,7 @@ import { MapPin, RefreshCw, Navigation } from "lucide-react";
 // dauerte es >15 Min. länger: Grund per Tipp (optional). Gründe werden als deutscher Schlüssel gespeichert.
 import { tx, wdLong, wdShort, dmy, dm } from "../lib/i18n";
 import { mapsHref } from "../lib/maps";
+import { buildTrips } from "../lib/tourenTrips";
 
 const INK = "#1B2230", MUTED = "#6B7385", PRIMARY = "#243B6B";
 const COLORS = ["#2F80ED", "#16A34A", "#D97706", "#9333EA", "#DB2777", "#0891B2", "#65A30D", "#DC2626"];
@@ -39,6 +40,22 @@ function Avatars({ names, light, compact }) {
   );
 }
 
+// 11.12.2026: „🚐 Abholung 06:20 · Sammelpunkt … · Fahrer ☎“ und „↩ Rückfahrt ab ca. …“ – nur wer abgeholt wird
+function Ride({ ride, light }) {
+  if (!ride) return null;
+  const box = light ? { background: "rgba(255,255,255,.14)", color: "#fff" } : { background: "#EAF1FF", color: "#1E3A8A" };
+  const tel = (d) => (d && d.phone ? <a href={`tel:${d.phone.replace(/\s+/g, "")}`} style={{ color: "inherit", fontWeight: 700, textDecoration: "underline" }}>☎ {d.phone}</a> : null);
+  return (
+    <div data-ride style={{ ...box, borderRadius: 12, padding: "8px 10px", marginTop: 8, fontSize: 13.5, lineHeight: 1.45 }}>
+      {ride.pick && <div data-ride-pick>🚐 {tx("Abholung")} <b className="tn" style={{ fontSize: 15 }}>{ride.pick.time}</b> · {ride.pick.place}
+        {ride.pick.driver && <div>{tx("Fahrer:in")}: {ride.pick.driver.name} {tel(ride.pick.driver)}</div>}</div>}
+      {ride.after && <div data-ride-after style={{ marginTop: ride.pick ? 4 : 0, opacity: 0.9 }}>{ride.after.next
+        ? <>🚐 {tx("Weiterfahrt ab ca. {0}", ride.after.time)} → {ride.after.place}</>
+        : <>↩ {tx("Rückfahrt ab ca. {0}", ride.after.time)}{!ride.pick && ride.after.driver ? ` · ${ride.after.driver.name}` : ""}</>}</div>}
+    </div>
+  );
+}
+
 export default function EmployeeJobs({ org }) {
   const [rows, setRows] = useState(null);
   const [next, setNext] = useState(undefined);
@@ -54,7 +71,8 @@ export default function EmployeeJobs({ org }) {
   const [arrEdit, setArrEdit] = useState(null); // 05.12.2026: „Schon früher angekommen?“ → { at: "HH:MM" }
   const [unconf, setUnconf] = useState(null); // 05.12.2026: Einsätze ohne „Ich bin da“/„Fertig“, Zeit vorbei (my_unconfirmed)
   const [rep, setRep] = useState(null); // { job, mode: "yes" | "no", from, to, outcome, rest, note }
-  const [lock, setLock] = useState(false); // 04.12.2026: kurz nach „Ich bin da“ ist „Fertig“ gesperrt (kein Doppeltipp)
+  const [lock, setLock] = useState(false);
+  const [pick, setPick] = useState(null); // 11.12.2026: Abholung / Rückfahrt (my_pickups, Skript 85) – nur wer abgeholt wird // 04.12.2026: kurz nach „Ich bin da“ ist „Fertig“ gesperrt (kein Doppeltipp)
   const load = useCallback(async (manual = false) => {
     setErr(null); setBusy(true); setFresh(false);
     const r = await org.supabase.rpc("my_jobs", { p_org: org.orgId });
@@ -65,12 +83,29 @@ export default function EmployeeJobs({ org }) {
     setNext(!n.error ? n.data || null : null);
     const u = await org.supabase.rpc("my_unconfirmed", { p_org: org.orgId });
     setUnconf(!u.error ? u.data || [] : null);
+    const pk = await org.supabase.rpc("my_pickups", { p_org: org.orgId });
+    setPick(!pk.error && pk.data && pk.data.me ? pk.data : null);
     setBusy(false); if (manual === true) { setFresh(true); setTimeout(() => setFresh(false), 2500); }
   }, [org]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => { const t = setInterval(() => setNow(new Date()), 60000); return () => clearInterval(t); }, []);
 
   const today = isoToday(0), tomorrow = isoToday(1);
+  // Abholung zu diesem Einsatz + Rück-/Weiterfahrt danach – gleiche Rechnung wie das Transport-Blatt im Büro
+  const trips = React.useMemo(() => (pick ? buildTrips(pick, { back: true, homeLabel: tx("Zuhause") }) : []), [pick]); // eslint-disable-line react-hooks/exhaustive-deps
+  const rideOf = (j) => {
+    if (!pick) return null;
+    const me = pick.me; const t = trips.find((x) => x.day === j.work_date); if (!t) return null;
+    const mine = (r) => r.who.some((w) => w.id === me);
+    const drv = (r) => (pick.drivers || []).find((d) => d.id === r.driverId) || null;
+    const p = t.rows.find((r) => r.kind === "pick" && r.to && r.to.key === "j:" + j.id && mine(r));
+    const ps = p && p.stops.find((x) => x.who.some((w) => w.id === me));
+    const o = t.rows.find((r) => r.kind !== "pick" && r.from && r.from.key === "j:" + j.id && mine(r));
+    const os = o && o.stops.find((x) => x.who.some((w) => w.id === me));
+    if (!ps && !os) return null;
+    return { pick: ps ? { time: ps.time, place: ps.place.label, driver: drv(p) } : null,
+      after: os ? { time: o.time, next: !!os.deadline, place: os.place.label, driver: drv(o) } : null };
+  };
   const nowMin = now.getHours() * 60 + now.getMinutes();
   const all = rows || [];
   const listToday = all.filter((j) => j.work_date === today), listTomorrow = all.filter((j) => j.work_date === tomorrow);
@@ -186,6 +221,7 @@ export default function EmployeeJobs({ org }) {
           <div style={{ fontSize: 13, opacity: 0.85, marginTop: 1, display: "flex", gap: 5, alignItems: "center", minWidth: 0 }}><MapPin size={14} style={{ flex: "0 0 auto" }} /><span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{hero.address}</span></div>
           {hero.service && <span style={{ display: "inline-block", marginTop: 6, background: "rgba(255,255,255,.16)", borderRadius: 999, padding: "2px 9px", fontSize: 12, maxWidth: "100%", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", boxSizing: "border-box" }}>{hero.service}</span>}
           {hero.team && hero.team.length > 0 && <div style={{ marginTop: 6 }}><Avatars names={hero.team} light compact /></div>}
+          {!hero.arrived_at && <Ride ride={rideOf(hero)} light />}
           {hero.work_date === today && hero.arrived_at ? (
             // 04.12.2026 (Wunsch): „Fertig“ nicht an derselben Stelle wie „Ich bin da“ – dort steht jetzt nur der Hinweis „Vor Ort“,
             // der Knopf liegt weiter unten und ist nach dem Ankommen 3 Sekunden gesperrt.
@@ -266,6 +302,7 @@ export default function EmployeeJobs({ org }) {
                 </div>
                 <div style={{ fontSize: 17, fontWeight: 700, marginTop: 8 }}>{j.customer}</div>
                 <div style={{ fontSize: 14, color: MUTED, marginTop: 2, display: "flex", gap: 5, alignItems: "flex-start" }}><MapPin size={15} style={{ flex: "0 0 auto", marginTop: 2 }} />{j.address}</div>
+                {!done && !(hero && hero.id === j.id && !hero.arrived_at) && <Ride ride={rideOf(j)} />}
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
                   {j.service && <span style={{ fontSize: 13, borderRadius: 999, padding: "3px 10px", background: `${col}1A`, color: INK }}>📋 {j.service}</span>}
                   {j.material && <span style={{ fontSize: 13, borderRadius: 999, padding: "3px 10px", background: "#EEF2F7" }}>🧴 {j.material === "ours" ? tx("Material: von uns") : tx("Material: vom Kunden")}</span>}
