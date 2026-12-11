@@ -2,6 +2,7 @@
 
 import React, { useRef, useState } from "react";
 import { useSiteLang, LangSwitch } from "./SiteLang";
+import { industryOptions } from "../lib/industries";
 
 // /registrieren (25.11.2026): neue Firma meldet sich an. Der Server (/api/registrierung) speichert die Anfrage;
 // ein Zugang entsteht erst, wenn der Plattform-Admin in /admin „Annehmen“ drückt (dann E-Mail mit Passwort).
@@ -18,7 +19,7 @@ const T = {
     first: "Vorname", last: "Nachname", company: "Firmenname", country: "Land", industry: "Branche", size: "Anzahl Mitarbeitende", needs: "Was brauchen Sie?", needsHint: "Mehrere möglich",
     email: "E-Mail", phone: "Mobil / WhatsApp", lang: "Sprache für E-Mails und Programm", source: "Wie haben Sie von uns gehört?", message: "Nachricht", optional: "(optional)", choose: "– bitte wählen –",
     countries: [["DE", "Deutschland"], ["AE", "Vereinigte Arabische Emirate"], ["OTHER", "Anderes Land"]],
-    industries: [["cleaning", "Reinigung"], ["care", "Pflege & Betreuung"], ["practice", "Praxis oder Labor"], ["facility", "Hausmeister & Technik"], ["other", "Andere"]],
+    industries: industryOptions("de"),
     sizes: [["1-10", "1–10"], ["11-30", "11–30"], ["31-100", "31–100"], ["100+", "mehr als 100"]],
     needList: [["shift", "Dienstplan", "Schichten planen"], ["time", "Zeiterfassung", "Stempeln, Stundenzettel"], ["touren", "Touren", "Einsätze an vielen Adressen"], ["lager", "Lagerverwaltung", "Material scannen, Verfall, Bestand"], ["app", "Mitarbeiter-App", "Plan und Einsätze auf dem Handy"]],
     langs: [["de", "Deutsch"], ["en", "English"]],
@@ -33,7 +34,7 @@ const T = {
     first: "First name", last: "Last name", company: "Company name", country: "Country", industry: "Industry", size: "Number of employees", needs: "What do you need?", needsHint: "Select all that apply",
     email: "Email", phone: "Mobile / WhatsApp", lang: "Language for emails and the app", source: "How did you hear about us?", message: "Message", optional: "(optional)", choose: "– please select –",
     countries: [["DE", "Germany"], ["AE", "United Arab Emirates"], ["OTHER", "Other country"]],
-    industries: [["cleaning", "Cleaning"], ["care", "Care & support"], ["practice", "Practice or laboratory"], ["facility", "Facility & technical services"], ["other", "Other"]],
+    industries: industryOptions("en"),
     sizes: [["1-10", "1–10"], ["11-30", "11–30"], ["31-100", "31–100"], ["100+", "more than 100"]],
     needList: [["shift", "Shift planning", "Plan shifts"], ["time", "Time tracking", "Clocking in, timesheets"], ["touren", "Dispatcher", "Visits at many addresses"], ["lager", "Inventory", "Scan materials, expiry, stock"], ["app", "Staff app", "Schedule and jobs on the phone"]],
     langs: [["de", "Deutsch"], ["en", "English"]],

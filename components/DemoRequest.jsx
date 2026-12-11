@@ -3,17 +3,28 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useLang } from "../lib/useLang";
+import { industryOptions } from "../lib/industries";
 
 // Texte Deutsch / Englisch (25.11.2026, Startseite zweisprachig)
 const DT = {
   de: { consentErr: "Bitte der Datenschutzerklärung zustimmen.", fail: "Das hat leider nicht geklappt. Bitte erneut versuchen oder an info@dienstigo.de schreiben.", offline: "Keine Verbindung. Bitte erneut versuchen oder an info@dienstigo.de schreiben.",
     thanks: "Vielen Dank!", thanksP: "Ihre Anfrage ist bei uns angekommen. Wir melden uns so bald wie möglich bei Ihnen.", close: "Schließen", home: "Zur Startseite",
-    company: "Firmenname", email: "E-Mail", phone: "Telefon", message: "Nachricht", optional: "(optional)", ph: "z. B. Branche, Anzahl Mitarbeitende, Schichten, Wunschtermin",
+    company: "Firmenname", email: "E-Mail", phone: "Telefon / WhatsApp", message: "Nachricht", optional: "(optional)", ph: "z. B. Wunschtermin für die Vorführung, Fragen",
+    first: "Vorname", last: "Nachname", country: "Land", industry: "Branche", size: "Anzahl Mitarbeitende", needs: "Was möchten Sie sehen?", needsHint: "Mehrere möglich", choose: "– bitte wählen –",
+    countries: [["DE", "Deutschland"], ["AE", "Vereinigte Arabische Emirate"], ["OTHER", "Anderes Land"]],
+    sizes: [["1-10", "1–10"], ["11-30", "11–30"], ["31-100", "31–100"], ["100+", "mehr als 100"]],
+    needList: [["shift", "Dienstplan"], ["time", "Zeiterfassung"], ["touren", "Touren"], ["lager", "Lagerverwaltung"], ["app", "Mitarbeiter-App"]],
+    errName: "Bitte Vor- und Nachnamen angeben.", errCompany: "Bitte den Firmennamen angeben.", errEmail: "Bitte eine gültige E-Mail-Adresse angeben.", errChoose: "Bitte Land, Branche und Größe auswählen.", errNeeds: "Bitte mindestens einen Bereich auswählen.",
     consent1: "Ich bin einverstanden, dass meine Angaben zur Bearbeitung der Demo-Anfrage gespeichert werden. Details in der ", consent2: "Datenschutzerklärung", sending: "Wird gesendet …", send: "Senden",
     title: "Demo anfragen", intro: "Hinterlassen Sie Ihre Kontaktdaten. Wir melden uns und zeigen Ihnen Dienstigo." },
   en: { consentErr: "Please accept the privacy policy.", fail: "Sorry, that did not work. Please try again or write to info@dienstigo.de.", offline: "No connection. Please try again or write to info@dienstigo.de.",
     thanks: "Thank you!", thanksP: "We have received your request and will get back to you as soon as possible.", close: "Close", home: "Back to the home page",
-    company: "Company name", email: "Email", phone: "Phone", message: "Message", optional: "(optional)", ph: "e.g. industry, number of employees, shifts, preferred date",
+    company: "Company name", email: "Email", phone: "Phone / WhatsApp", message: "Message", optional: "(optional)", ph: "e.g. preferred date for the demo, questions",
+    first: "First name", last: "Last name", country: "Country", industry: "Industry", size: "Number of employees", needs: "What would you like to see?", needsHint: "Select all that apply", choose: "– please select –",
+    countries: [["DE", "Germany"], ["AE", "United Arab Emirates"], ["OTHER", "Other country"]],
+    sizes: [["1-10", "1–10"], ["11-30", "11–30"], ["31-100", "31–100"], ["100+", "more than 100"]],
+    needList: [["shift", "Shift planning"], ["time", "Time tracking"], ["touren", "Dispatcher"], ["lager", "Inventory"], ["app", "Staff app"]],
+    errName: "Please enter your first and last name.", errCompany: "Please enter your company name.", errEmail: "Please enter a valid email address.", errChoose: "Please select your country, industry, and company size.", errNeeds: "Please select at least one area.",
     consent1: "I agree that my details may be stored in order to process this demo request. Details can be found in the ", consent2: "privacy policy", sending: "Sending …", send: "Send",
     title: "Request a demo", intro: "Leave your contact details. We will get in touch and show you Dienstigo." },
 };
@@ -30,8 +41,17 @@ const inp = { display: "block", width: "100%", boxSizing: "border-box", padding:
 const opt = { color: MUTED, fontWeight: 400 };
 
 export function DemoForm({ onClose, intro, autoFocus = true }) {
-  const D = DT[useLang() === "en" ? "en" : "de"];
-  const [f, setF] = useState({ company: "", email: "", phone: "", message: "", consent: false, website: "" });
+  const lang = useLang() === "en" ? "en" : "de";
+  const D = DT[lang];
+  // 09.12.2026 (Wunsch): dieselben Angaben wie bei der Registrierung
+  const [f, setF] = useState({ firstName: "", lastName: "", company: "", country: "", industry: "", size: "", needs: [], email: "", phone: "", message: "", consent: false, website: "" });
+  const toggle = (k) => setF((p) => ({ ...p, needs: p.needs.includes(k) ? p.needs.filter((x) => x !== k) : [...p.needs, k] }));
+  const select = (id, k, list) => (
+    <select id={id} value={f[k]} onChange={set(k)} style={inp} required>
+      <option value="">{D.choose}</option>
+      {list.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
+    </select>
+  );
   const [state, setState] = useState("idle"); // idle | sending | done
   const [error, setError] = useState("");
   const opened = useRef(Date.now());
@@ -42,10 +62,15 @@ export function DemoForm({ onClose, intro, autoFocus = true }) {
   async function send(e) {
     e.preventDefault();
     setError("");
+    if (!f.firstName.trim() || !f.lastName.trim()) { setError(D.errName); return; }
+    if (f.company.trim().length < 2) { setError(D.errCompany); return; }
+    if (!f.country || !f.industry || !f.size) { setError(D.errChoose); return; }
+    if (!f.needs.length) { setError(D.errNeeds); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(f.email.trim())) { setError(D.errEmail); return; }
     if (!f.consent) { setError(D.consentErr); return; }
     setState("sending");
     try {
-      const res = await fetch("/api/demo-anfrage", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...f, t: Date.now() - opened.current }) });
+      const res = await fetch("/api/demo-anfrage", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...f, lang, t: Date.now() - opened.current }) });
       let out = {}; try { out = await res.json(); } catch (x) { /* ignore */ }
       if (res.ok && out.ok) { setState("done"); return; }
       setError(out.error || D.fail);
@@ -70,8 +95,28 @@ export function DemoForm({ onClose, intro, autoFocus = true }) {
   return (
     <form onSubmit={send} noValidate>
       {intro}
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0 12px" }}>
+        <div><label style={lbl} htmlFor="dr-first">{D.first} *</label><input id="dr-first" ref={first} required maxLength={80} autoComplete="given-name" value={f.firstName} onChange={set("firstName")} style={inp} /></div>
+        <div><label style={lbl} htmlFor="dr-last">{D.last} *</label><input id="dr-last" required maxLength={80} autoComplete="family-name" value={f.lastName} onChange={set("lastName")} style={inp} /></div>
+      </div>
       <label style={lbl} htmlFor="dr-company">{D.company} *</label>
-      <input id="dr-company" ref={first} required maxLength={200} autoComplete="organization" value={f.company} onChange={set("company")} style={inp} />
+      <input id="dr-company" required maxLength={200} autoComplete="organization" value={f.company} onChange={set("company")} style={inp} />
+      <label style={lbl} htmlFor="dr-country">{D.country} *</label>
+      {select("dr-country", "country", D.countries)}
+      <label style={lbl} htmlFor="dr-industry">{D.industry} *</label>
+      {select("dr-industry", "industry", industryOptions(lang))}
+      <label style={lbl} htmlFor="dr-size">{D.size} *</label>
+      {select("dr-size", "size", D.sizes)}
+      <fieldset style={{ border: 0, padding: 0, margin: "0 0 14px" }}>
+        <legend style={{ ...lbl, padding: 0 }}>{D.needs} * <span style={opt}>{D.needsHint}</span></legend>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+          {D.needList.map(([k, t]) => { const on = f.needs.includes(k); return (
+            <label key={k} style={{ display: "flex", gap: 8, alignItems: "center", border: `1.5px solid ${on ? NAVY : LINE}`, background: on ? "#EEF2F8" : "#fff", borderRadius: 999, padding: "8px 12px", cursor: "pointer", fontSize: 15 }}>
+              <input type="checkbox" checked={on} onChange={() => toggle(k)} style={{ width: 17, height: 17 }} />{t}
+            </label>
+          ); })}
+        </div>
+      </fieldset>
       <label style={lbl} htmlFor="dr-email">{D.email} *</label>
       <input id="dr-email" type="email" required maxLength={254} autoComplete="email" value={f.email} onChange={set("email")} style={inp} />
       <label style={lbl} htmlFor="dr-phone">{D.phone} <span style={opt}>{D.optional}</span></label>

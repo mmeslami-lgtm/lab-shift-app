@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { supabaseAdmin } from "../../../lib/supabaseAdmin";
 import { sendMail, smtpConfigured } from "../../../lib/mailer";
+import { INDUSTRY_KEYS, industryLabel } from "../../../lib/industries";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -29,10 +30,19 @@ export async function POST(request) {
   const company = String(b.company || "").trim(), email = String(b.email || "").trim().toLowerCase();
   const phone = String(b.phone || "").trim(), message = String(b.message || "").trim();
   const elapsed = Number(b.t || 0);
+  // 09.12.2026: dieselben Angaben wie bei der Registrierung (Name, Land, Branche, Größe, Bereiche)
+  const clip = (v, n) => String(v || "").trim().slice(0, n);
+  const firstName = clip(b.firstName, 80), lastName = clip(b.lastName, 80);
+  const NEEDS = ["shift", "time", "touren", "lager", "app"];
+  const needs = Array.isArray(b.needs) ? NEEDS.filter((n) => b.needs.includes(n)) : [];
+  const lang = b.lang === "en" ? "en" : "de";
 
   // Bots: answer "ok" without saving anything, so they learn nothing.
   if (String(b.website || "") !== "" || !(elapsed >= 3000)) return json({ ok: true });
 
+  if (!firstName || !lastName) return json({ error: lang === "en" ? "Please enter your first and last name." : "Bitte Vor- und Nachnamen angeben." }, 400);
+  if (!["DE", "AE", "OTHER"].includes(b.country) || !INDUSTRY_KEYS.includes(b.industry) || !["1-10", "11-30", "31-100", "100+"].includes(b.size)) return json({ error: lang === "en" ? "Please select your country, industry, and company size." : "Bitte Land, Branche und Größe auswählen." }, 400);
+  if (!needs.length) return json({ error: lang === "en" ? "Please select at least one area." : "Bitte mindestens einen Bereich auswählen." }, 400);
   if (company.length < 2 || company.length > 200) return json({ error: "Bitte den Firmennamen angeben." }, 400);
   if (!EMAIL.test(email) || email.length > 254) return json({ error: "Bitte eine gültige E-Mail-Adresse angeben." }, 400);
   if (!PHONE.test(phone)) return json({ error: "Bitte nur Ziffern und + ( ) / - in der Telefonnummer." }, 400);
@@ -51,7 +61,8 @@ export async function POST(request) {
       return json({ error: "Zu viele Anfragen in kurzer Zeit. Bitte später erneut versuchen oder an info@dienstigo.de schreiben." }, 429);
     }
     const ins = await supabaseAdmin.from("demo_requests")
-      .insert({ company, email, phone: phone || null, message: message || null, consent: true, ip_hash: hash })
+      .insert({ company, email, phone: phone || null, message: message || null, consent: true, ip_hash: hash, kind: "demo", lang,
+        details: { firstName, lastName, country: b.country, industry: b.industry, size: b.size, needs } })
       .select("id, created_at").single();
     if (ins.error) throw ins.error;
 
@@ -61,7 +72,9 @@ export async function POST(request) {
       const when = new Date(ins.data.created_at).toLocaleString("de-DE", { timeZone: "Europe/Berlin", dateStyle: "medium", timeStyle: "short" });
       const text = [
         "Neue Demo-Anfrage über dienstigo.de", "",
-        `Firma:    ${company}`, `E-Mail:   ${email}`, `Telefon:  ${phone || "–"}`, `Zeit:     ${when}`, "",
+        `Name:     ${firstName} ${lastName}`, `Firma:    ${company}`, `Land:     ${b.country}`, `Branche:  ${industryLabel(b.industry, "de")}`,
+        `Größe:    ${b.size} Mitarbeitende`, `Bereiche: ${needs.join(", ")}`, `Sprache:  ${lang}`,
+        `E-Mail:   ${email}`, `Telefon:  ${phone || "–"}`, `Zeit:     ${when}`, "",
         "Nachricht:", message || "–", "",
         "„Antworten“ schreibt direkt an die anfragende Person.",
         "Alle Anfragen: https://www.dienstigo.de/admin (Demo-Anfragen)",

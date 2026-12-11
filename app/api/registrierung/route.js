@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { supabaseAdmin } from "../../../lib/supabaseAdmin";
 import { sendMail, smtpConfigured } from "../../../lib/mailer";
 import { findUserByEmail, openRegistrationAccount, registrationDefaults, sendAlreadyRegistered, siteOf } from "../../../lib/registration";
+import { INDUSTRY_KEYS, industryLabel } from "../../../lib/industries";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -27,7 +28,7 @@ function ipHash(request) {
 }
 
 const COUNTRY = ["DE", "AE", "OTHER"];
-const INDUSTRY = ["cleaning", "care", "practice", "facility", "other"];
+const INDUSTRY = INDUSTRY_KEYS; // lib/industries.js (09.12.2026)
 const SIZE = ["1-10", "11-30", "31-100", "100+"];
 const NEEDS = ["shift", "time", "touren", "lager", "app"];
 const MSG = {
@@ -111,7 +112,7 @@ export async function POST(request) {
       const text = [
         "Neue Registrierung über dienstigo.de", "", autoInfo, "",
         `Name:        ${firstName} ${lastName}`, `Firma:       ${company}`, `E-Mail:      ${email}`, `Telefon:     ${phone || "–"}`,
-        `Land:        ${details.country}`, `Branche:     ${details.industry}`, `Größe:       ${details.size} Mitarbeitende`,
+        `Land:        ${details.country}`, `Branche:     ${industryLabel(details.industry, "de")}`, `Größe:       ${details.size} Mitarbeitende`,
         `Bereiche:    ${needs.join(", ")}`, `Sprache:     ${lang}`, `Gehört über: ${details.source || "–"}`, `Zeit:        ${when}`, "",
         "Nachricht:", message || "–", "",
         auto === "manual" ? "Annehmen oder ablehnen: https://www.dienstigo.de/admin (Anfragen)" : "Übersicht: https://www.dienstigo.de/admin (Anfragen)",
