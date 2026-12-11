@@ -30,7 +30,7 @@ export default function EmployeeTrips({ org, initial }) {
   useEffect(() => { if (!initial) load(); }, [load, initial]);
 
   if (!data) return <div style={{ fontSize: 14, color: MUTED }}>{tx("Lädt …")}</div>;
-  const days = buildTrips(data, { back: true, homeLabel: tx("Zuhause"), single: true });
+  const days = buildTrips(data, { back: true, homeLabel: (x) => tx("Wohnung von {0}", x.name), single: true });
   const WARN = { overlap: tx("⚠ Überschneidung mit einer anderen Fahrt – bitte das Büro fragen"), self: tx("⚠ Du arbeitest zu dieser Zeit selbst – bitte das Büro fragen"), late: tx("⚠ Zeit reicht knapp nicht") };
   const people = (who) => who.map((w) => (
     <div key={w.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "3px 0" }}>

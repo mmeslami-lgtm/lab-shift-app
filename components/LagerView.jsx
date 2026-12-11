@@ -14,7 +14,7 @@ import { qrSvg } from "../lib/qr";
 import { parseScan } from "../lib/gs1";
 import CameraScan from "./CameraScan";
 import { loadLetterhead, footerParts } from "../lib/letterhead";
-import { Package, Boxes, MapPin, ArrowLeftRight, History, Settings, LogOut, Plus, X, Printer, Snowflake, Search, AlertTriangle, ScanLine, Camera, BarChart3 } from "lucide-react";
+import { Package, Boxes, MapPin, ArrowLeftRight, History, Settings, LogOut, Plus, X, Printer, Snowflake, Search, AlertTriangle, ScanLine, Camera, BarChart3, PencilLine, Trash2 } from "lucide-react";
 import LagerScan from "./LagerScan";
 
 const ROLE_LABEL = { owner: "Inhaber", supervisor: "Leitung", office: "Büro", planner: "Schichtplaner", employee: "Mitarbeitende" };
@@ -61,6 +61,9 @@ export function errText(e) {
   if (/inv_expiry_required/.test(m)) return tx("Für diesen Artikel bitte das Verfallsdatum eintragen.");
   if (/inv_same_place/.test(m)) return tx("Von- und Nach-Ort sind gleich.");
   if (/inv_qty/.test(m)) return tx("Bitte eine gültige Menge eintragen.");
+  if (/inv_reason_required/.test(m)) return tx("Bitte einen Grund eintragen.");
+  if (/inv_already_voided/.test(m)) return tx("Diese Buchung ist schon storniert.");
+  if (/inv_confirm_name/.test(m)) return tx("Der eingetippte Name passt nicht zum Artikel.");
   if (/inv_code_taken|duplicate key.*code|inv_codes_pkey/.test(m)) return tx("Dieser Code ist schon vergeben.");
   if (/inv_parent_loop/.test(m)) return tx("Ein Ort kann nicht in sich selbst liegen.");
   if (/foreign key|violates.*restrict|still referenced/.test(m)) return tx("Geht nicht: Hier liegt noch Bestand oder es gibt Unter-Orte.");
@@ -148,7 +151,7 @@ export function makeCtx(org, d, tree, load) {
     for (const p of d.places.filter((x) => x.item_id === it.id && x.is_main && x.location_id !== first)) out.push({ location_id: p.location_id, min_qty: Number(p.min_qty) || 0, target_qty: Number(p.target_qty) || 0 });
     return out;
   };
-  return { org, sb: org.supabase, d, tree, load, canManage: ["owner", "supervisor", "office"].includes(org.role), mainId, mainPlaces, unitMain, warnDays: (d.settings && d.settings.expiry_warn_days) || 30,
+  return { org, sb: org.supabase, d, tree, load, canManage: ["owner", "supervisor", "office"].includes(org.role), isLead: ["owner", "supervisor"].includes(org.role), mainId, mainPlaces, unitMain, warnDays: (d.settings && d.settings.expiry_warn_days) || 30,
     units: (d.units || []).filter((u) => u.active), unitById: (id) => (d.units || []).find((u) => u.id === id) || null,
     unitsOf: (itemId) => (d.itemUnits || []).filter((x) => x.item_id === itemId).map((x) => (d.units || []).find((u) => u.id === x.unit_id)).filter(Boolean).sort((a, b) => a.sort - b.sort),
     inUnit: (itemId, unitId) => !unitId || (unitId === "none" ? !(d.itemUnits || []).some((x) => x.item_id === itemId) : (d.itemUnits || []).some((x) => x.item_id === itemId && x.unit_id === unitId)),
@@ -594,7 +597,7 @@ function OrderListDialog({ ctx, items, unitId, onClose }) {
   const [msg, setMsg] = useState(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => { // Lieferant vom letzten Wareneingang vorschlagen
-    sb.from("inv_moves").select("item_id, supplier, at").eq("org_id", org.orgId).eq("kind", "in").order("at", { ascending: false }).limit(1000).then((r) => {
+    sb.from("inv_moves").select("item_id, supplier, at").eq("org_id", org.orgId).is("voided_at", null).eq("kind", "in").order("at", { ascending: false }).limit(1000).then((r) => {
       if (r.error || !r.data) return;
       setRows((p) => p.map((x) => { if (x.supplier) return x; const m = r.data.find((m) => m.item_id === x.it.id && m.supplier); return m ? { ...x, supplier: m.supplier } : x; }));
     });
@@ -945,6 +948,7 @@ export function ItemDialog({ ctx, item, onClose, preset, onSaved, onCopy }) {
   const [places, setPlaces] = useState(() => (item || copyOf) ? d.places.filter((p) => p.item_id === (item || copyOf).id).map((p) => ({ ...p, item_id: undefined })) : []);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(null);
+  const [purge, setPurge] = useState(null);
   useEffect(() => { if (!item && !String(f.code || "").trim()) sb.rpc("inv_next_code", { p_org: org.orgId, p_prefix: "A" }).then((r) => { if (!r.error && r.data) setF((p) => ({ ...p, code: p.code || r.data })); }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const set = (k, v) => setF((p) => ({ ...p, [k]: v }));
   // Mindest-/Zielmenge in der Einheit eingeben, in der gezählt wird (Packung bei „Packung“/„Beides“)
@@ -1000,6 +1004,10 @@ export function ItemDialog({ ctx, item, onClose, preset, onSaved, onCopy }) {
     await load(); if (onSaved) onSaved(r.data); onClose();
   }
   async function removeItem() {
+    if (ctx.isLead) {
+      const m0 = await sb.from("inv_moves").select("id", { count: "exact", head: true }).eq("org_id", org.orgId).eq("item_id", item.id);
+      if (d.stock.some((s) => s.item_id === item.id) || (m0.count || 0) > 0) return setPurge({ moves: m0.count || 0 });
+    }
     if (d.stock.some((s) => s.item_id === item.id)) return setMsg({ kind: "err", text: tx("Geht nicht: Es gibt noch Bestand. Erst ausbuchen – oder den Artikel auf „inaktiv“ setzen.") });
     const m = await sb.from("inv_moves").select("id").eq("org_id", org.orgId).eq("item_id", item.id).limit(1);
     if (!m.error && m.data && m.data.length) return setMsg({ kind: "err", text: tx("Dieser Artikel hat schon Buchungen im Verlauf. Damit der Verlauf erhalten bleibt, bitte „inaktiv“ setzen statt löschen.") });
@@ -1131,6 +1139,7 @@ export function ItemDialog({ ctx, item, onClose, preset, onSaved, onCopy }) {
           {!ro && <button type="submit" className={btnPrimary} disabled={busy}>{busy ? tx("Speichert …") : tx("Speichern")}</button>}
         </div>
       </form>
+      {purge && <ItemPurgeDialog ctx={ctx} item={item} moves={purge.moves} onClose={() => setPurge(null)} onDone={async () => { setPurge(null); await load(); onClose(); }} />}
     </Modal>
   );
 }
@@ -1302,6 +1311,130 @@ function LocDialog({ ctx, loc, parent, onClose }) {
   );
 }
 
+// ---------- Artikel endgültig löschen (nur Inhaber:in / Leitung, Skript 84) ----------
+function ItemPurgeDialog({ ctx, item, moves, onClose, onDone }) {
+  const { sb, d, tree } = ctx;
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  const stock = d.stock.filter((s) => s.item_id === item.id);
+  const total = stock.reduce((a, s) => a + Number(s.qty), 0);
+  const places = new Set(stock.map((s) => s.location_id)).size;
+  const codes = d.codes.filter((c) => c.item_id === item.id).length;
+  const order = ctx.orderOf(item.id);
+  const ok = name.trim().toLowerCase() === item.name.trim().toLowerCase();
+  async function go() {
+    setBusy(true);
+    const r = await sb.rpc("inv_item_purge", { p_item: item.id, p_confirm: name });
+    setBusy(false);
+    if (r.error) return setMsg({ kind: "err", text: errText(r.error) });
+    onDone();
+  }
+  return (
+    <Modal title={tx("„{0}“ endgültig löschen?", item.name)} onClose={onClose}>
+      <div className="space-y-3 text-sm text-slate-700" data-item-purge>
+        <p>{tx("Gelöscht werden:")}</p>
+        <ul className="list-disc space-y-0.5 pl-5">
+          <li>{total ? tx("Bestand {0} an {1} Ort(en)", fmtQty(item, total), places) : tx("kein Bestand")}{stock.length > 0 && <span className="block text-xs text-slate-500">{[...new Set(stock.map((s) => s.location_id))].map((id) => tree.path(id)).join(" · ")}</span>}</li>
+          <li>{tx("{0} Buchungen im Verlauf", moves)}</li>
+          {codes > 0 && <li>{tx("{0} weitere Barcodes", codes)}</li>}
+          {order && <li>{tx("1 offene Bestellung")}</li>}
+        </ul>
+        <p className="rounded-lg bg-rose-50 px-3 py-2 text-rose-800">{tx("Das kann man nicht rückgängig machen. Ein kurzer Eintrag (wer, wann, welcher Artikel) bleibt im Protokoll.")}</p>
+        <label className="block"><span className={lbl}>{tx("Zum Bestätigen den Namen des Artikels eintippen:")}</span>
+          <input className={inp} value={name} onChange={(e) => setName(e.target.value)} placeholder={item.name} autoComplete="off" data-purge-name /></label>
+        <Msg msg={msg} />
+        <div className="flex justify-end gap-2">
+          <button type="button" className={btnLight} onClick={onClose}>{tx("Abbrechen")}</button>
+          <button type="button" className={`${btn} bg-rose-600 text-white hover:bg-rose-700`} disabled={!ok || busy} onClick={go} data-purge-go>{busy ? tx("Löscht …") : tx("Endgültig löschen")}</button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+// ---------- Buchung korrigieren / stornieren (nur Inhaber:in / Leitung, Skript 84) ----------
+function MoveFixDialog({ ctx, m, onClose, onDone }) {
+  const { sb, d, tree } = ctx;
+  const it = d.items.find((x) => x.id === m.item_id);
+  const unitName = it ? tx(it.unit_mode === "package" ? it.pack_name : it.content_name) : "";
+  const KIND_T = { in: "Eingang", out: "Ausgang", move: "Umlagern", adjust: "Korrektur" };
+  const [qty, setQty] = useState(String(m.kind === "adjust" ? m.delta : m.qty));
+  const [lot, setLot] = useState(m.lot || "");
+  const [exp, setExp] = useState(m.expiry || "");
+  const [from, setFrom] = useState(m.from_location_id);
+  const [to, setTo] = useState(m.to_location_id);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  const q = num(qty);
+  async function save(e) {
+    e.preventDefault();
+    if (!reason.trim()) return setMsg({ kind: "err", text: tx("Bitte einen Grund eintragen.") });
+    if (!Number.isFinite(q) || q === 0 || (m.kind !== "adjust" && q < 0)) return setMsg({ kind: "err", text: tx("Bitte eine gültige Menge eintragen.") });
+    setBusy(true);
+    const r = await sb.rpc("inv_move_fix", { p_move: m.id, p_qty: q, p_lot: lot, p_expiry: exp || null, p_from: from || null, p_to: to || null, p_reason: reason });
+    setBusy(false);
+    if (r.error) return setMsg({ kind: "err", text: errText(r.error) });
+    onDone();
+  }
+  return (
+    <Modal title={tx("Buchung korrigieren")} onClose={onClose}>
+      <form onSubmit={save} className="space-y-3" data-move-fix>
+        <p className="text-sm text-slate-600"><b>{tx(KIND_T[m.kind])}</b> · {it ? it.name : "?"}</p>
+        <div className="grid gap-2 sm:grid-cols-2">
+          <label className="block"><span className={lbl}>{m.kind === "adjust" ? tx("Änderung (+/−) in {0}", unitName) : tx("Menge in {0}", unitName)}</span>
+            <input className={inp} inputMode="decimal" value={qty} onChange={(e) => setQty(e.target.value)} data-fix-qty /></label>
+          {it && it.unit_mode === "both" && Number.isFinite(q) && <p className="self-end pb-2 text-xs text-slate-500">= {fmtQty(it, Math.abs(q))}</p>}
+        </div>
+        <div className="grid gap-2 sm:grid-cols-2">
+          <label className="block"><span className={lbl}>Lot</span><input className={inp} value={lot} onChange={(e) => setLot(e.target.value)} /></label>
+          <label className="block"><span className={lbl}>{tx("Verwendbar bis")}</span><input type="date" className={inp} value={exp} onChange={(e) => setExp(e.target.value)} /></label>
+        </div>
+        {["out", "move", "adjust"].includes(m.kind) && <label className="block"><span className={lbl}>{m.kind === "move" ? tx("Von") : tx("Lagerort")}</span><LocSelect tree={tree} value={from} onChange={setFrom} /></label>}
+        {["in", "move"].includes(m.kind) && <label className="block"><span className={lbl}>{m.kind === "move" ? tx("Nach") : tx("Lagerort")}</span><LocSelect tree={tree} value={to} onChange={setTo} /></label>}
+        <label className="block"><span className={lbl}>{tx("Grund (Pflicht)")}</span><input className={inp} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} placeholder={tx("z. B. Lieferschein falsch abgetippt")} data-fix-reason /></label>
+        <p className="text-xs text-slate-500">{tx("Der Bestand wird automatisch angepasst. Die alte Buchung bleibt im Protokoll.")}</p>
+        <Msg msg={msg} />
+        <div className="flex justify-end gap-2">
+          <button type="button" className={btnLight} onClick={onClose}>{tx("Abbrechen")}</button>
+          <button type="submit" className={btnPrimary} disabled={busy} data-fix-save>{busy ? tx("Speichert …") : tx("Korrektur speichern")}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function MoveVoidDialog({ ctx, m, onClose, onDone }) {
+  const { sb, d } = ctx;
+  const it = d.items.find((x) => x.id === m.item_id);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  async function go() {
+    if (!reason.trim()) return setMsg({ kind: "err", text: tx("Bitte einen Grund eintragen.") });
+    setBusy(true);
+    const r = await sb.rpc("inv_move_void", { p_move: m.id, p_reason: reason });
+    setBusy(false);
+    if (r.error) return setMsg({ kind: "err", text: errText(r.error) });
+    onDone();
+  }
+  return (
+    <Modal title={tx("Buchung stornieren?")} onClose={onClose}>
+      <div className="space-y-3 text-sm text-slate-700" data-move-void>
+        <p><b>{it ? it.name : "?"}</b> · {m.kind === "adjust" ? `${m.delta > 0 ? "+" : "−"}${fmtQty(it, Math.abs(m.delta))}` : fmtQty(it, m.qty)}{m.lot ? ` · Lot ${m.lot}` : ""}</p>
+        <p>{tx("Die Buchung bleibt durchgestrichen im Verlauf. Der Bestand wird so zurückgerechnet, als hätte es sie nie gegeben.")}</p>
+        <label className="block"><span className={lbl}>{tx("Grund (Pflicht)")}</span><input className={inp} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} placeholder={tx("z. B. falscher Artikel gebucht")} data-void-reason /></label>
+        <Msg msg={msg} />
+        <div className="flex justify-end gap-2">
+          <button type="button" className={btnLight} onClick={onClose}>{tx("Abbrechen")}</button>
+          <button type="button" className={`${btn} bg-rose-600 text-white hover:bg-rose-700`} disabled={busy} onClick={go} data-void-go>{busy ? tx("Storniert …") : tx("Stornieren")}</button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 // ---------- Verlauf ----------
 function MovesView({ ctx }) {
   const { sb, org, d, tree } = ctx;
@@ -1312,6 +1445,10 @@ function MovesView({ ctx }) {
   const [to, setTo] = useState("");
   const [sum, setSum] = useState(false);
   const [err, setErr] = useState(null);
+  const [fix, setFix] = useState(null);
+  const [voidM, setVoidM] = useState(null);
+  const [rev, setRev] = useState(0);
+  const afterChange = async () => { setFix(null); setVoidM(null); await ctx.load(); setRev((x) => x + 1); };
   const unitItems = useMemo(() => (unitF ? d.items.filter((it) => ctx.inUnit(it.id, unitF)).map((it) => it.id) : null), [unitF, d]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     let alive = true;
@@ -1323,7 +1460,7 @@ function MovesView({ ctx }) {
     if (to) qy = qy.lt("at", new Date(new Date(to + "T00:00:00").getTime() + 86400000).toISOString());
     qy.then((r) => { if (!alive) return; if (r.error) setErr(errText(r.error)); else { setErr(null); setRows(r.data || []); } });
     return () => { alive = false; };
-  }, [sb, org.orgId, itemId, unitItems, from, to]);
+  }, [sb, org.orgId, itemId, unitItems, from, to, rev]);
   const itemOf = (id) => d.items.find((x) => x.id === id);
   const KIND = { in: ["Eingang", "text-emerald-700"], out: ["Ausgang", "text-rose-700"], move: ["Umlagern", "text-sky-700"], adjust: ["Korrektur", "text-amber-700"] };
   const fmtAt = (s) => { const t = new Date(s); return `${dmy(t)} ${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`; };
@@ -1332,7 +1469,7 @@ function MovesView({ ctx }) {
   // Verbrauch im Zeitraum: Summe der Ausgänge (und Eingänge) je Artikel
   const totals = useMemo(() => {
     const m = new Map();
-    for (const r of rows || []) { const t = m.get(r.item_id) || { out: 0, in: 0 }; if (r.kind === "out") t.out += Number(r.qty); if (r.kind === "in") t.in += Number(r.qty); m.set(r.item_id, t); }
+    for (const r of rows || []) { if (r.voided_at) continue; const t = m.get(r.item_id) || { out: 0, in: 0 }; if (r.kind === "out") t.out += Number(r.qty); if (r.kind === "in") t.in += Number(r.qty); m.set(r.item_id, t); }
     return [...m.entries()].map(([id, t]) => ({ it: itemOf(id), ...t })).filter((x) => x.it).sort((a, b) => a.it.name.localeCompare(b.it.name));
   }, [rows]); // eslint-disable-line react-hooks/exhaustive-deps
   function csv() {
@@ -1342,14 +1479,16 @@ function MovesView({ ctx }) {
       head = [tx("Untereinheit"), tx("Artikel"), tx("Artikel-Code"), tx("Eingang"), tx("Ausgang (Verbrauch)"), tx("Einheit")];
       lines = totals.map((x) => [unitName, x.it.name, x.it.code, String(r2(x.in)).replace(".", ","), String(r2(x.out)).replace(".", ","), tx(x.it.content_name)].map(q).join(";"));
     } else {
-      head = [tx("Zeit"), tx("Art"), tx("Artikel"), tx("Artikel-Code"), tx("Untereinheit"), tx("Menge"), tx("Einheit"), "Lot", tx("Verwendbar bis"), tx("Von"), tx("Nach"), tx("Lieferant"), tx("Lieferschein"), tx("Notiz")];
-      lines = (rows || []).map((m) => { const it = itemOf(m.item_id) || {}; return [fmtAt(m.at), tx(KIND[m.kind][0]), it.name, it.code, ctx.unitsOf(m.item_id).map((u) => u.name).join(", "), String(r2(m.kind === "adjust" ? m.delta : m.qty)).replace(".", ","), tx(it.content_name), m.lot, m.expiry ? dmyIso(m.expiry) : "", m.from_location_id ? tree.path(m.from_location_id) : "", m.to_location_id ? tree.path(m.to_location_id) : "", m.supplier, m.delivery_note, m.note].map(q).join(";"); });
+      head = [tx("Zeit"), tx("Art"), tx("Artikel"), tx("Artikel-Code"), tx("Untereinheit"), tx("Menge"), tx("Einheit"), "Lot", tx("Verwendbar bis"), tx("Von"), tx("Nach"), tx("Lieferant"), tx("Lieferschein"), tx("Notiz"), tx("Status")];
+      lines = (rows || []).map((m) => { const it = itemOf(m.item_id) || {}; return [fmtAt(m.at), tx(KIND[m.kind][0]), it.name, it.code, ctx.unitsOf(m.item_id).map((u) => u.name).join(", "), String(r2(m.kind === "adjust" ? m.delta : m.qty)).replace(".", ","), tx(it.content_name), m.lot, m.expiry ? dmyIso(m.expiry) : "", m.from_location_id ? tree.path(m.from_location_id) : "", m.to_location_id ? tree.path(m.to_location_id) : "", m.supplier, m.delivery_note, m.note, m.voided_at ? `${tx("Storniert")}: ${m.void_reason || ""}` : m.edited_at ? `${tx("Korrigiert")}: ${m.edit_reason || ""}` : ""].map(q).join(";"); });
     }
     const blob = new Blob(["\ufeff" + [head.map(q).join(";"), ...lines].join("\r\n")], { type: "text/csv;charset=utf-8" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `${tx(sum ? "Verbrauch" : "Verlauf")}${unitName ? "-" + unitName.replace(/[^\w\-äöüÄÖÜß]+/g, "_") : ""}${from ? "-" + from : ""}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   }
   return (
     <div className="space-y-3">
+      {fix && <MoveFixDialog ctx={ctx} m={fix} onClose={() => setFix(null)} onDone={afterChange} />}
+      {voidM && <MoveVoidDialog ctx={ctx} m={voidM} onClose={() => setVoidM(null)} onDone={afterChange} />}
       <div className="flex flex-wrap items-center gap-2">
         <select className={`${inpBase} w-64`} value={itemId} onChange={(e) => setItemId(e.target.value)} aria-label={tx("Artikel")}>
           <option value="">{tx("Alle Artikel")}</option>
@@ -1382,12 +1521,19 @@ function MovesView({ ctx }) {
       ) : (
         <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
           {rows.map((m) => { const it = itemOf(m.item_id); return (
-            <div key={m.id} className="flex flex-wrap items-center gap-x-3 gap-y-0.5 border-b border-slate-100 px-4 py-2 text-sm last:border-0">
+            <div key={m.id} className={`flex flex-wrap items-center gap-x-3 gap-y-0.5 border-b border-slate-100 px-4 py-2 text-sm last:border-0 ${m.voided_at ? "bg-slate-50 text-slate-400" : ""}`} data-move-row>
               <span className="w-32 shrink-0 text-xs text-slate-500">{fmtAt(m.at)}</span>
-              <b className={`w-24 shrink-0 ${KIND[m.kind][1]}`}>{tx(KIND[m.kind][0])}</b>
-              <span className="min-w-0 flex-1"><b>{it ? it.name : "?"}</b><UnitChips ctx={ctx} itemId={m.item_id} /> · {m.kind === "adjust" ? `${m.delta > 0 ? "+" : "−"}${fmtQty(it, Math.abs(m.delta))}` : fmtQty(it, m.qty)}
+              <b className={`w-24 shrink-0 ${m.voided_at ? "text-slate-400" : KIND[m.kind][1]}`}>{tx(KIND[m.kind][0])}</b>
+              <span className={`min-w-0 flex-1 ${m.voided_at ? "line-through decoration-slate-400" : ""}`}><b>{it ? it.name : "?"}</b><UnitChips ctx={ctx} itemId={m.item_id} /> · {m.kind === "adjust" ? `${m.delta > 0 ? "+" : "−"}${fmtQty(it, Math.abs(m.delta))}` : fmtQty(it, m.qty)}
                 {m.lot ? ` · Lot ${m.lot}` : ""}{m.expiry ? ` · ${dmyIso(m.expiry)}` : ""}
                 <span className="block text-xs text-slate-500">{m.from_location_id ? tree.path(m.from_location_id) : ""}{m.from_location_id && m.to_location_id ? " → " : ""}{m.to_location_id ? tree.path(m.to_location_id) : ""}{m.supplier ? ` · ${m.supplier}` : ""}{m.delivery_note ? ` · ${tx("LS")} ${m.delivery_note}` : ""}{m.note ? ` · ${m.note}` : ""}</span></span>
+              {m.voided_at && <span className="w-full text-xs text-rose-700" data-move-voided>{tx("Storniert {0}", fmtAt(m.voided_at))}{m.void_reason ? ` – „${m.void_reason}“` : ""}</span>}
+              {!m.voided_at && m.edited_at && <span className="w-full text-xs text-amber-700" data-move-edited>{tx("Korrigiert {0}", fmtAt(m.edited_at))}{m.edit_reason ? ` – „${m.edit_reason}“` : ""}</span>}
+              {ctx.isLead && !m.voided_at && (
+                <span className="ml-auto flex shrink-0 gap-1">
+                  <button type="button" className={`${btnLight} px-2`} onClick={() => setFix(m)} aria-label={tx("Korrigieren")} title={tx("Korrigieren")} data-move-fix-open><PencilLine size={14} /></button>
+                  <button type="button" className={`${btnLight} px-2 text-rose-700`} onClick={() => setVoidM(m)} aria-label={tx("Stornieren")} title={tx("Stornieren")} data-move-void-open><Trash2 size={14} /></button>
+                </span>)}
             </div>); })}
           {!rows.length && <p className="px-4 py-3 text-sm text-slate-500">{tx("Noch keine Buchungen.")}</p>}
         </div>
@@ -1602,7 +1748,7 @@ function StatsView({ ctx, alerts }) {
     (async () => {
       const all = [];
       for (let page = 0; page < 30; page++) { // je 1000 Zeilen, höchstens 30 000
-        const r = await sb.from("inv_moves").select("item_id,kind,qty,delta,lot,expiry,note,at").eq("org_id", org.orgId).gte("at", since.toISOString()).in("kind", ["in", "out", "adjust"]).order("at", { ascending: true }).range(page * 1000, page * 1000 + 999);
+        const r = await sb.from("inv_moves").select("item_id,kind,qty,delta,lot,expiry,note,at").eq("org_id", org.orgId).is("voided_at", null).gte("at", since.toISOString()).in("kind", ["in", "out", "adjust"]).order("at", { ascending: true }).range(page * 1000, page * 1000 + 999);
         if (!alive) return;
         if (r.error) { setErr(errText(r.error)); return; }
         all.push(...(r.data || [])); if (!r.data || r.data.length < 1000) break;

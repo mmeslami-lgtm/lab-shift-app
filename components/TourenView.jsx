@@ -14,7 +14,7 @@ import RequestsDialog from "./RequestsDialog";
 import { tx as txRaw, loc, wdShort, wdLong, dmy, dm, isoDmy, getLang, dec, monthName } from "../lib/i18n";
 import { useLang } from "../lib/useLang";
 import { coordsFromText, isShortMapsLink, mapsHref, normPhone } from "../lib/maps";
-import { buildTrips } from "../lib/tourenTrips";
+import { buildTrips, fahrplan, driverNeed, autoAssign, driverClash, lateJobs } from "../lib/tourenTrips";
 import { loadLetterhead, footerParts } from "../lib/letterhead";
 import { suggestStaff, teamSkillGap } from "../lib/tourenSuggest";
 
@@ -1196,6 +1196,8 @@ function AvailabilityBox({ org, data, jobId, custId, date, start, duration, need
     if (b.kind === "absent") return tx("abwesend");
     if (b.kind === "excluded") return tx("Kunde: bitte nicht");
     if (b.kind === "busy") return tx("{0}–{1} bei {2}", b.from, b.to, custOf(b.job.customer_id));
+    if (b.kind === "late") return tx("schafft es nicht rechtzeitig: arbeitet bis {0} bei {1} (ca. {2} Min. Fahrt)", b.until, custOf(b.job.customer_id), b.need);
+    if (b.kind === "late_next") return tx("schafft danach den Einsatz um {0} bei {1} nicht (ca. {2} Min. Fahrt)", b.at, custOf(b.job.customer_id), b.need);
     return "";
   };
   const tone = !cur ? "border-slate-200 bg-slate-50" : cur.ok ? "border-emerald-200 bg-emerald-50" : "border-rose-200 bg-rose-50";
@@ -1315,7 +1317,9 @@ function AssignPanel({ org, job, data, onClose, onChanged, onTeamAll }) {
                     {r.preferred ? <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] text-amber-800">{tx("vom Kunden bevorzugt")}</span> : null}
                   </div>
                   {r.blocked ? (
-                    <div className="text-xs text-slate-600">{r.blocked.kind === "absent" ? tx("abwesend") : r.blocked.kind === "excluded" ? tx("Kunde: bitte nicht") : tx("schon eingeteilt {0}–{1} ({2})", r.blocked.from, r.blocked.to, custOf(r.blocked.job.customer_id))}</div>
+                    <div className="text-xs text-slate-600">{r.blocked.kind === "absent" ? tx("abwesend") : r.blocked.kind === "excluded" ? tx("Kunde: bitte nicht") : r.blocked.kind === "busy" ? tx("schon eingeteilt {0}–{1} ({2})", r.blocked.from, r.blocked.to, custOf(r.blocked.job.customer_id))
+                      : r.blocked.kind === "late" ? tx("schafft es nicht rechtzeitig: arbeitet bis {0} bei {1} (ca. {2} Min. Fahrt)", r.blocked.until, custOf(r.blocked.job.customer_id), r.blocked.need)
+                      : tx("schafft danach den Einsatz um {0} bei {1} nicht (ca. {2} Min. Fahrt)", r.blocked.at, custOf(r.blocked.job.customer_id), r.blocked.need)}</div>
                   ) : (
                     <div className="flex flex-wrap gap-x-3 text-xs text-slate-600">
                       <span>{r.km === null ? tx("Entfernung unbekannt") : tx("{0} km", String(r.km).replace(".", getLang() === "en" ? "." : ","))} · {fromTxt(r)}</span>
@@ -1855,6 +1859,60 @@ function JobCard({ j, data, onOpen, compact, assign = [], onAssign, absent }) {
   );
 }
 
+// 12.12.2026 (Wunsch): Leitung/Büro sehen sofort, wenn an diesem Tag Fahrer:innen fehlen – mit „+ Fahrer:in hinzufügen“
+function DriverCheck({ org, day, jobs, assign }) {
+  const [tr, setTr] = useState(null);
+  const [rev, setRev] = useState(0);
+  const [add, setAdd] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(null);
+  const sig = jobs.filter((j) => j.work_date === day).map((j) => j.id + j.start_time + j.status).join() + assign.length;
+  useEffect(() => {
+    let alive = true;
+    org.supabase.rpc("touren_transport", { p_org: org.orgId, p_from: day, p_to: day }).then((r) => { if (alive) setTr(!r.error ? r.data : null); });
+    return () => { alive = false; };
+  }, [org, day, sig, rev]);
+  if (!tr) return null;
+  const drivers = tr.drivers || [];
+  const t = buildTrips(tr, { back: true }).find((x) => x.day === day);
+  if (!t || !t.rows.length || !drivers.length && !t.rows.some((r) => r.who.length)) return null;
+  const n = driverNeed(tr, day); const clash = driverClash(t, drivers); const late = lateJobs(t);
+  const lateBox = late.length > 0 && (
+    <div data-late-day className="mb-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+      <b>⏰ {late.length === 1 ? tx("1 Einsatz wird nicht rechtzeitig erreicht:") : tx("{0} Einsätze werden nicht rechtzeitig erreicht:", late.length)}</b>
+      {late.map((l, i) => <div key={i}>{tx("{0} (Beginn {1}): Ankunft {2} – {3} arbeitet bis {4} bei {5}.", l.place, l.deadline, l.arrive, l.who.join(", "), l.until, l.from)}</div>)}
+      <div className="mt-1 text-xs">{tx("Eine weitere Fahrer:in hilft hier nicht. Einsatz später legen oder eine andere Person einteilen.")}</div>
+    </div>);
+  if (n.need <= drivers.length && !(clash && drivers.length)) return lateBox || null;
+  async function auto() {
+    if (!window.confirm(tx("Fahrer:innen für diese Tage automatisch neu verteilen? Bisherige Zuteilungen dieser Tage werden ersetzt."))) return;
+    setBusy(true); setErr(null);
+    const { assign: a, missing } = autoAssign(tr, day, drivers);
+    const sb = org.supabase;
+    let r = await sb.from("touren_trip_driver").delete().eq("org_id", org.orgId).eq("work_date", day);
+    const rows = Object.entries(a).map(([staff_id, driver_id]) => ({ org_id: org.orgId, work_date: day, staff_id, driver_id }));
+    if (!r.error && rows.length) r = await sb.from("touren_trip_driver").insert(rows);
+    setBusy(false);
+    if (r.error) return setErr(errText(r.error));
+    if (missing.length) setErr(tx("{0} Fahrt(en) konnten keiner Fahrer:in gegeben werden – bitte Fahrer:in hinzufügen.", missing.length));
+    setRev((x) => x + 1);
+  }
+  const short = n.need > drivers.length;
+  return (<>
+    <div data-driver-day className={`mb-3 rounded-xl border px-3 py-2 text-sm ${short ? "border-rose-300 bg-rose-50 text-rose-900" : "border-amber-300 bg-amber-50 text-amber-900"}`}>
+      {short ? <><b>🚐 {n.need - drivers.length === 1 ? tx("Es fehlt 1 Fahrer:in.") : tx("Es fehlen {0} Fahrer:innen.", n.need - drivers.length)}</b> {tx("Um {0} fahren {1} Fahrten gleichzeitig, es gibt aber nur {2} Fahrer:in(nen).", n.at, n.need, drivers.length)}</>
+        : <>🚐 {tx("Genug Fahrer:innen, aber Fahrten überschneiden sich oder haben keine Fahrer:in. „Automatisch verteilen“ drücken.")}</>}
+      {err && <div className="mt-1 text-rose-700">{err}</div>}
+      <div className="mt-2 flex flex-wrap gap-2">
+        <button type="button" className={btnLight} onClick={() => setAdd({ name: "", phone: "", address: "", consent: false })}>+ {tx("Fahrer:in hinzufügen")}</button>
+        {drivers.length > 0 && <button type="button" className={btnLight} disabled={busy} onClick={auto}>{busy ? tx("Verteilt …") : tx("Automatisch verteilen")}</button>}
+      </div>
+      {add && <AddDriverDialog org={org} init={add} onClose={() => setAdd(null)} onSaved={() => { setAdd(null); setRev((x) => x + 1); }} />}
+    </div>
+    {lateBox}
+  </>);
+}
+
 function JobsView({ org, data, jobs, assign, absent, day, setDay, mode, setMode, showCancelled, setShowCancelled, onNew, onOpen, onAssign, onPrint }) {
   const visible = jobs.filter((j) => showCancelled || j.status !== "cancelled");
   const today = isoOf(new Date());
@@ -1882,6 +1940,7 @@ function JobsView({ org, data, jobs, assign, absent, day, setDay, mode, setMode,
         <button type="button" className={btnPrimary} onClick={() => onNew(mode === "day" ? day : (days.includes(today) ? today : days[0]))}><Plus size={16} />{tx("Auftrag")}</button>
       </div>
       <h2 className="mb-2 text-base font-semibold text-slate-700">{head}</h2>
+      {mode === "day" && <DriverCheck org={org} day={day} jobs={jobs} assign={assign} />}
       {mode === "day" ? (
         <div className="space-y-2">
           {visible.filter((j) => j.work_date === day).length === 0 && <p className="rounded-xl border border-dashed border-slate-300 px-4 py-6 text-center text-sm text-slate-500">{tx("Keine Aufträge an diesem Tag.")}</p>}
@@ -2008,7 +2067,7 @@ function PrintDialog({ org, data, day, mode, onClose }) {
         </div>
         <div><span className={lbl}>{tx("Ansicht")}</span>
           <div role="radiogroup" className="inline-flex overflow-hidden rounded-lg border border-slate-300 text-sm">{opt("layout", "overview", tx("Alle Aufträge"))}{opt("layout", "staff", tx("Pro Mitarbeiter:in"))}{opt("layout", "transport", tx("Transport"))}</div>
-          <p className="mt-1 text-xs text-slate-500">{o.layout === "overview" ? tx("Alle Aufträge nach Tag und Uhrzeit, mit dem eingeteilten Personal – für Büro und Inhaber.") : o.layout === "staff" ? tx("Für jede Person ihre eigenen Aufträge – zum Mitgeben oder Aushängen.") : tx("Für den Fahrer: wann wer wo abgeholt wird (Unterkunft oder Zuhause), wohin es geht und wann es weitergeht.")}</p>
+          <p className="mt-1 text-xs text-slate-500">{o.layout === "overview" ? tx("Alle Aufträge nach Tag und Uhrzeit, mit dem eingeteilten Personal – für Büro und Inhaber.") : o.layout === "staff" ? tx("Für jede Person ihre eigenen Aufträge – zum Mitgeben oder Aushängen.") : tx("Für den Fahrer: wann wer wo abgeholt wird (Sammelpunkt oder Zuhause), wohin es geht und wann es weitergeht.")}</p>
         </div>
         {o.layout === "transport" ? (
         <div className="space-y-1.5 text-sm">
@@ -2027,6 +2086,47 @@ function PrintDialog({ org, data, day, mode, onClose }) {
         <Msg msg={msg} />
         <div className="tv-actions flex justify-end gap-2"><button type="button" className={btnLight} onClick={onClose}>{tx("Abbrechen")}</button><button type="button" className={btnPrimary} onClick={preview} disabled={busy}><Printer size={16} />{busy ? tx("Lädt …") : tx("Vorschau")}</button></div>
       </div>
+    </Modal>
+  );
+}
+
+// 12.12.2026: neue Fahrer:in mit einfachem Formular – Name, Telefon, Wohnadresse (dort beginnt der Fahrplan)
+function AddDriverDialog({ org, init, onClose, onSaved }) {
+  const [f, setF] = useState(init);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  const set = (k, v) => setF((p) => ({ ...p, [k]: v }));
+  async function save(e) {
+    e.preventDefault();
+    if (blank(f.name)) return setMsg({ kind: "err", text: tx("Bitte den Namen eintragen.") });
+    if (blank(f.address)) return setMsg({ kind: "err", text: tx("Bitte die Wohnadresse eintragen.") });
+    if (!f.consent) return setMsg({ kind: "err", text: tx("Bitte bestätigen, dass die Fahrer:in mit dem Speichern der Wohnadresse einverstanden ist.") });
+    setBusy(true);
+    const sb = org.supabase;
+    const st = await sb.from("staff").insert({ org_id: org.orgId, name: f.name.trim(), phone: normPhone(f.phone, org.country), active: true }).select("id").single();
+    if (st.error) { setBusy(false); return setMsg({ kind: "err", text: errText(st.error) }); }
+    const sid = st.data.id;
+    const today = new Date(); const iso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+    const tr = await sb.from("staff_touren").upsert(await withCoords(org, { staff_id: sid, org_id: org.orgId, start_kind: "home", place_id: null, home_address: f.address.trim(), home_lat: null, home_lng: null, home_consent_on: iso }, "home_address", "home_lat", "home_lng"), { onConflict: "staff_id" });
+    const dr = !tr.error ? await sb.from("touren_drivers").insert({ staff_id: sid, org_id: org.orgId, scope_all: true, places: [], home: false }) : tr;
+    setBusy(false);
+    if (dr.error) return setMsg({ kind: "err", text: errText(dr.error) });
+    onSaved();
+  }
+  return (
+    <Modal title={tx("Neue:r Fahrer:in")} onClose={onClose}>
+      <form onSubmit={save} className="space-y-3" data-driver-form>
+        <label className="block"><span className={lbl}>{tx("Name")} *</span><input className={inp} value={f.name} onChange={(e) => set("name", e.target.value)} placeholder={tx("z. B. Ali Rahman")} /></label>
+        <label className="block"><span className={lbl}>{tx("Telefon")}</span><input className={inp} type="tel" value={f.phone} onChange={(e) => set("phone", e.target.value)} /></label>
+        <label className="block"><span className={lbl}>{tx("Wohnadresse (hier beginnt der Fahrplan)")} *</span><input className={inp} value={f.address} onChange={(e) => set("address", e.target.value)} placeholder={tx("Straße, Ort")} /></label>
+        <label className="flex items-start gap-2 text-sm text-slate-700"><input type="checkbox" className="mt-1" checked={f.consent} onChange={(e) => set("consent", e.target.checked)} />{tx("Die Fahrer:in ist einverstanden, dass ihre Wohnadresse für die Fahrtenplanung gespeichert wird.")}</label>
+        <p className="text-xs text-slate-500">{tx("Später ändern: Mitarbeitende → Bearbeiten. Die Fahrer:in braucht kein Konto.")}</p>
+        <Msg msg={msg} />
+        <div className="flex justify-end gap-2">
+          <button type="button" className={btnLight} onClick={onClose}>{tx("Abbrechen")}</button>
+          <button type="submit" className={btnPrimary} disabled={busy}>{busy ? tx("Speichert …") : tx("Speichern und neu berechnen")}</button>
+        </div>
+      </form>
     </Modal>
   );
 }
@@ -2066,29 +2166,55 @@ function PrintSheet({ org, data, sheet, onBack, onClose, onReload }) {
     </div>
   );
   // Transport: Fahrten aus den Aufträgen bauen – Abholung am Startpunkt, Weiterfahrt, Rückfahrt; gleiche Fahrt = eine Zeile
-  const trips = useMemo(() => buildTrips(sheet.transport, { back: opts.back, homeLabel: tx("Zuhause") }), [sheet.transport, opts.back]); // eslint-disable-line react-hooks/exhaustive-deps
+  const trips = useMemo(() => buildTrips(sheet.transport, { back: opts.back, homeLabel: (x) => tx("Wohnung von {0}", x.name) }), [sheet.transport, opts.back]); // eslint-disable-line react-hooks/exhaustive-deps
   const drivers = (sheet.transport && sheet.transport.drivers) || [];
   const [drvBusy, setDrvBusy] = useState(false);
   const [drvErr, setDrvErr] = useState(null);
-  // Zuteilung B: Person(en) dieser Fahrt für den ganzen Tag einer Fahrerin geben ("" = automatisch nach Bereich)
-  async function setDriver(day, row, driverId) {
+  const [addDrv, setAddDrv] = useState(null);
+  // 12.12.2026: alle Tage des Blatts neu verteilen (ersetzt die bisherigen Zuteilungen dieser Tage)
+  async function autoDistribute() {
+    if (!window.confirm(tx("Fahrer:innen für diese Tage automatisch neu verteilen? Bisherige Zuteilungen dieser Tage werden ersetzt."))) return;
     setDrvBusy(true); setDrvErr(null);
-    const sb = org.supabase; let err = null;
-    for (const w of row.who) {
-      const r = driverId
-        ? await sb.from("touren_trip_driver").upsert({ org_id: org.orgId, work_date: day, staff_id: w.id, driver_id: driverId }, { onConflict: "work_date,staff_id" })
-        : await sb.from("touren_trip_driver").delete().eq("org_id", org.orgId).eq("work_date", day).eq("staff_id", w.id);
-      if (r.error) { err = r.error; break; }
+    const sb = org.supabase; let err = null; let miss = 0;
+    for (const t of trips) {
+      const { assign, missing } = autoAssign(sheet.transport, t.day, drivers, { back: opts.back });
+      miss += missing.length;
+      const del = await sb.from("touren_trip_driver").delete().eq("org_id", org.orgId).eq("work_date", t.day);
+      if (del.error) { err = del.error; break; }
+      const rows = Object.entries(assign).map(([staff_id, driver_id]) => ({ org_id: org.orgId, work_date: t.day, staff_id, driver_id }));
+      if (rows.length) { const ins = await sb.from("touren_trip_driver").insert(rows); if (ins.error) { err = ins.error; break; } }
     }
     setDrvBusy(false);
     if (err) { setDrvErr(errText(err)); return; }
+    if (miss) setDrvErr(tx("{0} Fahrt(en) konnten keiner Fahrer:in gegeben werden – bitte Fahrer:in hinzufügen.", miss));
     if (onReload) onReload();
   }
-  const KIND = { pick: tx("Abholen"), next: tx("Weiterfahrt"), back: tx("Rückfahrt"), out: tx("Weiter- und Rückfahrt") };
   const WARN = { overlap: tx("⚠ Überschneidung – andere Fahrer:in wählen"), self: tx("⚠ Fahrer:in arbeitet zu dieser Zeit selbst"), late: tx("⚠ Zeit reicht knapp nicht") };
   const body = opts.layout === "transport" ? (
     <>
       {drvErr && <div className="dgp-noprint" role="alert" style={{ color: "#b91c1c", marginBottom: 8 }}>{drvErr}</div>}
+      {/* 12.12.2026: reichen die Fahrer:innen? Nur am Bildschirm, nicht im Druck */}
+      {trips.length > 0 && (() => {
+        const lines = trips.map((t) => ({ t, n: driverNeed(sheet.transport, t.day, { back: opts.back }), clash: driverClash(t, drivers) }))
+          .filter((x) => x.n.need > drivers.length || x.clash);
+        return (
+          <div className="dgp-noprint" data-driver-check style={{ marginBottom: 12, display: "grid", gap: 8 }}>
+            {lines.map(({ t, n }) => n.need > drivers.length ? (
+              <div key={t.day} data-driver-missing style={{ background: "#FEF2F2", border: "1px solid #FCA5A5", color: "#991B1B", borderRadius: 10, padding: "8px 12px" }}>
+                <b>{dayHead(t.day)}: {n.need - drivers.length === 1 ? tx("Es fehlt 1 Fahrer:in.") : tx("Es fehlen {0} Fahrer:innen.", n.need - drivers.length)}</b>
+                <div>{tx("Um {0} fahren {1} Fahrten gleichzeitig, es gibt aber nur {2} Fahrer:in(nen).", n.at, n.need, drivers.length)}</div>
+              </div>
+            ) : (
+              <div key={t.day} style={{ background: "#FFFBEB", border: "1px solid #FCD34D", color: "#92400E", borderRadius: 10, padding: "8px 12px" }}>
+                <b>{dayHead(t.day)}:</b> {tx("Genug Fahrer:innen, aber Fahrten überschneiden sich oder haben keine Fahrer:in. „Automatisch verteilen“ drücken.")}
+              </div>))}
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <button type="button" className={btnLight} onClick={() => setAddDrv({ name: "", phone: "", address: "", consent: false })} data-add-driver>+ {tx("Fahrer:in hinzufügen")}</button>
+              {drivers.length > 0 && <button type="button" className={btnLight} disabled={drvBusy} onClick={autoDistribute} data-auto-distribute>{drvBusy ? tx("Verteilt …") : tx("Automatisch verteilen")}</button>}
+            </div>
+          </div>);
+      })()}
+      {addDrv && <AddDriverDialog org={org} init={addDrv} onClose={() => setAddDrv(null)} onSaved={() => { setAddDrv(null); if (onReload) onReload(); }} />}
       {trips.length === 0 && <>{header(tx("Transport"))}<p style={{ marginTop: 20 }}>{tx("Keine Fahrten – niemand eingeteilt.")}</p></>}
       {(() => { let page = 0; return trips.map((t) => {
         // pro Tag: eine Gruppe je Fahrer:in (ohne Fahrer:innen: eine Gruppe)
@@ -2098,28 +2224,24 @@ function PrintSheet({ org, data, sheet, onBack, onClose, onReload }) {
             {header(tx("Transport"))}
             <div className="dgp-band"><span>{dayHead(t.day)}</span><span>{g.rows.length === 1 ? tx("1 Fahrt") : tx("{0} Fahrten", g.rows.length)}</span></div>
             {drivers.length > 0 && <div className="dgp-person"><span style={{ fontSize: "13pt", fontWeight: 700 }}>{g.d ? `${tx("Fahrer:in")}: ${g.d.name}` : tx("Noch ohne Fahrer:in")}</span><span>{g.d && g.d.phone ? `☎ ${g.d.phone}` : ""}</span></div>}
-            <table>{cols(["11%", "23%", "23%", "28%", "15%"])}
-              <thead><tr><th>{tx("Abfahrt")}</th><th>{tx("Von")}</th><th>{tx("Wer")}</th><th>{tx("Nach")}</th><th>{tx("Beginn")}</th></tr></thead>
-              <tbody>{g.rows.map((r) => (
-                <tr key={r.key}>
-                  <td><div className="dgp-time" style={{ fontSize: "12pt" }}>{r.time}</div><div className="dgp-muted">{KIND[r.kind]}</div>
-                    {r.warn.map((w) => <div key={w} className="dgp-warn" style={{ fontSize: "8.5pt", marginTop: 3 }}>{WARN[w]}</div>)}</td>
-                  <td>{r.kind === "pick" ? r.stops.map((st, i) => <div key={i} style={{ marginBottom: 4 }}>{r.stops.length > 1 && <span className="dgp-time">{st.time} </span>}<span style={{ fontWeight: 600 }}>{st.place.label}</span><div>{st.place.addr}</div></div>)
-                    : <><div style={{ fontWeight: 600 }}>{r.from.label}</div><div>{r.from.addr}</div></>}</td>
-                  <td>{r.stops.map((st, i) => (
-                    <div key={i} style={{ marginBottom: 4 }}>{r.stops.length > 1 && <div className="dgp-muted">{st.time} · {st.place.label}</div>}
-                      {st.who.map((w) => <div key={w.id} style={{ marginBottom: 2 }}><span style={{ fontWeight: 600 }}>{w.name}</span>{w.phone ? <div className="dgp-muted">☎ {w.phone}</div> : null}</div>)}</div>))}</td>
-                  <td>{r.kind !== "pick" ? r.stops.map((st, i) => <div key={i} style={{ marginBottom: 4 }}><span className="dgp-time">{st.time} </span><span style={{ fontWeight: 600 }}>{st.place.label}</span><div>{st.place.addr}</div>{st.deadline && <div className="dgp-muted">{tx("Beginn {0}", st.deadline)}</div>}</div>)
-                    : <><div style={{ fontWeight: 600 }}>{r.to.label}</div><div>{r.to.addr}</div></>}</td>
-                  <td><div className="dgp-time">{r.arrive || "–"}</div>
-                    {drivers.length > 0 && (
-                      <select className="dgp-noprint" aria-label={tx("Fahrer:in")} disabled={drvBusy} value={r.manual ? r.driverId || "" : ""} onChange={(e) => setDriver(t.day, r, e.target.value)} style={{ marginTop: 4, width: "100%", fontSize: "9pt", border: "1px solid #cbd5e1", borderRadius: 6, padding: "2px 4px" }}>
-                        <option value="">{tx("automatisch")}</option>
-                        {drivers.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-                      </select>)}</td>
+            {/* 12.12.2026 (Wunsch): Fahrplan pro Fahrer:in – eine Liste von oben nach unten, ab Zuhause bis zurück */}
+            {g.rows.some((r) => r.warn.length) && <div className="dgp-warn" style={{ margin: "4px 0 6px" }}>{[...new Set(g.rows.flatMap((r) => r.warn))].map((w) => WARN[w]).join(" · ")}</div>}
+            <table data-fahrplan>{cols(["17%", "83%"])}
+              <tbody>{fahrplan(g.rows, g.d, (sheet.transport && sheet.transport.travel_min) || 30).map((e, i) => (
+                <tr key={i} style={e.kind === "free" ? { color: "#64748b" } : undefined}>
+                  <td className="dgp-time" style={{ fontWeight: e.kind === "free" ? 400 : 700, fontSize: e.kind === "free" ? "9.5pt" : "11.5pt", verticalAlign: "top" }}>{e.time}{e.time2 ? <div className="dgp-muted" style={{ fontWeight: 400 }}>{tx("bis {0}", e.time2)}</div> : null}</td>
+                  <td>{e.kind === "home-out" ? <><b>{tx("Abfahrt von zu Hause")}</b><div className="dgp-muted">{e.place.addr}</div></>
+                    : e.kind === "home-in" ? <b>{tx("Ankunft zu Hause")}</b>
+                    : e.kind === "free" ? tx("frei / Pause")
+                    : <>
+                      <b>{e.place.key.startsWith("j:") ? tx("Einsatz bei {0}", e.place.label) : e.place.label}</b>{e.place.addr && e.place.addr !== e.place.label ? <span> · {e.place.addr}</span> : null}
+                      {e.off.length > 0 && <div><b style={{ color: "#b91c1c" }}>{tx("Aussteigen")}:</b> {e.off.join(", ")}</div>}
+                      {e.on.length > 0 && <div><b style={{ color: "#15803d" }}>{tx("Einsteigen")}:</b> {e.on.join(", ")}</div>}
+                      {e.deadline && !e.late && <div className="dgp-muted">{tx("Beginn {0}", e.deadline)}</div>}
+                      {e.late && <div className="dgp-warn" data-late>{tx("⚠ {0} Min. zu spät (Beginn {1}). Grund: {2} arbeitet bis {3} bei {4}. Eine weitere Fahrer:in hilft hier nicht – Einsatz später legen oder eine andere Person einteilen.", e.late.min, e.deadline, e.late.who.join(", "), e.late.until, e.late.from)}</div>}
+                    </>}</td>
                 </tr>))}</tbody></table>
             {!g.d && t.missing.length > 0 && <p className="dgp-warn" style={{ marginTop: 6 }}>{tx("Ohne Startpunkt (Abholung bitte klären): {0}", t.missing.map((m) => m.name).join(", "))}</p>}
-            {drivers.length > 0 && <p className="dgp-noprint dgp-muted" style={{ marginTop: 6 }}>{tx("„automatisch“ = nach dem Bereich der Fahrer:in (Mitarbeitende → Bearbeiten). Eine Auswahl gilt für die Person den ganzen Tag.")}</p>}
             {!g.d && <div style={{ marginTop: 18, display: "flex", gap: 30 }} className="dgp-muted"><span>{tx("Fahrer:in")}: ____________________</span><span>{tx("Fahrzeug")}: ______________</span></div>}
           </div>));
       }); })()}
@@ -2631,13 +2753,13 @@ function StaffView({ org, data, onChanged, onAbsence }) {
                   const pls = data.places.filter((pl) => pl.active || form.start === `place:${pl.id}`);
                   const acc = pls.filter((pl) => pl.kind === "accommodation"), rest = pls.filter((pl) => pl.kind !== "accommodation");
                   return (<>
-                    {acc.length > 0 && <optgroup label={tx("Firmenunterkunft")}>{acc.map((pl) => <option key={pl.id} value={`place:${pl.id}`}>{pl.name}</option>)}</optgroup>}
+                    {acc.length > 0 && <optgroup label={tx("Sammelpunkt")}>{acc.map((pl) => <option key={pl.id} value={`place:${pl.id}`}>{pl.name}</option>)}</optgroup>}
                     {rest.length > 0 && <optgroup label={tx("Andere Orte der Firma")}>{rest.map((pl) => <option key={pl.id} value={`place:${pl.id}`}>{pl.name}</option>)}</optgroup>}
                     <optgroup label={tx("Privatwohnung")}><option value="home">{tx("Privatwohnung (eigene Adresse)")}</option></optgroup>
                   </>);
                 })()}
               </select>
-              {data.places.length === 0 && <span className="mt-1 block text-[11px] text-slate-500">{tx("Orte wie Unterkunft oder Büro unter „Einstellungen“ anlegen.")}</span>}
+              {data.places.length === 0 && <span className="mt-1 block text-[11px] text-slate-500">{tx("Orte wie Sammelpunkt oder Büro unter „Einstellungen“ anlegen.")}</span>}
             </label>
             {data.skills.filter((k) => k.active).length > 0 && (
               <div><span className={lbl}>{tx("Fähigkeiten")}</span>
@@ -2668,7 +2790,7 @@ function StaffView({ org, data, onChanged, onAbsence }) {
                   {!dv.all && (
                     <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-2.5">
                       <div className="mb-1 text-sm font-medium text-slate-700">🗺 {tx("Gebiete auf der Karte")}</div>
-                      <p className="mb-2 text-[11px] text-slate-500">{tx("Mittelpunkt + Umkreis. Wer innerhalb abgeholt wird (Unterkunft oder Zuhause), fährt mit dieser Fahrer:in. Liegt jemand in zwei Gebieten, zählt der nähere Mittelpunkt.")}</p>
+                      <p className="mb-2 text-[11px] text-slate-500">{tx("Mittelpunkt + Umkreis. Wer innerhalb abgeholt wird (Sammelpunkt oder Zuhause), fährt mit dieser Fahrer:in. Liegt jemand in zwei Gebieten, zählt der nähere Mittelpunkt.")}</p>
                       {(dv.areas || []).map((a, i) => (
                         <div key={a.id || i} className="mb-2 rounded-lg border border-slate-200 bg-white p-2">
                           <div className="mb-1 flex items-center justify-between gap-2">
@@ -2826,7 +2948,7 @@ function RulesSection({ org, data, done }) {
   );
 }
 
-const PLACE_KINDS = [["accommodation", "Firmenunterkunft"], ["office", "Büro"], ["depot", "Lager"], ["other", "Sonstiges"]];
+const PLACE_KINDS = [["accommodation", "Sammelpunkt"], ["office", "Büro"], ["depot", "Lager"], ["other", "Sonstiges"]];
 function PlacesSection({ org, data, done }) {
   const [form, setForm] = useState(null);
   const save = async () => {
@@ -2838,7 +2960,7 @@ function PlacesSection({ org, data, done }) {
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-4">
       <h2 className="text-base font-semibold text-slate-800">{tx("Orte der Firma (Startpunkte)")}</h2>
-      <p className="mb-3 text-xs text-slate-500">{tx("Z. B. Unterkunft, Büro oder Lager. Von hier wird der erste Einsatz des Tages berechnet. Wer von zu Hause startet, bekommt seine Adresse unter „Mitarbeitende“.")}</p>
+      <p className="mb-3 text-xs text-slate-500">{tx("Z. B. Sammelpunkt, Büro oder Lager. Von hier wird der erste Einsatz des Tages berechnet. Wer von zu Hause startet, bekommt seine Adresse unter „Mitarbeitende“.")}</p>
       <ul className="space-y-1.5">
         {data.places.map((pl) => (
           <li key={pl.id} className={`flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm ${pl.active ? "" : "opacity-60"}`}>
@@ -2855,7 +2977,7 @@ function PlacesSection({ org, data, done }) {
       {form ? (
         <div className="mt-3 rounded-lg border border-teal-200 bg-teal-50/30 p-3">
           <div className="mb-3 grid gap-3 sm:grid-cols-2">
-            <label className="block"><span className={lbl}>{tx("Name")} *</span><input className={inp} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder={tx("z. B. Unterkunft Al Quoz")} /></label>
+            <label className="block"><span className={lbl}>{tx("Name")} *</span><input className={inp} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder={tx("z. B. Sammelpunkt Al Quoz")} /></label>
             <label className="block"><span className={lbl}>{tx("Art")}</span><select className={inp} value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}>{PLACE_KINDS.map(([k, l]) => <option key={k} value={k}>{tx(l)}</option>)}</select></label>
           </div>
           <AddressFields value={form} onChange={setForm} org={org} optional noLabel />
