@@ -841,6 +841,7 @@ function OrderDialog({ ctx, it, o, onClose }) {
     const row = { ordered_on: f.ordered_on, qty: qn, supplier_id: sp ? sp.id : null, supplier: sp ? sp.name : f.supplier.trim() || null, price: pn, note: f.note.trim() || null, order_no: f.order_no.trim() || (o ? o.order_no : null) };
     const r = o ? await sb.from("inv_orders").update(row).eq("id", o.id) : await sb.from("inv_orders").insert({ ...row, org_id: org.orgId, item_id: it.id });
     if (!r.error) await notePrice(sb, it.id, row.supplier_id, pn, qn);
+    if (!r.error && o && o.po_id && sp) await sb.from("inv_pos").update({ supplier_id: sp.id }).eq("id", o.po_id).is("supplier_id", null); // alter Kopf ohne Lieferant
     setBusy(false);
     if (r.error) return setMsg({ kind: "err", text: errText(r.error) });
     await load(); onClose();
@@ -1403,7 +1404,9 @@ function FollowUpDialog({ ctx, lines, onClose, onDone }) {
   for (const l of lines) { if (!l.supplier_id) { noSup.push(l); continue; } if (!bySup.has(l.supplier_id)) bySup.set(l.supplier_id, []); bySup.get(l.supplier_id).push(l); }
   const build = (sid, ls) => { const pm = new Map(); for (const l of ls) { const k = l.po_id || l.id; if (!pm.has(k)) pm.set(k, { po_id: l.po_id, po_no: l.order_no, ordered_on: l.ordered_on, lines: [] }); pm.get(k).lines.push(l); }
     const groups = [...pm.values()]; return { sid, groups, ...followupMail({ sup: ctx.supById(sid), groups, items: d.items, orgName: org.orgName, userName }) }; };
-  const [mails, setMails] = useState(() => [...bySup.entries()].map(([sid, ls]) => ({ ...build(sid, ls), on: !!(ctx.supById(sid) || {}).email })));
+  // heute schon nachgefragt? → nicht vorausgewählt (doppeltes Senden vermeiden)
+  const todayDone = (ls) => ls.some((l) => { const p = l.po_id && (d.pos || []).find((x) => x.id === l.po_id); return p && p.followup_at && isoDay(p.followup_at) === today(); });
+  const [mails, setMails] = useState(() => [...bySup.entries()].map(([sid, ls]) => ({ ...build(sid, ls), today: todayDone(ls), on: !!(ctx.supById(sid) || {}).email && !todayDone(ls) })));
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(null);
   const setM = (sid, p) => setMails((ms) => ms.map((m) => (m.sid === sid ? { ...m, ...p } : m)));
@@ -1430,6 +1433,7 @@ function FollowUpDialog({ ctx, lines, onClose, onDone }) {
               <span className="font-semibold">{sp ? sp.name : "?"}</span>
               <span className="text-xs text-slate-500">{sp && sp.email ? sp.email : tx("keine E-Mail")}</span>
               <span className="ml-auto text-xs text-slate-500">{m.groups.map((g) => g.po_no).join(", ")}</span>
+              {m.today && <span className="w-full text-xs font-semibold text-amber-800">⚠ {tx("Heute schon nachgefragt – nur senden, wenn wirklich nötig.")}</span>}
             </label>
             {m.on && <div className="space-y-2 p-3">
               <input className={inp} value={m.subject} onChange={(e) => setM(m.sid, { subject: e.target.value })} />
