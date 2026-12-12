@@ -1427,8 +1427,8 @@ function MoveVoidDialog({ ctx, m, onClose, onDone }) {
         <label className="block"><span className={lbl}>{tx("Grund (Pflicht)")}</span><input className={inp} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={300} placeholder={tx("z. B. falscher Artikel gebucht")} data-void-reason /></label>
         <Msg msg={msg} />
         <div className="flex justify-end gap-2">
-          <button type="button" className={btnLight} onClick={onClose}>{tx("Abbrechen")}</button>
-          <button type="button" className={`${btn} bg-rose-600 text-white hover:bg-rose-700`} disabled={busy} onClick={go} data-void-go>{busy ? tx("Storniert …") : tx("Stornieren")}</button>
+          <button type="button" className={btnLight} onClick={onClose}>{tx("Nein, behalten")}</button>
+          <button type="button" className={`${btn} bg-rose-600 text-white hover:bg-rose-700`} disabled={busy} onClick={go} data-void-go>{busy ? tx("Storniert …") : tx("Ja, stornieren")}</button>
         </div>
       </div>
     </Modal>
@@ -1523,8 +1523,11 @@ function MovesView({ ctx }) {
           {rows.map((m) => { const it = itemOf(m.item_id); return (
             <div key={m.id} className={`flex flex-wrap items-center gap-x-3 gap-y-0.5 border-b border-slate-100 px-4 py-2 text-sm last:border-0 ${m.voided_at ? "bg-slate-50 text-slate-400" : ""}`} data-move-row>
               <span className="w-32 shrink-0 text-xs text-slate-500">{fmtAt(m.at)}</span>
-              <b className={`w-24 shrink-0 ${m.voided_at ? "text-slate-400" : KIND[m.kind][1]}`}>{tx(KIND[m.kind][0])}</b>
-              <span className={`min-w-0 flex-1 ${m.voided_at ? "line-through decoration-slate-400" : ""}`}><b>{it ? it.name : "?"}</b><UnitChips ctx={ctx} itemId={m.item_id} /> · {m.kind === "adjust" ? `${m.delta > 0 ? "+" : "−"}${fmtQty(it, Math.abs(m.delta))}` : fmtQty(it, m.qty)}
+              {/* 12.12.2026 (Wunsch): statt „Eingang/Ausgang“ die Menge mit + (grün) oder − (rot); Umlagern ohne Zeichen */}
+              <b className={`w-32 shrink-0 ${m.voided_at ? "text-slate-400" : m.kind === "move" ? "text-sky-700" : (m.kind === "in" || (m.kind === "adjust" && m.delta > 0)) ? "text-emerald-700" : "text-rose-700"}`} data-move-qty>
+                {m.kind === "move" ? fmtQty(it, m.qty) : `${m.kind === "in" || (m.kind === "adjust" && m.delta > 0) ? "+" : "−"} ${fmtQty(it, m.kind === "adjust" ? Math.abs(m.delta) : m.qty)}`}
+                {m.kind === "adjust" && <span className="block text-[11px] font-normal text-amber-700">{tx("Korrektur")}</span>}</b>
+              <span className={`min-w-0 flex-1 ${m.voided_at ? "line-through decoration-slate-400" : ""}`}><b>{it ? it.name : "?"}</b><UnitChips ctx={ctx} itemId={m.item_id} />
                 {m.lot ? ` · Lot ${m.lot}` : ""}{m.expiry ? ` · ${dmyIso(m.expiry)}` : ""}
                 <span className="block text-xs text-slate-500">{m.from_location_id ? tree.path(m.from_location_id) : ""}{m.from_location_id && m.to_location_id ? " → " : ""}{m.to_location_id ? tree.path(m.to_location_id) : ""}{m.supplier ? ` · ${m.supplier}` : ""}{m.delivery_note ? ` · ${tx("LS")} ${m.delivery_note}` : ""}{m.note ? ` · ${m.note}` : ""}</span></span>
               {m.voided_at && <span className="w-full text-xs text-rose-700" data-move-voided>{tx("Storniert {0}", fmtAt(m.voided_at))}{m.void_reason ? ` – „${m.void_reason}“` : ""}</span>}
@@ -1532,7 +1535,7 @@ function MovesView({ ctx }) {
               {ctx.isLead && !m.voided_at && (
                 <span className="ml-auto flex shrink-0 gap-1">
                   <button type="button" className={`${btnLight} px-2`} onClick={() => setFix(m)} aria-label={tx("Korrigieren")} title={tx("Korrigieren")} data-move-fix-open><PencilLine size={14} /></button>
-                  <button type="button" className={`${btnLight} px-2 text-rose-700`} onClick={() => setVoidM(m)} aria-label={tx("Stornieren")} title={tx("Stornieren")} data-move-void-open><Trash2 size={14} /></button>
+                  <button type="button" className={`${btnLight} px-2 text-rose-700`} onClick={() => setVoidM(m)} aria-label={tx("Buchung stornieren")} title={tx("Buchung stornieren")} data-move-void-open><Trash2 size={14} /></button>
                 </span>)}
             </div>); })}
           {!rows.length && <p className="px-4 py-3 text-sm text-slate-500">{tx("Noch keine Buchungen.")}</p>}
