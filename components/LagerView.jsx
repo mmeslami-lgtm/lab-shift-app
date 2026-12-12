@@ -678,7 +678,7 @@ function AlertsView({ ctx, alerts: allAlerts, goStock }) {
       </div>
       {!alerts.length && <div className={`${card} text-sm text-emerald-800`}>✓ {tx("Keine Hinweise – alles in Ordnung.")}</div>}
       {ctx.canManage && ctx.pur && alerts.some(isOrd) && (() => { const ordL = [...new Map(alerts.filter(isOrd).map((a) => { const o = orderOf(a.item.id); return [o.id, o]; })).values()];
-        const lateL = ordL.filter((o) => -daysTo(o.ordered_on) >= ctx.overdueDays); return (
+        const lateL = ordL.filter((o) => -daysTo(o.ordered_on) >= ctx.overdueDays && !fuRecent(ctx, o.po_id)); return (
         <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm" data-fu-bar>
           <span className="text-amber-900">{tx("Bestellte Artikel anhaken, um beim Lieferanten nachzufragen.")}</span>
           {lateL.length > 0 && <button type="button" className="text-xs underline" onClick={() => setFuSel(lateL.map((o) => o.id))} data-fu-late>{tx("Alle überfälligen anhaken ({0})", lateL.length)}</button>}
@@ -691,7 +691,7 @@ function AlertsView({ ctx, alerts: allAlerts, goStock }) {
           const o = a.kind === "low" && a.main ? orderOf(a.item.id) : null;
           return (
             <li key={i} data-alert={a.kind} data-ordered={o ? "1" : undefined} className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-slate-100 px-3 py-2 text-sm last:border-0">
-              {o && ctx.canManage && ctx.pur ? <input type="checkbox" className="h-4 w-4" checked={fuSel.includes(o.id)} onChange={(e) => setFuSel(e.target.checked ? [...fuSel, o.id] : fuSel.filter((x) => x !== o.id))} aria-label={a.item.name} data-fu-check /> : <Dot c={DOT_C[o ? "ord" : a.kind]} />}
+              {o && ctx.canManage && ctx.pur ? <input type="checkbox" className="h-4 w-4" checked={fuSel.includes(o.id)} onChange={(e) => { if (e.target.checked) { const f = fuInfo(ctx, o.po_id); if (f && !window.confirm(f.text)) return; setFuSel([...fuSel, o.id]); } else setFuSel(fuSel.filter((x) => x !== o.id)); }} aria-label={a.item.name} data-fu-check /> : <Dot c={DOT_C[o ? "ord" : a.kind]} />}
               <span className="min-w-0 flex-1"><span className="font-medium">{a.item.name}</span>{ctx.unitsOf(a.item.id).map((u) => <span key={u.id} className="ml-1.5"><UnitChip u={u} /></span>)} · {a.text}{a.where ? <span className="text-xs text-slate-500"> · {a.where}</span> : null}
                 {o && <OrderLine ctx={ctx} o={o} it={a.item} />}</span>
               {a.kind === "low" && a.main && (o
@@ -801,6 +801,13 @@ function OrderListDialog({ ctx, items, unitId, onClose }) {
 
 // ---------- Bestellt (Skript 69, 28.11.2026): offene Bestellung je Artikel; Wareneingang schließt sie automatisch ----------
 const orderUnit = (it) => tx(it.unit_mode === "content" ? it.content_name : it.pack_name);
+// Schon nachgefragt? Text für die Warnung beim Anhaken (null = noch nie / lange her ist trotzdem ein Hinweis wert)
+function fuInfo(ctx, poId) {
+  const p = poId && (ctx.d.pos || []).find((x) => x.id === poId);
+  if (!p || !p.followup_at) return null;
+  return { po: p, days: -daysTo(isoDay(p.followup_at)), text: tx("{0} wurde am {1} schon nachgefragt ({2}×). Trotzdem noch einmal nachfragen?", p.po_no, dmyIso(isoDay(p.followup_at)), p.followup_count || 1) };
+}
+const fuRecent = (ctx, poId) => { const f = fuInfo(ctx, poId); return !!(f && f.days < (ctx.overdueDays || 7)); };
 function OrderLine({ ctx, o, it }) {
   const ago = -daysTo(o.ordered_on);
   const po = o.po_id && (ctx.d.pos || []).find((p) => p.id === o.po_id);
@@ -814,7 +821,7 @@ function OrderLine({ ctx, o, it }) {
       {o.created_by_name ? ` · ${tx("von {0}", o.created_by_name)}` : ""}
       {o.note ? <span className="italic"> · {o.note}</span> : null}
       {late && <b className="ml-1 text-orange-700" data-order-late>⏰ {tx("seit {0} Tagen bestellt – bitte nachfragen", ago)}</b>}
-      {po && po.followup_at && <span className="ml-1 text-slate-600" data-order-fu>✉ {tx("nachgefragt am {0}", dmyIso(isoDay(po.followup_at)))}{po.followup_count > 1 ? ` (${po.followup_count}×)` : ""}</span>}
+      {po && po.followup_at && <b className="ml-1 text-blue-700" data-order-fu>✉ {tx("nachgefragt am {0}", dmyIso(isoDay(po.followup_at)))}{po.followup_count > 1 ? ` (${po.followup_count}×)` : ""}</b>}
     </span>
   );
 }
@@ -1413,6 +1420,8 @@ function FollowUpDialog({ ctx, lines, onClose, onDone }) {
   async function send() {
     setMsg(null); const todo = mails.filter((m) => m.on);
     if (!todo.length) return setMsg({ kind: "err", text: tx("Bitte mindestens einen Lieferanten ankreuzen.") });
+    const again = todo.flatMap((m) => m.groups.map((g) => fuInfo(ctx, g.po_id))).filter((f) => f && f.days < (ctx.overdueDays || 7));
+    if (again.length && !window.confirm(tx("Achtung: Bei {0} wurde vor Kurzem schon nachgefragt. Die E-Mail geht dann noch einmal an den Lieferanten. Wirklich senden?", again.map((f) => f.po.po_no).join(", ")))) return;
     setBusy(true); const fails = [];
     for (const m of todo) { const sp = ctx.supById(m.sid);
       const e = await mailApi(org, { type: "followup", id: m.sid, pos: m.groups.map((g) => g.po_id).filter(Boolean), subject: m.subject, text: m.text });
@@ -2007,21 +2016,21 @@ export function OrdersView({ ctx, alerts }) {
       <Section id="ord" title={tx("Bestellt")} dots={[[new Set(openO.map((o) => o.po_id || o.id)).size, "#F59E0B", "#422006"]]} open={!!open.ord} onToggle={() => tog("ord")}>
         {openO.length ? <ul>{[...new Map(openO.map((o) => [o.po_id || o.id, o])).values()].sort((a, b) => { // noch nicht gesendete zuerst, dann neueste zuerst
             const ua = unsent(a) ? 0 : 1, ub = unsent(b) ? 0 : 1; return ua - ub || String(b.ordered_on || "").localeCompare(String(a.ordered_on || "")) || String(b.order_no || "").localeCompare(String(a.order_no || "")); }).map((o0) => {
-          const po = (d.pos || []).find((x) => x.id === o0.po_id); const ls = openO.filter((o) => (o.po_id || o.id) === (o0.po_id || o0.id)); const late = age(o0) > (ctx.overdueDays || 7);
+          const po = (d.pos || []).find((x) => x.id === o0.po_id); const ls = openO.filter((o) => (o.po_id || o.id) === (o0.po_id || o0.id)); const late = age(o0) > (ctx.overdueDays || 7) && !fuRecent(ctx, o0.po_id);
           const state = ls.some((o) => Number(o.received_qty || 0) > 0) ? "partial" : "open";
           return (
           <li key={o0.po_id || o0.id} className="border-b border-slate-100 px-3 py-2 last:border-0" data-po-card>
             <div className="flex flex-wrap items-center gap-2 text-sm">
-              {ctx.canManage && ctx.pur && (!po || po.sent_at || !po.by_user) ? <input type="checkbox" className="h-4 w-4" checked={fuSel.includes(o0.po_id || o0.id)} onChange={(e) => { const k = o0.po_id || o0.id; setFuSel(e.target.checked ? [...fuSel, k] : fuSel.filter((x) => x !== k)); }} aria-label={o0.order_no || ""} data-fu-check /> : <Dot c={DOT_C.ord} />}<button type="button" className="font-semibold hover:underline" onClick={() => { if (ctx.pur && po) setPoView(po); else { const it = itemOf(o0.item_id); if (it && ctx.canManage) setDlg({ it, o: o0 }); } }} data-po-open>{o0.order_no || "–"}</button>
+              {ctx.canManage && ctx.pur && (!po || po.sent_at || !po.by_user) ? <input type="checkbox" className="h-4 w-4" checked={fuSel.includes(o0.po_id || o0.id)} onChange={(e) => { const k = o0.po_id || o0.id; if (e.target.checked) { const f = fuInfo(ctx, o0.po_id); if (f && !window.confirm(f.text)) return; setFuSel([...fuSel, k]); } else setFuSel(fuSel.filter((x) => x !== k)); }} aria-label={o0.order_no || ""} data-fu-check /> : <Dot c={DOT_C.ord} />}<button type="button" className="font-semibold hover:underline" onClick={() => { if (ctx.pur && po) setPoView(po); else { const it = itemOf(o0.item_id); if (it && ctx.canManage) setDlg({ it, o: o0 }); } }} data-po-open>{o0.order_no || "–"}</button>
               <span className="text-slate-600">{supName(ctx, o0.supplier_id, o0.supplier) || tx("ohne Lieferant")}</span><PoBadge state={state} />
               {po && (po.sent_at ? <span className="text-xs text-slate-500">✉ {tx("gesendet")}</span> : ctx.pur && po.by_user && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">{tx("noch nicht gesendet")}</span>)}
               <span className="ml-auto text-xs text-slate-500">{tx("bestellt am {0}", dmyIso(o0.ordered_on))} ({tx("vor {0} Tagen", age(o0))})</span>
               {late && <span className="text-xs font-semibold text-amber-700">{tx("überfällig")}</span>}
-              {po && po.followup_at && <span className="text-xs text-slate-500">✉ {tx("nachgefragt am {0}", dmyIso(isoDay(po.followup_at)))}{po.followup_count > 1 ? ` (${po.followup_count}×)` : ""}</span>}
+              {po && po.followup_at && <span className="text-xs font-semibold text-blue-700">✉ {tx("nachgefragt am {0}", dmyIso(isoDay(po.followup_at)))}{po.followup_count > 1 ? ` (${po.followup_count}×)` : ""}</span>}
             </div>
             <ul className="mt-1 pl-5 text-sm text-slate-700">{ls.map((o) => { const it = itemOf(o.item_id); return it ? <li key={o.id}>{it.name}{o.qty != null ? ` · ${nf(o.qty)} ${orderUnit(it)}` : ""}{Number(o.received_qty || 0) > 0 ? <span className="text-xs text-amber-700"> · {tx("erhalten {0}", nf(o.received_qty))}</span> : null}</li> : null; })}</ul>
           </li>); })}</ul> : <p className="px-3 py-2.5 text-sm text-slate-500">{tx("Keine offenen Bestellungen.")}</p>}
-        {ctx.canManage && ctx.pur && openO.length > 0 && (() => { const keys = [...new Set(openO.map((o) => o.po_id || o.id))]; const lateK = [...new Set(openO.filter((o) => age(o) > (ctx.overdueDays || 7)).map((o) => o.po_id || o.id))]; return (
+        {ctx.canManage && ctx.pur && openO.length > 0 && (() => { const keys = [...new Set(openO.map((o) => o.po_id || o.id))]; const lateK = [...new Set(openO.filter((o) => age(o) > (ctx.overdueDays || 7) && !fuRecent(ctx, o.po_id)).map((o) => o.po_id || o.id))]; return (
           <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 bg-slate-50 px-3 py-2" data-fu-bar>
             <span className="text-xs text-slate-500">{tx("Gesendete Bestellungen anhaken, um beim Lieferanten nachzufragen.")}</span>
             {lateK.length > 0 && <button type="button" className="text-xs underline" onClick={() => setFuSel(lateK.filter((k) => keys.includes(k)))} data-fu-late>{tx("Alle überfälligen anhaken ({0})", lateK.length)}</button>}
