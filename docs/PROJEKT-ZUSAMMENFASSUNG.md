@@ -825,3 +825,29 @@
   - قیمت در `ItemSuppliersEdit` دیگر دستی وارد نمی‌شود؛ «zuletzt X € je Bestelleinheit» از سفارش/Angebot (`notePrice`) پر می‌شود.
 - **API `app/api/lager/reklamation/route.js`:** حالا `type: "rfq"` هم دارد (id = inv_rfq_offers.id؛ همان قواعد: فقط manager، گیرنده از DB، Reply-To + کپی).
 - بعدی (موافقت شده): **Berechtigungen** – حق‌های Lager برای هر کارمند، محدود به Untereinheiten.
+- **(۱۲.۱۲، عصر، بعد از تست کاربر)**
+  - «Bestellt»: نقطه همیشه زرد (مثل Warnhinweise)؛ دیر شدن فقط با متن «überfällig» نارنجی در کنار ردیف.
+  - سفارش بدون مقدار (qty خالی): «Empfangen» به‌طور پیش‌فرض سفارش را می‌بندد؛ تیک «Es kommt noch eine weitere Lieferung» برای باز ماندن. (مشکل: Glass screen protector بعد از دو بار دریافت در لیست مانده بود.)
+  - در جدول Wareneingang برای سفارش‌هایی که بخشی رسیده: لینک «Abschließen» (closed_reason received).
+  - پایین Wareneingang: «Erhalten (letzte 30 Tage)» همهٔ ورودهای اخیر با Lieferschein (نقطهٔ سبز) یا «Lieferschein fehlt · nachtragen» (خاکستری) + راهنمای استورنو در Verlauf برای ثبت تکراری.
+
+## ۱۲.۱۲.۲۰۲۶ (شب) – Lager: اسکن جدا از سفارش، «Lieferschein zuordnen»
+- خواست کاربر: موقع اسکن معلوم نیست کالا مال کدام سفارش است (Lieferschein بعداً می‌آید، Dauerauftrag). پس اسکن فقط موجودی را بالا می‌برد؛ وصل کردن به سفارش با برگهٔ Lieferschein توسط مسئول خرید.
+- **SQL 89 (`docs/sql/89-lager-lieferschein-zuordnen.sql`، migration `89_lager_lieferschein_zuordnen`، اجرا شد، اول rollback تست):**
+  - تریگر `trg_inv_orders_close` حذف شد → ورود آزاد (اسکن/Buchen) دیگر هیچ سفارشی را نمی‌بندد.
+  - `inv_link_moves(p_order, p_moves uuid[], p_delivery, p_close)`: ورودهای اسکن‌شده (همان کالا، بدون order_id، استورنو نشده) را به سفارش وصل می‌کند؛ received_qty (واحد سفارش) جمع می‌شود، Lieferschein روی move و سفارش؛ بسته شدن با رسیدن به مقدار یا p_close. موجودی دوباره زیاد نمی‌شود. تست: بعد از اسکن سفارش باز ✓، ۶ → باز، دوباره همان move → `inv_moves_invalid` ✓، ۴ + LS → بسته، ۱۰ ✓.
+- **UI:** در جدول Wareneingang اگر اسکن‌های بدون سفارش (۳۰ روز اخیر، بعد از تاریخ سفارش) برای همان کالا هست: دکمهٔ «Lieferschein zuordnen» → `LinkDialog` (Lieferschein-Nr.، تیک اسکن‌ها، «Bestellung danach abschließen»، پیش‌نمایش «Danach noch offen»). `ReceiveDialog` در این حالت هشدار زرد می‌دهد که موجودی دوبار حساب نشود. «Erhalten (letzte 30 Tage)» حالا همهٔ ورودها را نشان می‌دهد (حتی بدون Lieferant).
+- نکتهٔ باز: اگر move وصل‌شده بعداً استورنو شود، received_qty سفارش خودکار کم نمی‌شود.
+
+## ۱۲.۱۲.۲۰۲۶ (شب) – Lager: اسکن Lieferschein با هوش مصنوعی و پوشهٔ مرتب
+- **SQL 90 (`docs/sql/90-lager-lieferschein-scan.sql`، migration `90_lager_lieferschein_scan`، اجرا شد، اول rollback تست):**
+  - جدول `inv_delivery_docs` (supplier_id/name، ls_no، ls_date، order_id، files text[]، ai jsonb، ai_at، status draft/confirmed، by_name، confirmed_by_name). RLS: خواندن is_inv_member، نوشتن is_inv_manager، حذف فقط draft. guard: by/created خودکار، confirmed برنمی‌گردد (`inv_doc_confirmed`).
+  - `inv_moves.doc_id` + تابع `inv_doc_attach(p_doc, p_moves[])` (delivery_note خالی را با ls_no پر می‌کند).
+  - Storage bucket خصوصی **`lieferscheine`** (۲۰ MB، pdf/jpeg/png/webp)، مسیر `<org_id>/<doc_id>/01.jpg|pdf`؛ policyها: خواندن عضو، آپلود manager، حذف فقط فایل draft. تابع کمکی `inv_path_org(name)`.
+- **API `app/api/lager/lieferschein/route.js`:** POST {id}؛ فقط owner/supervisor/office؛ فایل‌ها را از Storage می‌خواند و با Claude (`MODEL` از lib/assistant، tool اجباری `lieferschein`) می‌خواند: Lieferant، LS-Nr.، تاریخ، order_refs، ردیف‌ها (text، art_no، qty، unit_kind pack/content، lot، expiry، item_id، sure). لیست Lieferanten/Artikel (با Art.-Nr.)/سفارش‌های باز در system prompt برای جفت کردن. فقط idهای همان شرکت قبول. سقف روزانه `LIEFERSCHEIN_DAILY_LIMIT` (پیش‌فرض ۱۵۰). نتیجه در `ai` ذخیره؛ هیچ ثبتی بدون تأیید انسان.
+- **UI (`LagerView.jsx`):**
+  - منوی تازهٔ **«Lieferscheine»** (`DocsView`, canManage): جست‌وجو، «Lieferschein scannen»، هشدار زرد «X Lieferungen ohne gescannten Lieferschein (letzte 30 Tage) – bitte scannen»، «Noch nicht bestätigt» (Entwürfe → Prüfen)، پوشه‌ها «Lieferant › Jahr › Monat» با فایل `YYYY-MM-DD_LS-<nr>` (باز شدن با signed URL ۱۵ دقیقه).
+  - `ScanDocDialog`: «Seite scannen» (دوربین، capture=environment)، «PDF oder Bild wählen» (چندتایی)، کوچک‌سازی عکس به ۲۲۰۰px JPEG، «Zuschneiden» (`CropEditor`: پیدا کردن خودکار ۴ گوشهٔ کاغذ روشن + کشیدن دستی، صاف کردن پرسپکتیو با homography)، «Lesen lassen» یا «Nur ablegen, von Hand eintragen». نکتهٔ آیفون: Dateien → Dokumente scannen.
+  - `ReviewDocDialog`: چپ تصویر/PDF، راست سربرگ (Lieferant، LS-Nr.، Datum) و ردیف‌ها (زرد = مطمئن نیست). برای هر ردیف: اگر اسکن بدون سند همان کالا (۴۵ روز) هست → «Schon gescannt – nur zuordnen» (تیک)، وگرنه «wird jetzt eingebucht» (Lot/Verfall/Ort). انتخاب Bestellung (پیشنهاد از order_refs/Lieferant، یا «keine (z. B. Dauerauftrag)»). تأیید: attach → `inv_link_moves` (اگر سفارش) + `inv_doc_attach`؛ book → `inv_receive` (با سفارش) یا `inv_book` + attach؛ بعد status confirmed. «Entwurf löschen».
+  - در Bestellungen دکمهٔ «Lieferschein scannen»؛ در «Erhalten (letzte 30 Tage)» آیکون 📄 برای ورودهایی که سند دارند.
+- **باز:** صفحهٔ Datenschutz هنوز پردازش با سرویس هوش مصنوعی (دستیار و Lieferschein) را ذکر نمی‌کند → باید اضافه شود (بعد از تأیید کاربر). دریافت ایمیلی Lieferschein (مرحلهٔ ۳) ساخته نشد.
