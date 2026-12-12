@@ -1900,7 +1900,7 @@ function DriverCheck({ org, day, jobs, assign }) {
   const short = n.need > drivers.length;
   return (<>
     <div data-driver-day className={`mb-3 rounded-xl border px-3 py-2 text-sm ${short ? "border-rose-300 bg-rose-50 text-rose-900" : "border-amber-300 bg-amber-50 text-amber-900"}`}>
-      {short ? <><b>🚐 {n.need - drivers.length === 1 ? tx("Es fehlt 1 Fahrer:in.") : tx("Es fehlen {0} Fahrer:innen.", n.need - drivers.length)}</b> {tx("Um {0} fahren {1} Fahrten gleichzeitig, es gibt aber nur {2} Fahrer:in(nen).", n.at, n.need, drivers.length)}</>
+      {short ? <><b>🚐 {n.need - drivers.length === 1 ? tx("Es fehlt 1 Fahrer:in.") : tx("Es fehlen {0} Fahrer:innen.", n.need - drivers.length)}</b> {tx("Ab {0} reichen {1} Fahrer:in(nen) nicht – es werden mindestens {2} gebraucht (Fahrzeit zwischen den Fahrten mitgerechnet).", n.at, drivers.length, n.need)}</>
         : <>🚐 {tx("Genug Fahrer:innen, aber Fahrten überschneiden sich oder haben keine Fahrer:in. „Automatisch verteilen“ drücken.")}</>}
       {err && <div className="mt-1 text-rose-700">{err}</div>}
       <div className="mt-2 flex flex-wrap gap-2">
@@ -2202,7 +2202,7 @@ function PrintSheet({ org, data, sheet, onBack, onClose, onReload }) {
             {lines.map(({ t, n }) => n.need > drivers.length ? (
               <div key={t.day} data-driver-missing style={{ background: "#FEF2F2", border: "1px solid #FCA5A5", color: "#991B1B", borderRadius: 10, padding: "8px 12px" }}>
                 <b>{dayHead(t.day)}: {n.need - drivers.length === 1 ? tx("Es fehlt 1 Fahrer:in.") : tx("Es fehlen {0} Fahrer:innen.", n.need - drivers.length)}</b>
-                <div>{tx("Um {0} fahren {1} Fahrten gleichzeitig, es gibt aber nur {2} Fahrer:in(nen).", n.at, n.need, drivers.length)}</div>
+                <div>{tx("Ab {0} reichen {1} Fahrer:in(nen) nicht – es werden mindestens {2} gebraucht (Fahrzeit zwischen den Fahrten mitgerechnet).", n.at, drivers.length, n.need)}</div>
               </div>
             ) : (
               <div key={t.day} style={{ background: "#FFFBEB", border: "1px solid #FCD34D", color: "#92400E", borderRadius: 10, padding: "8px 12px" }}>

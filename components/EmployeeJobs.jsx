@@ -98,9 +98,9 @@ export default function EmployeeJobs({ org }) {
     const me = pick.me; const t = trips.find((x) => x.day === j.work_date); if (!t) return null;
     const mine = (r) => r.who.some((w) => w.id === me);
     const drv = (r) => (pick.drivers || []).find((d) => d.id === r.driverId) || null;
-    const p = t.rows.find((r) => r.kind === "pick" && r.to && r.to.key === "j:" + j.id && mine(r));
+    const p = t.rows.find((r) => r.kind === "pick" && r.to && (r.toKeys || [r.to.key]).includes("j:" + j.id) && mine(r));
     const ps = p && p.stops.find((x) => x.who.some((w) => w.id === me));
-    const o = t.rows.find((r) => r.kind !== "pick" && r.from && r.from.key === "j:" + j.id && mine(r));
+    const o = t.rows.find((r) => r.kind !== "pick" && r.from && (r.fromKeys || [r.from.key]).includes("j:" + j.id) && mine(r));
     const os = o && o.stops.find((x) => x.who.some((w) => w.id === me));
     if (!ps && !os) return null;
     return { pick: ps ? { time: ps.time, place: ps.place.label, driver: drv(p) } : null,
