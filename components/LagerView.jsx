@@ -14,7 +14,7 @@ import { qrSvg } from "../lib/qr";
 import { parseScan } from "../lib/gs1";
 import CameraScan from "./CameraScan";
 import { loadLetterhead, footerParts } from "../lib/letterhead";
-import { Package, Boxes, MapPin, ArrowLeftRight, History, Settings, LogOut, Plus, X, Printer, Snowflake, Search, AlertTriangle, ScanLine, Camera, BarChart3, PencilLine, Trash2 } from "lucide-react";
+import { Package, Boxes, MapPin, ArrowLeftRight, History, Settings, LogOut, Plus, X, Printer, Snowflake, Search, AlertTriangle, ScanLine, Camera, BarChart3, PencilLine, Trash2, CalendarClock } from "lucide-react";
 import LagerScan from "./LagerScan";
 
 const ROLE_LABEL = { owner: "Inhaber", supervisor: "Leitung", office: "Büro", planner: "Schichtplaner", employee: "Mitarbeitende" };
@@ -359,7 +359,10 @@ export default function LagerView() {
   const tree = useTree(d.locs);
 
   const ctx = makeCtx(org, d, tree, load);
-  const alerts = useMemo(() => buildAlerts(ctx), [d, tree]); // eslint-disable-line react-hooks/exhaustive-deps
+  const allAlerts = useMemo(() => buildAlerts(ctx), [d, tree]); // eslint-disable-line react-hooks/exhaustive-deps
+  const alerts = allAlerts.filter((a) => !isExp(a)); // Hinweise: Mindestmenge, Kühlung
+  const expAlerts = allAlerts.filter(isExp).sort((a, b) => a.days - b.days); // Verfall: eigener Menüpunkt
+  const expLevel = expAlerts.length ? expAlerts[0].kind : null;
 
   const item = (Icon, label, key, badge) => (
     <button type="button" className={`dg-item${badge && tab !== key ? " dg-item-alert" : ""}`} aria-current={tab === key ? "page" : undefined} onClick={() => setTab(key)} title={badge ? tx("{0} Hinweise", badge) : undefined}>
@@ -376,7 +379,12 @@ export default function LagerView() {
         <div className="dg-group-label" data-lv-title style={{ fontSize: 19, fontWeight: 750, color: "#18233A", letterSpacing: -0.2, padding: "2px 12px 10px" }}>{tx("Lagerverwaltung")}</div>
         {item(ScanLine, "Scannen", "scan")}
         {item(Boxes, "Bestand", "stock")}
-        {item(AlertTriangle, "Warnhinweise", "alerts", alerts.length || null)}
+        <button type="button" className="dg-item" aria-current={tab === "expiry" ? "page" : undefined} onClick={() => setTab("expiry")} data-nav-expiry={expLevel || "none"}>
+          <CalendarClock size={18} strokeWidth={1.9} aria-hidden="true" /><span className="dg-item-label">{tx("Verfallsdatum")}</span><ExpDots alerts={expAlerts} />
+        </button>
+        <button type="button" className="dg-item" aria-current={tab === "alerts" ? "page" : undefined} onClick={() => setTab("alerts")} data-nav-alerts>
+          <AlertTriangle size={18} strokeWidth={1.9} aria-hidden="true" /><span className="dg-item-label">{tx("Warnhinweise")}</span><WarnDots alerts={alerts} orderOf={ctx.orderOf} />
+        </button>
         {item(ArrowLeftRight, "Buchen", "book")}
         {item(Package, "Artikel", "items")}
         {item(MapPin, "Orte", "locs")}
@@ -389,7 +397,7 @@ export default function LagerView() {
       </div>
     </nav>
   );
-  const HEAD = { scan: ["Scannen", "Mit Handscanner oder Kamera: Ausgang, Wareneingang mit Einlagerliste, Umlagern, Info."], stock: ["Bestand", "Was liegt wo – mit Hinweisen zu Mindestmenge und Verfall."], alerts: ["Warnhinweise", "Mindestmenge, Verfall und Kühlung – mit „Zu bestellen“ und „Bestellt“."], book: ["Buchen", "Eingang, Ausgang, Umlagern oder Korrektur."], items: ["Artikel", "Verbrauchsmaterial und Geräte – mit Zählweise, Lot und Verfall."], locs: ["Orte", "Gebäude, Räume, Schränke und Kühlschränke – jeder Ort mit QR-Etikett."], moves: ["Verlauf", "Alle Buchungen, neueste zuerst."], stats: ["Statistik", "Verbrauch für das ganze Labor, je Untereinheit und je Artikel."], settings: ["Einstellungen", "Hauptlager, Warnung vor Verfall, Bestellungen und Scanner-App."] };
+  const HEAD = { scan: ["Scannen", "Mit Handscanner oder Kamera: Ausgang, Wareneingang mit Einlagerliste, Umlagern, Info."], stock: ["Bestand", "Was liegt wo – mit Hinweisen zu Mindestmenge und Verfall."], alerts: ["Warnhinweise", "Mindestmenge und Kühlung – mit „Zu bestellen“ und „Bestellt“."], expiry: ["Verfallsdatum", "Rot = abgelaufen · Gelb = in höchstens 1 Woche · Lila = in höchstens 3 Wochen."], book: ["Buchen", "Eingang, Ausgang, Umlagern oder Korrektur."], items: ["Artikel", "Verbrauchsmaterial und Geräte – mit Zählweise, Lot und Verfall."], locs: ["Orte", "Gebäude, Räume, Schränke und Kühlschränke – jeder Ort mit QR-Etikett."], moves: ["Verlauf", "Alle Buchungen, neueste zuerst."], stats: ["Statistik", "Verbrauch für das ganze Labor, je Untereinheit und je Artikel."], settings: ["Einstellungen", "Hauptlager, Warnung vor Verfall, Bestellungen und Scanner-App."] };
   const [h1, sub] = HEAD[tab];
   const book = (preset) => { setBookPreset({ ...preset, t: Date.now() }); setTab("book"); window.scrollTo(0, 0); };
 
@@ -407,8 +415,9 @@ export default function LagerView() {
         {loadErr && <div role="alert" className="rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-800">{loadErr}</div>}
         {!loadErr && !loaded && <p className="text-sm text-slate-500">{tx("Lädt …")}</p>}
         {!loadErr && loaded && tab === "scan" && <LagerScan ctx={ctx} />}
-        {!loadErr && loaded && tab === "stock" && <StockView ctx={ctx} alerts={alerts} onBook={book} goItems={() => setTab("items")} goLocs={() => setTab("locs")} goAlerts={() => { setTab("alerts"); window.scrollTo(0, 0); }} goStats={() => { setTab("stats"); window.scrollTo(0, 0); }} />}
+        {!loadErr && loaded && tab === "stock" && <StockView ctx={ctx} alerts={alerts} expAlerts={expAlerts} goExpiry={() => { setTab("expiry"); window.scrollTo(0, 0); }} onBook={book} goItems={() => setTab("items")} goLocs={() => setTab("locs")} goAlerts={() => { setTab("alerts"); window.scrollTo(0, 0); }} goStats={() => { setTab("stats"); window.scrollTo(0, 0); }} />}
         {!loadErr && loaded && tab === "alerts" && <AlertsView ctx={ctx} alerts={alerts} goStock={() => setTab("stock")} />}
+        {!loadErr && loaded && tab === "expiry" && <ExpiryView ctx={ctx} alerts={expAlerts} onBook={book} />}
         {!loadErr && loaded && tab === "book" && <BookView ctx={ctx} preset={bookPreset} />}
         {!loadErr && loaded && tab === "items" && <ItemsView ctx={ctx} onBook={book} />}
         {!loadErr && loaded && tab === "locs" && <LocsView ctx={ctx} />}
@@ -426,7 +435,34 @@ export default function LagerView() {
 }
 
 // ---------- Hinweise: Mindestmenge am Hauptlagerplatz, Verfall, Kühlung ----------
-function buildAlerts({ d, tree, mainId, warnDays }) {
+const EXP_WEEK = 7, EXP_SOON = 21;
+const isExp = (a) => a.kind === "expired" || a.kind === "week" || a.kind === "soon";
+// Farbe des Menüpunkts „Verfall“: die dringendste Stufe
+// Farbige Zahlen auf dem Knopf (Knopf selbst bleibt in seiner normalen Farbe)
+const EXP_DOT = { expired: { bg: "#DC2626", fg: "#fff", t: "abgelaufen" }, week: { bg: "#F59E0B", fg: "#422006", t: "läuft in höchstens 1 Woche ab" }, soon: { bg: "#9333EA", fg: "#fff", t: "läuft in höchstens 3 Wochen ab" } };
+// Warnhinweise: rot = Mindestmenge unterschritten (noch nicht bestellt), gelb = schon bestellt, blau = Kühlung
+function WarnDots({ alerts, orderOf }) {
+  const n = {
+    low: alerts.filter((a) => a.kind === "low" && !(a.main && orderOf(a.item.id))).length,
+    ord: alerts.filter((a) => a.kind === "low" && a.main && orderOf(a.item.id)).length,
+    cold: alerts.filter((a) => a.kind === "cold").length,
+  };
+  const C = { low: ["#DC2626", "#fff", "Mindestmenge unterschritten"], ord: ["#F59E0B", "#422006", "bestellt"], cold: ["#0284C7", "#fff", "Kühlung prüfen"] };
+  return (
+    <span className="ml-auto flex shrink-0 gap-1" data-warn-dots>
+      {Object.keys(C).map((k) => n[k] ? <span key={k} data-warn-dot={k} title={`${n[k]} ${tx(C[k][2])}`} style={{ minWidth: 22, height: 22, borderRadius: 11, background: C[k][0], color: C[k][1], fontSize: 12, fontWeight: 700, display: "inline-grid", placeItems: "center", padding: "0 6px" }}>{n[k]}</span> : null)}
+    </span>
+  );
+}
+function ExpDots({ alerts }) {
+  return (
+    <span className="ml-auto flex shrink-0 gap-1" data-exp-dots>
+      {["expired", "week", "soon"].map((k) => { const n = alerts.filter((a) => a.kind === k).length; if (!n) return null; const c = EXP_DOT[k];
+        return <span key={k} data-exp-dot={k} title={`${n} ${tx(c.t)}`} style={{ minWidth: 22, height: 22, borderRadius: 11, background: c.bg, color: c.fg, fontSize: 12, fontWeight: 700, display: "inline-grid", placeItems: "center", padding: "0 6px" }}>{n}</span>; })}
+    </span>
+  );
+}
+function buildAlerts({ d, tree, mainId }) {
   const out = [];
   for (const it of d.items.filter((x) => x.active)) {
     const rows = d.stock.filter((s) => s.item_id === it.id);
@@ -441,17 +477,20 @@ function buildAlerts({ d, tree, mainId, warnDays }) {
     }
     for (const s of rows.filter((x) => x.expiry)) {
       const n = daysTo(s.expiry);
-      if (n < 0) out.push({ kind: "expired", item: it, text: tx("Abgelaufen seit {0} · Lot {1} · {2}", dmyIso(s.expiry), s.lot || "–", fmtQty(it, s.qty)), where: tree.path(s.location_id) });
-      else if (n <= warnDays) out.push({ kind: "soon", item: it, text: tx("Läuft in {0} Tagen ab ({1}) · Lot {2} · {3}", n, dmyIso(s.expiry), s.lot || "–", fmtQty(it, s.qty)), where: tree.path(s.location_id) });
+      // 12.12.2026 (Wunsch): rot = abgelaufen, gelb = höchstens 1 Woche, lila = höchstens 3 Wochen
+      const base = { item: it, days: n, expiry: s.expiry, lot: s.lot, qty: s.qty, where: tree.path(s.location_id) };
+      if (n < 0) out.push({ ...base, kind: "expired", text: tx("Abgelaufen seit {0} · Lot {1} · {2}", dmyIso(s.expiry), s.lot || "–", fmtQty(it, s.qty)) });
+      else if (n <= EXP_WEEK) out.push({ ...base, kind: "week", text: tx("Läuft in {0} Tagen ab ({1}) · Lot {2} · {3}", n, dmyIso(s.expiry), s.lot || "–", fmtQty(it, s.qty)) });
+      else if (n <= EXP_SOON) out.push({ ...base, kind: "soon", text: tx("Läuft in {0} Tagen ab ({1}) · Lot {2} · {3}", n, dmyIso(s.expiry), s.lot || "–", fmtQty(it, s.qty)) });
     }
     if (it.cold) for (const s of rows) if (!tree.cold(s.location_id)) out.push({ kind: "cold", item: it, text: tx("2–8 °C, liegt aber nicht im Kühlschrank · {0}", fmtQty(it, s.qty)), where: tree.path(s.location_id) });
   }
-  const rank = { expired: 0, cold: 1, low: 2, soon: 3 };
+  const rank = { expired: 0, cold: 1, low: 2, week: 3, soon: 4 };
   return out.sort((a, b) => rank[a.kind] - rank[b.kind]);
 }
 
 // ---------- Bestand ----------
-function StockView({ ctx, alerts, onBook, goItems, goLocs, goAlerts, goStats }) {
+function StockView({ ctx, alerts, expAlerts = [], goExpiry, onBook, goItems, goLocs, goAlerts, goStats }) {
   const { d, tree, mainId, orderOf } = ctx;
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(null);
@@ -476,20 +515,14 @@ function StockView({ ctx, alerts, onBook, goItems, goLocs, goAlerts, goStats }) 
   }
   return (
     <div className="space-y-4">
-      {alerts.length > 0 && (() => {
-        const toOrder = alerts.filter((a) => a.kind === "low" && a.main && !orderOf(a.item.id)).length;
-        const ordered = alerts.filter((a) => a.kind === "low" && a.main && orderOf(a.item.id)).length;
-        return (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-rose-200 bg-white px-3 py-2.5" data-alert-bar>
-            <AlertTriangle size={20} className="shrink-0 text-rose-600" aria-hidden="true" />
-            <button type="button" className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-rose-700" onClick={goAlerts} data-open-alerts>{tx("Hinweise ({0})", alerts.length)} <span aria-hidden="true">›</span></button>
-            <span className="text-sm text-slate-600">
-              {toOrder > 0 && <span className="mr-3 text-rose-700">🛒 {tx("{0} zu bestellen", toOrder)}</span>}
-              {ordered > 0 && <span className="text-amber-800">🟡 {tx("{0} bestellt", ordered)}</span>}
-            </span>
-          </div>
-        );
-      })()}
+      {expAlerts.length > 0 && (
+        <button type="button" onClick={goExpiry} data-open-expiry className="flex w-full items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-left text-sm font-semibold text-slate-800 hover:bg-slate-50">
+          <CalendarClock size={18} aria-hidden="true" />{tx("Verfallsdatum")}<ExpDots alerts={expAlerts} /><span aria-hidden="true">›</span>
+        </button>)}
+      {alerts.length > 0 && (
+        <button type="button" onClick={goAlerts} data-open-alerts className="flex w-full items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-left text-sm font-semibold text-slate-800 hover:bg-slate-50">
+          <AlertTriangle size={18} aria-hidden="true" />{tx("Warnhinweise")}<WarnDots alerts={alerts} orderOf={orderOf} /><span aria-hidden="true">›</span>
+        </button>)}
       <div className="flex flex-wrap items-center gap-2">
       <div className="flex min-w-[240px] max-w-md flex-1 items-center gap-2 rounded-lg border border-slate-300 bg-white px-2.5 focus-within:ring-2 focus-within:ring-teal-500"><Search size={16} className="shrink-0 text-slate-400" aria-hidden="true" /><input className="w-full border-0 bg-transparent py-1.5 text-sm focus:outline-none" placeholder={tx("Artikel, Code oder Barcode suchen")} value={q} onChange={(e) => setQ(e.target.value)} aria-label={tx("Suchen")} /></div>
       <UnitFilter ctx={ctx} value={unitF} onChange={setUnitF} />
@@ -516,7 +549,7 @@ function StockView({ ctx, alerts, onBook, goItems, goLocs, goAlerts, goStats }) 
                     <div key={s.id} className="flex flex-wrap items-center gap-2 border-b border-slate-200 py-1.5 last:border-0">
                       <span className="min-w-0 flex-1">{tree.path(s.location_id)}{s.location_id === mainId(it) && <span className={`${chip} ml-1 border-teal-300 text-teal-800`}>{tx("Hauptlagerplatz")}</span>}</span>
                       {s.lot && <span className={`${chip} border-slate-300 text-slate-700`}>Lot {s.lot}</span>}
-                      {s.expiry && <span className={`${chip} ${daysTo(s.expiry) < 0 ? "border-rose-300 text-rose-700" : daysTo(s.expiry) <= ctx.warnDays ? "border-amber-300 text-amber-800" : "border-slate-300 text-slate-700"}`}>{tx("verw. bis {0}", dmyIso(s.expiry))}</span>}
+                      {s.expiry && <span className={`${chip} ${daysTo(s.expiry) < 0 ? "border-rose-300 bg-rose-50 text-rose-700" : daysTo(s.expiry) <= EXP_WEEK ? "border-amber-300 bg-amber-50 text-amber-800" : daysTo(s.expiry) <= EXP_SOON ? "border-purple-300 bg-purple-50 text-purple-800" : "border-slate-300 text-slate-700"}`}>{tx("verw. bis {0}", dmyIso(s.expiry))}</span>}
                       <b className="text-slate-800">{fmtQty(it, s.qty)}</b>
                       <button type="button" className="text-xs text-teal-700 underline" onClick={() => onBook({ kind: "out", itemId: it.id, stockId: s.id })}>{tx("Ausgang")}</button>
                       <button type="button" className="text-xs text-teal-700 underline" onClick={() => onBook({ kind: "move", itemId: it.id, stockId: s.id })}>{tx("Umlagern")}</button>
@@ -541,6 +574,36 @@ function StockView({ ctx, alerts, onBook, goItems, goLocs, goAlerts, goStats }) 
 
 
 // ---------- Hinweise (eigene Seite, 28.11.2026): „Zu bestellen“ → nach dem Speichern gelb „Bestellt“ ----------
+// ---------- Verfall (12.12.2026): eigener Menüpunkt, sortiert nach Datum ----------
+function ExpiryView({ ctx, alerts: all, onBook }) {
+  const [unitF, setUnitF] = useState("");
+  const alerts = all.filter((a) => ctx.inUnit(a.item.id, unitF));
+  const GROUPS = [["expired", tx("Abgelaufen"), "border-rose-200 bg-rose-50 text-rose-900"], ["week", tx("Läuft in höchstens 1 Woche ab"), "border-amber-200 bg-amber-50 text-amber-900"], ["soon", tx("Läuft in höchstens 3 Wochen ab"), "border-purple-200 bg-purple-50 text-purple-900"]];
+  return (
+    <div className="space-y-4" data-expiry-view>
+      <div className="flex flex-wrap items-center gap-2"><UnitFilter ctx={ctx} value={unitF} onChange={setUnitF} /></div>
+      {!alerts.length && <div className={`${card} text-sm text-emerald-800`}>✓ {tx("Nichts läuft in den nächsten 3 Wochen ab.")}</div>}
+      {GROUPS.map(([k, title, cls]) => {
+        const list = alerts.filter((a) => a.kind === k);
+        if (!list.length) return null;
+        return (
+          <section key={k} data-expiry-group={k}>
+            <h2 className="mb-1.5 text-sm font-semibold text-slate-700">{title} ({list.length})</h2>
+            <ul className="space-y-1.5">
+              {list.map((a, i) => (
+                <li key={i} className={`flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border px-3 py-2 text-sm ${cls}`}>
+                  <span className="w-28 shrink-0 font-semibold">{dmyIso(a.expiry)}<span className="block text-xs font-normal">{a.days < 0 ? tx("seit {0} Tagen", -a.days) : a.days === 0 ? tx("heute") : tx("noch {0} Tage", a.days)}</span></span>
+                  <span className="min-w-0 flex-1"><b>{a.item.name}</b>{ctx.unitsOf(a.item.id).map((u) => <span key={u.id} className="ml-1.5"><UnitChip u={u} /></span>)} · {fmtQty(a.item, a.qty)}{a.lot ? ` · Lot ${a.lot}` : ""}
+                    <span className="block text-xs opacity-80">{a.where}</span></span>
+                  {k === "expired" && <button type="button" className="rounded-lg border border-rose-400 bg-white px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-50" onClick={() => { const st = ctx.d.stock.find((x) => x.item_id === a.item.id && x.lot === a.lot && x.expiry === a.expiry); onBook({ kind: "out", itemId: a.item.id, stockId: st ? st.id : undefined }); }}>{tx("Ausbuchen")}</button>}
+                </li>))}
+            </ul>
+          </section>);
+      })}
+    </div>
+  );
+}
+
 function AlertsView({ ctx, alerts: allAlerts, goStock }) {
   const { orderOf } = ctx;
   const [ordDlg, setOrdDlg] = useState(null);
@@ -548,11 +611,11 @@ function AlertsView({ ctx, alerts: allAlerts, goStock }) {
   const [unitF, setUnitF] = useState("");
   const [listDlg, setListDlg] = useState(false);
   const alerts = allAlerts.filter((a) => ctx.inUnit(a.item.id, unitF));
-  const tone = { expired: "border-rose-200 bg-rose-50 text-rose-800", cold: "border-sky-200 bg-sky-50 text-sky-800", low: "border-rose-200 bg-rose-50 text-rose-800", soon: "border-amber-200 bg-amber-50 text-amber-800" };
+  const tone = { cold: "border-sky-200 bg-sky-50 text-sky-800", low: "border-rose-200 bg-rose-50 text-rose-800" };
   const isOrd = (a) => a.kind === "low" && a.main && orderOf(a.item.id);
   const isTo = (a) => a.kind === "low" && a.main && !orderOf(a.item.id);
-  const FILTERS = [["all", tx("Alle ({0})", alerts.length)], ["to", tx("Zu bestellen ({0})", alerts.filter(isTo).length)], ["ord", tx("Bestellt ({0})", alerts.filter(isOrd).length)], ["exp", tx("Verfall ({0})", alerts.filter((a) => a.kind === "expired" || a.kind === "soon").length)]];
-  const shown = alerts.filter((a) => only === "all" || (only === "to" && isTo(a)) || (only === "ord" && isOrd(a)) || (only === "exp" && (a.kind === "expired" || a.kind === "soon")));
+  const FILTERS = [["all", tx("Alle ({0})", alerts.length)], ["to", tx("Zu bestellen ({0})", alerts.filter(isTo).length)], ["ord", tx("Bestellt ({0})", alerts.filter(isOrd).length)]];
+  const shown = alerts.filter((a) => only === "all" || (only === "to" && isTo(a)) || (only === "ord" && isOrd(a)));
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -1571,7 +1634,7 @@ function SettingsView({ ctx }) {
     <section className={`${card} max-w-xl space-y-3`}>
       <label className="block"><span className={lbl}>{tx("Hauptlager der Firma")}</span><LocSelect tree={tree} value={main} onChange={setMain} empty={tx("– keins –")} />
         <span className="mt-1 block text-xs text-slate-500">{tx("Wareneingang geht hierhin, wenn beim Artikel kein eigener Hauptlagerplatz steht (z. B. Kontrollen immer in den Labor-Kühlschrank).")}</span></label>
-      <label className="block"><span className={lbl}>{tx("Warnung vor Verfall (Tage vorher)")}</span><input type="number" min="1" max="365" className={`${inpBase} w-28`} value={days} onChange={(e) => setDays(e.target.value)} /></label>
+      {/* 12.12.2026: Verfall-Stufen fest – rot abgelaufen, gelb ≤ 1 Woche, lila ≤ 3 Wochen (Menüpunkt „Verfall“) */}
       <label className="block"><span className={lbl}>{tx("Bestellung überfällig nach (Tagen)")}</span><input type="number" min="1" max="90" className={`${inpBase} w-28`} value={late} onChange={(e) => setLate(e.target.value)} />
         <span className="mt-1 block text-xs text-slate-500">{tx("Ist ein Artikel so lange „bestellt“ und noch nicht eingegangen, erscheint „⏰ bitte nachfragen“.")}</span></label>
       <Msg msg={msg} />
