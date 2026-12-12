@@ -782,3 +782,4 @@
   - `EARLY_MAX = 45`: اگر رانندهٔ یک سرویس رفت بعد از آن به سرویس بعدی نمی‌رسد، سرویس قبلی تا ۴۵ دقیقه **زودتر** شروع می‌شود (`r.early`، `r.arriveAt`؛ در برنامهٔ راننده زیر مقصد «Beginn 07:00»). سرویس برگشت هیچ‌وقت زودتر از پایان کار حرکت نمی‌کند.
   - `pack()` مشترک برای `driverNeed` (حداقل راننده با همین قاعده و زمان رانندگی بین سرویس‌ها) و `autoAssign`.
   - هشدار «Fahrer:in arbeitet selbst» برای رانندهٔ کارگری که در همان سرویس است دیگر نمی‌آید.
+- **(۱۲.۱۲، بعد) Lager Verlauf:** ستون «Eingang/Ausgang» (EN «Goods in/out») برداشته شد؛ به‌جایش مقدار با علامت و رنگ (`data-move-qty`): «+ 20 Carton» سبز، «− 5 Flasche» قرمز، Umlagern آبی بدون علامت (مسیر A → B زیرش)، Korrektur با برچسب کوچک. پنجرهٔ حذف دو دکمهٔ «Cancel» داشت → حالا «Nein, behalten / Ja, stornieren» (EN «No, keep it / Yes, void it»)؛ EN «Void» به‌جای «Cancel» برای stornieren.
