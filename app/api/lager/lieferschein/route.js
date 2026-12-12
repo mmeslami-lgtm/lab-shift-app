@@ -71,11 +71,13 @@ export async function POST(request) {
   const org = await supabaseAdmin.from("organizations").select("name, active").eq("id", orgId).maybeSingle();
   if (!org.data || !org.data.active) return json({ error: "Kein Zugriff" }, 403);
   if (doc.data.status !== "draft") return json({ error: "Schon bestätigt" }, 400);
+  const hp = await supabaseAdmin.rpc("has_product", { p_org: orgId, p_product: "inv_docs_ai" });
+  if (hp.error || hp.data !== true) return json({ error: "Lieferschein-Scan (KI) ist in Ihrem Paket nicht enthalten" }, 403);
   const files = (doc.data.files || []).filter((p) => String(p).startsWith(`${orgId}/${id}/`)).slice(0, 12);
   if (!files.length) return json({ error: "Keine Datei" }, 400);
   const since = new Date(Date.now() - 86400000).toISOString();
   const used = await supabaseAdmin.from("inv_delivery_docs").select("id", { count: "exact", head: true }).eq("org_id", orgId).gte("ai_at", since);
-  if ((used.count || 0) >= DAILY) return json({ error: "Tageslimit für das Lesen erreicht – bitte morgen weiter oder von Hand eintragen" }, 429);
+  if ((used.count || 0) >= DAILY) return json({ error: "Tageslimit für das Lesen erreicht – bitte morgen weiter oder manuell eintragen" }, 429);
 
   // Dateien laden
   const content = []; let total = 0;
@@ -123,7 +125,7 @@ export async function POST(request) {
     if (!res.ok) throw new Error((out.error && out.error.message) || String(res.status));
   } catch (e) {
     console.error("lieferschein", String(e && e.message || e).slice(0, 300));
-    return json({ error: "Der Lieferschein konnte gerade nicht gelesen werden. Bitte später erneut oder von Hand eintragen." }, 502);
+    return json({ error: "Der Lieferschein konnte gerade nicht gelesen werden. Bitte später erneut oder manuell eintragen." }, 502);
   }
   const use = (out.content || []).find((c) => c.type === "tool_use");
   const ai = use && use.input ? use.input : { is_delivery_note: false, lines: [] };

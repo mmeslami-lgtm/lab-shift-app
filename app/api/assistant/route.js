@@ -73,8 +73,12 @@ export async function POST(request) {
   const msgs = cleanMsgs(b.messages);
   if (!msgs.length || msgs[msgs.length - 1].role !== "user") return json({ error: "Keine Frage" }, 400);
   if (!assistantConfigured()) return json({ text: lang === "en" ? "The assistant is not available yet. I can send your question to our support team." : "Der Assistent ist noch nicht verfügbar. Ich kann Ihre Frage an unseren Support senden.", support: true, offline: true });
-  const okLimit = await supabaseAdmin.rpc("assistant_count", { p_org: b.orgId, p_limit: DAILY_LIMIT });
-  if (okLimit.error || okLimit.data === false) return json({ text: lang === "en" ? "Today's limit for questions has been reached. I can send your question to our support team." : "Das Tageslimit für Fragen ist erreicht. Ich kann Ihre Frage an unseren Support senden.", support: true });
+  // Produkt „KI-Assistent“ (SQL 92); ohne Produkt bleibt nur der Support
+  const hp = await supabaseAdmin.rpc("has_product", { p_org: b.orgId, p_product: "ai_assistant" });
+  if (hp.error || hp.data !== true) return json({ text: lang === "en" ? "The assistant is not part of your plan. I can send your question to our support team." : "Der Assistent ist in Ihrem Paket nicht enthalten. Ich kann Ihre Frage an unseren Support senden.", support: true });
+  // höchstens DAILY_LIMIT Fragen pro Person und Tag (Support zählt nicht)
+  const okLimit = await supabaseAdmin.rpc("assistant_count_user", { p_user: w.user.id, p_org: b.orgId, p_limit: DAILY_LIMIT });
+  if (okLimit.error || okLimit.data < 0) return json({ text: lang === "en" ? `You have reached today's limit of ${DAILY_LIMIT} questions. Questions to our support team are still possible – shall I send it?` : `Ihr Tageslimit von ${DAILY_LIMIT} Fragen ist erreicht. Fragen an unseren Support sind weiterhin möglich – soll ich sie senden?`, support: true, limit: true });
 
   const lastQ = msgs[msgs.length - 1].content;
   const system = systemPrompt({ orgName: w.orgName, role: ROLE[w.role] || w.role, area, lang, today: new Date().toISOString().slice(0, 10), kb: searchKb(lastQ + " " + area, lang) });

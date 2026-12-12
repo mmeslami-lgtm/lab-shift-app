@@ -5,7 +5,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 // Reklamation per E-Mail an den Lieferanten (12.12.2026, Skript 87).
-// POST { type?: "complaint" | "rfq", id, subject, text } – "rfq" (Skript 88) = Preisanfrage an einen Lieferanten (id = inv_rfq_offers.id) · Authorization: Bearer <login token>. Nur Inhaber, Leitung, Büro der Firma mit Lager.
+// POST { type?: "complaint" | "rfq" | "po", id, subject, text } – "po" (Skript 91) = Bestellung an den Lieferanten (id = inv_pos.id) – "rfq" (Skript 88) = Preisanfrage an einen Lieferanten (id = inv_rfq_offers.id) · Authorization: Bearer <login token>. Nur Inhaber, Leitung, Büro der Firma mit Lager.
 // Empfänger ist immer die E-Mail-Adresse des Lieferanten aus der Datenbank (nicht aus dem Browser).
 // Antworten gehen an die Person, die gesendet hat (Reply-To); sie bekommt eine Kopie.
 const json = (body, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
@@ -23,18 +23,21 @@ export async function POST(request) {
   let body; try { body = await request.json(); } catch (e) { return json({ error: "Ungültige Anfrage" }, 400); }
   const id = String(body.id || "");
   if (!/^[0-9a-f-]{36}$/i.test(id)) return json({ error: "Ungültige Anfrage" }, 400);
-  const isRfq = body.type === "rfq";
-  const table = isRfq ? "inv_rfq_offers" : "inv_complaints";
-  const c = await supabaseAdmin.from(table).select(isRfq ? "id, org_id, supplier_id, rfq_id" : "id, org_id, supplier_id, ref_no, sent_at").eq("id", id).maybeSingle();
+  const isRfq = body.type === "rfq"; const isPo = body.type === "po";
+  const table = isRfq ? "inv_rfq_offers" : isPo ? "inv_pos" : "inv_complaints";
+  const c = await supabaseAdmin.from(table).select(isRfq ? "id, org_id, supplier_id, rfq_id" : isPo ? "id, org_id, supplier_id, po_no, status" : "id, org_id, supplier_id, ref_no, sent_at").eq("id", id).maybeSingle();
   if (!c.data) return json({ error: "Nicht gefunden" }, 404);
   const mem = await supabaseAdmin.from("memberships").select("role").eq("user_id", user.id).eq("org_id", c.data.org_id).maybeSingle();
   if (!mem.data || !MANAGERS.includes(mem.data.role)) return json({ error: "Kein Zugriff" }, 403);
+  const hp = await supabaseAdmin.rpc("has_product", { p_org: c.data.org_id, p_product: "inv_purchasing" });
+  if (hp.error || hp.data !== true) return json({ error: "Einkauf ist in Ihrem Paket nicht enthalten" }, 403);
   const org = await supabaseAdmin.from("organizations").select("name, active").eq("id", c.data.org_id).maybeSingle();
   if (!org.data || !org.data.active) return json({ error: "Kein Zugriff" }, 403);
   const sup = await supabaseAdmin.from("inv_suppliers").select("name, email").eq("id", c.data.supplier_id).maybeSingle();
   if (!sup.data || !okMail(sup.data.email)) return json({ error: "Für diesen Lieferanten ist keine gültige E-Mail-Adresse eingetragen" }, 400);
   if (isRfq) { const q = await supabaseAdmin.from("inv_rfqs").select("ref_no").eq("id", c.data.rfq_id).maybeSingle(); c.data.ref_no = q.data ? q.data.ref_no : ""; }
-  const kindWord = isRfq ? "Preisanfrage" : "Reklamation";
+  if (isPo) { if (c.data.status === "cancelled" || !c.data.supplier_id) return json({ error: "Diese Bestellung kann nicht gesendet werden" }, 400); c.data.ref_no = c.data.po_no; }
+  const kindWord = isRfq ? "Preisanfrage" : isPo ? "Bestellung" : "Reklamation";
   const subject = String(body.subject || "").replace(/[\r\n]+/g, " ").trim().slice(0, 200) || `${kindWord} ${c.data.ref_no}`;
   const text = String(body.text || "").trim().slice(0, 8000);
   if (!text) return json({ error: "Kein Text" }, 400);

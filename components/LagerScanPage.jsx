@@ -2,11 +2,11 @@
 // /lager/scan (28.11.2026): Scannen für alle Mitarbeitenden der Firma (auch ohne Zugriff auf die Lagerverwaltung).
 // Gleiche Scan-Ansicht wie im Lager, mit schmaler Kopfzeile. Eigene Handy-App „Scanner“ (app/lager/scan/layout.js).
 // Leitung mit mehreren Bereichen: Knopf „⇄ Wechseln“ (ProductGate askLeaders).
-import React, { useContext } from "react";
+import React, { useContext, useMemo, useState } from "react";
 import { OrgContext } from "../lib/orgContext";
 import { tx } from "../lib/i18n";
 import { useLang } from "../lib/useLang";
-import { useInvData, useTree, makeCtx } from "./LagerView";
+import { useInvData, useTree, makeCtx, OrdersView, DocsView, buildAlerts, isExp } from "./LagerView";
 import LagerScan from "./LagerScan";
 import { LogOut } from "lucide-react";
 
@@ -16,6 +16,10 @@ export default function LagerScanPage() {
   const { d, load, loaded, loadErr } = useInvData(org);
   const tree = useTree(d.locs);
   const ctx = makeCtx(org, d, tree, load);
+  // 12.12.2026: Leitung/Büro haben im Handy auch Bestellungen (Wareneingang) und Lieferscheine (Foto → lesen → bestätigen)
+  const [view, setView] = useState("scan");
+  const alerts = useMemo(() => (loaded ? buildAlerts(ctx).filter((a) => !isExp(a)) : []), [d, tree, loaded]); // eslint-disable-line react-hooks/exhaustive-deps
+  const tabs = [["scan", "Scannen"], ["orders", "Bestellungen"], ...(ctx.pur || ctx.docsAi ? [["docs", "Belege"]] : [])];
   return (
     <div className="dg-root min-h-screen bg-[#F4F6FA] p-3 sm:p-5">
       <div className="mx-auto max-w-3xl">
@@ -28,7 +32,14 @@ export default function LagerScanPage() {
         </div>
         {loadErr && <div role="alert" className="rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-800">{loadErr}</div>}
         {!loadErr && !loaded && <p className="text-sm text-slate-500">{tx("Lädt …")}</p>}
-        {!loadErr && loaded && <LagerScan ctx={ctx} />}
+        {!loadErr && loaded && ctx.canManage && (
+          <div className={`mb-3 grid ${tabs.length === 3 ? "grid-cols-3" : "grid-cols-2"} gap-1 rounded-xl border border-slate-200 bg-white p-1`} role="tablist" data-scan-tabs>
+            {tabs.map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={view === k} onClick={() => setView(k)}
+              className={`rounded-lg px-2 py-2 text-sm font-medium ${view === k ? "bg-teal-700 text-white" : "text-slate-700"}`}>{tx(l)}</button>)}
+          </div>)}
+        {!loadErr && loaded && (view === "scan" || !ctx.canManage) && <LagerScan ctx={ctx} />}
+        {!loadErr && loaded && ctx.canManage && view === "orders" && <OrdersView ctx={ctx} alerts={alerts} />}
+        {!loadErr && loaded && ctx.canManage && view === "docs" && (ctx.pur || ctx.docsAi) && <DocsView ctx={ctx} />}
       </div>
     </div>
   );

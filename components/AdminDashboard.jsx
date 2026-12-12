@@ -13,7 +13,10 @@ const LEGAL_HREF = Object.fromEntries(LEGAL_DOCS.filter((d) => d.href).map((d) =
 
 const INK = "#1B2433", PRIMARY = "#243B6B", PAPER = "#E9EEF8", MUTED = "#6B7588", LINE = "#D9DEE7";
 const GULF = ["AE", "SA", "OM", "BH", "QA", "KW"]; // Gulf Accounting (30.11.2026): erst Land der Firma auf einen Golfstaat stellen
-const PRODUCT_LABEL = { lab_planner: "Dienstplaner Labor", generic_planner: "Dienstplaner allgemein", employee_app: "Mitarbeiter-App", time_tracking: "Zeiterfassung", touren: "Touren", inventory: "Lagerverwaltung", gulf_accounting: "Gulf Accounting" };
+const PRODUCT_LABEL = { lab_planner: "Dienstplaner Labor", generic_planner: "Dienstplaner allgemein", employee_app: "Mitarbeiter-App", time_tracking: "Zeiterfassung", touren: "Touren", inventory: "Lagerverwaltung", inv_purchasing: "Einkauf (Lieferanten, Bestellungen)", inv_docs_ai: "Lieferschein-Scan (KI)", ai_assistant: "KI-Assistent", gulf_accounting: "Gulf Accounting" };
+// Lager-Bereiche: in der Firmenliste aufklappbar mit Häkchen (KI-Assistent bleibt ein eigener Knopf)
+const INV_GROUP = ["inventory", "inv_purchasing", "inv_docs_ai"];
+const INV_LABEL = { inventory: "Lagerverwaltung (Scanner, Bestand, Zu bestellen)", inv_purchasing: "Einkauf (Lieferanten, Bestellungen)", inv_docs_ai: "Lieferschein-Scan (KI)" };
 const ROLE_LABEL = { owner: "Inhaber", supervisor: "Leitung", planner: "Schichtplaner", employee: "Mitarbeitende", office: "Büro" };
 const card = { background: "#fff", borderRadius: 18, padding: 16, marginBottom: 12 };
 const btn = { border: 0, borderRadius: 12, background: PRIMARY, color: "#fff", fontSize: 15, fontWeight: 650, padding: "10px 14px", cursor: "pointer" };
@@ -454,12 +457,25 @@ export default function AdminDashboard({ view = "admin" }) {
             <button style={ghost} disabled={busy} onClick={() => { if (f.active && !window.confirm(`„${f.name}“ deaktivieren? Niemand aus dieser Firma kann sich dann noch anmelden. Daten bleiben erhalten.`)) return; act({ action: "set_org_active", orgId: f.id, active: !f.active }, { key: "act" + f.id, okText: f.active ? `„${f.name}“ deaktiviert.` : `„${f.name}“ aktiviert.` }); }}>{label("act" + f.id, f.active ? "Deaktivieren" : "Aktivieren")}</button>
           </div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "10px 0" }}>
-            {Object.keys(PRODUCT_LABEL).filter((k) => k !== "gulf_accounting" || GULF.includes(((f.land || {}).country || "").toUpperCase()) || f.products[k]).map((k) => ( // Gulf Accounting: nur Golfstaaten
+            {Object.keys(PRODUCT_LABEL).filter((k) => !INV_GROUP.includes(k) && (k !== "gulf_accounting" || GULF.includes(((f.land || {}).country || "").toUpperCase()) || f.products[k])).map((k) => ( // Gulf Accounting: nur Golfstaaten
               <button key={k} disabled={busy} onClick={() => act({ action: "set_product", orgId: f.id, product: k, enabled: !f.products[k] }, { key: "p" + f.id + k, okText: `${PRODUCT_LABEL[k]} für „${f.name}“ ${f.products[k] ? "ausgeschaltet" : "eingeschaltet"}.` })}
                 style={{ ...ghost, background: f.products[k] ? "#DDF2E8" : "#fff", color: f.products[k] ? "#1F6347" : MUTED, borderColor: f.products[k] ? "#B7E1CB" : LINE }}>
                 {busyKey === "p" + f.id + k ? "Moment …" : (f.products[k] ? "✓ " : "+ ") + PRODUCT_LABEL[k]}
               </button>
             ))}
+            {(() => { const n = INV_GROUP.filter((k) => f.products[k]).length; return ( // Lager-Bereiche (12.12.2026): aufklappbar mit Häkchen
+              <details style={{ position: "relative" }} data-inv-group={f.id}>
+                <summary style={{ ...ghost, listStyle: "none", display: "inline-flex", alignItems: "center", gap: 6, cursor: "pointer", background: n ? "#DDF2E8" : "#fff", color: n ? "#1F6347" : MUTED, borderColor: n ? "#B7E1CB" : LINE }}>
+                  {n ? "✓ " : "+ "}Lagerverwaltung ({n}/{INV_GROUP.length}) ▾</summary>
+                <div style={{ position: "absolute", zIndex: 5, marginTop: 4, background: "#fff", border: `1px solid ${LINE}`, borderRadius: 10, padding: "8px 12px", boxShadow: "0 8px 20px -12px rgba(0,0,0,.35)", minWidth: 300 }}>
+                  {INV_GROUP.map((k) => (
+                    <label key={k} style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 14, padding: "5px 0", cursor: busy ? "default" : "pointer" }}>
+                      <input type="checkbox" disabled={busy} checked={!!f.products[k]} onChange={() => act({ action: "set_product", orgId: f.id, product: k, enabled: !f.products[k] }, { key: "p" + f.id + k, okText: `${PRODUCT_LABEL[k]} für „${f.name}“ ${f.products[k] ? "ausgeschaltet" : "eingeschaltet"}.` })} />
+                      <span>{busyKey === "p" + f.id + k ? "Moment …" : INV_LABEL[k]}</span>
+                    </label>))}
+                  {!f.products.inventory && (f.products.inv_purchasing || f.products.inv_docs_ai) && <div style={{ fontSize: 12, color: "#B45309", marginTop: 4 }}>Ohne „Lagerverwaltung“ sind Einkauf und Lieferschein-Scan nicht erreichbar.</div>}
+                </div>
+              </details>); })()}
           </div>
           <div data-trial-actions={f.id} style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "0 0 10px" }}>
             <button style={ghost} disabled={busy} onClick={() => act({ action: "set_trial", orgId: f.id, mode: "start" }, { key: "ts" + f.id, okText: `Testphase für „${f.name}“: 14 Tage ab heute.` })}>
