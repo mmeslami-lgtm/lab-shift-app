@@ -23,10 +23,12 @@ export async function POST(request) {
   let body; try { body = await request.json(); } catch (e) { return json({ error: "Ungültige Anfrage" }, 400); }
   const id = String(body.id || "");
   if (!/^[0-9a-f-]{36}$/i.test(id)) return json({ error: "Ungültige Anfrage" }, 400);
-  const isRfq = body.type === "rfq"; const isPo = body.type === "po";
-  const table = isRfq ? "inv_rfq_offers" : isPo ? "inv_pos" : "inv_complaints";
-  const c = await supabaseAdmin.from(table).select(isRfq ? "id, org_id, supplier_id, rfq_id" : isPo ? "id, org_id, supplier_id, po_no, status" : "id, org_id, supplier_id, ref_no, sent_at").eq("id", id).maybeSingle();
+  const isRfq = body.type === "rfq"; const isPo = body.type === "po"; const isFu = body.type === "followup"; // followup (Skript 93): id = Lieferant, pos = Bestellungen
+  const table = isRfq ? "inv_rfq_offers" : isPo ? "inv_pos" : isFu ? "inv_suppliers" : "inv_complaints";
+  const c = await supabaseAdmin.from(table).select(isRfq ? "id, org_id, supplier_id, rfq_id" : isPo ? "id, org_id, supplier_id, po_no, status" : isFu ? "id, org_id" : "id, org_id, supplier_id, ref_no, sent_at").eq("id", id).maybeSingle();
   if (!c.data) return json({ error: "Nicht gefunden" }, 404);
+  if (isFu) { c.data.supplier_id = c.data.id; c.data.ref_no = ""; }
+  const poIds = isFu ? (Array.isArray(body.pos) ? body.pos.map(String).filter((x) => /^[0-9a-f-]{36}$/i.test(x)).slice(0, 100) : []) : [];
   const mem = await supabaseAdmin.from("memberships").select("role").eq("user_id", user.id).eq("org_id", c.data.org_id).maybeSingle();
   if (!mem.data || !MANAGERS.includes(mem.data.role)) return json({ error: "Kein Zugriff" }, 403);
   const hp = await supabaseAdmin.rpc("has_product", { p_org: c.data.org_id, p_product: "inv_purchasing" });
@@ -37,7 +39,7 @@ export async function POST(request) {
   if (!sup.data || !okMail(sup.data.email)) return json({ error: "Für diesen Lieferanten ist keine gültige E-Mail-Adresse eingetragen" }, 400);
   if (isRfq) { const q = await supabaseAdmin.from("inv_rfqs").select("ref_no").eq("id", c.data.rfq_id).maybeSingle(); c.data.ref_no = q.data ? q.data.ref_no : ""; }
   if (isPo) { if (c.data.status === "cancelled" || !c.data.supplier_id) return json({ error: "Diese Bestellung kann nicht gesendet werden" }, 400); c.data.ref_no = c.data.po_no; }
-  const kindWord = isRfq ? "Preisanfrage" : isPo ? "Bestellung" : "Reklamation";
+  const kindWord = isRfq ? "Preisanfrage" : isPo ? "Bestellung" : isFu ? "Nachfrage" : "Reklamation";
   const subject = String(body.subject || "").replace(/[\r\n]+/g, " ").trim().slice(0, 200) || `${kindWord} ${c.data.ref_no}`;
   const text = String(body.text || "").trim().slice(0, 8000);
   if (!text) return json({ error: "Kein Text" }, 400);
@@ -51,6 +53,11 @@ export async function POST(request) {
   }
   if (replyTo) { // Kopie an die sendende Person
     try { await sendMail({ to: replyTo, subject: `Kopie: ${subject}`, text: `Diese ${kindWord} wurde an ${sup.data.name} <${sup.data.email.trim()}> gesendet.\n\n${text}`, fromName }); } catch (e) { /* Kopie ist nicht kritisch */ }
+  }
+  if (isFu) {
+    if (poIds.length) { const ps = await supabaseAdmin.from("inv_pos").select("id, followup_count").in("id", poIds).eq("org_id", c.data.org_id).eq("supplier_id", id);
+      for (const p of ps.data || []) await supabaseAdmin.from("inv_pos").update({ followup_at: new Date().toISOString(), followup_count: (p.followup_count || 0) + 1 }).eq("id", p.id); }
+    return json({ ok: true });
   }
   await supabaseAdmin.from(table).update({ sent_at: new Date().toISOString(), sent_to: sup.data.email.trim(), mail_subject: subject, mail_text: text }).eq("id", id);
   return json({ ok: true });
