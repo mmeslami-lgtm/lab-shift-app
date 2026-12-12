@@ -851,3 +851,32 @@
   - `ReviewDocDialog`: چپ تصویر/PDF، راست سربرگ (Lieferant، LS-Nr.، Datum) و ردیف‌ها (زرد = مطمئن نیست). برای هر ردیف: اگر اسکن بدون سند همان کالا (۴۵ روز) هست → «Schon gescannt – nur zuordnen» (تیک)، وگرنه «wird jetzt eingebucht» (Lot/Verfall/Ort). انتخاب Bestellung (پیشنهاد از order_refs/Lieferant، یا «keine (z. B. Dauerauftrag)»). تأیید: attach → `inv_link_moves` (اگر سفارش) + `inv_doc_attach`؛ book → `inv_receive` (با سفارش) یا `inv_book` + attach؛ بعد status confirmed. «Entwurf löschen».
   - در Bestellungen دکمهٔ «Lieferschein scannen»؛ در «Erhalten (letzte 30 Tage)» آیکون 📄 برای ورودهایی که سند دارند.
 - **باز:** صفحهٔ Datenschutz هنوز پردازش با سرویس هوش مصنوعی (دستیار و Lieferschein) را ذکر نمی‌کند → باید اضافه شود (بعد از تأیید کاربر). دریافت ایمیلی Lieferschein (مرحلهٔ ۳) ساخته نشد.
+- **(۱۲.۱۲ شب، بعد از آپلود)** کاربر: «وارد کردن دستی کار نمی‌کند». لاگ Supabase هیچ درخواستی نشان نداد → دکمه‌ها بدون فایل کاری نمی‌کردند / `window.prompt`. اصلاح:
+  - «Ohne Scan von Hand eintragen» در `ScanDocDialog` بدون فایل هم سند می‌سازد و صفحهٔ تأیید را با یک ردیف خالی باز می‌کند (بدون تصویر، با تذکر «bitte später noch scannen»).
+  - «Lieferschein nachtragen» حالا یک پنجرهٔ کوچک داخل برنامه است (به‌جای `window.prompt`).
+- **(۱۲.۱۲ شب، بازخورد کاربر)**
+  - متن: «von Hand eintragen» → **«manuell eintragen»** (همه‌جا، و پیام‌های API).
+  - «Seite scannen» حالا **دوربین زنده را داخل برنامه** باز می‌کند (`DocCamera`، getUserMedia، دوربین پشت، دکمهٔ «Aufnehmen» برای هر صفحه، شمارندهٔ صفحه‌ها). اگر دوربین نبود یا اجازه داده نشد: پیام + «Foto oder Datei wählen» (input قبلی).
+  - **اپ موبایل (`/lager/scan`, `LagerScanPage`)**: برای owner/supervisor/office سه زبانه «Scannen · Bestellungen · Lieferscheine» (همان `OrdersView` و `DocsView` از LagerView؛ `buildAlerts`, `isExp`, `OrdersView`, `DocsView` حالا export شده‌اند). کارمندان عادی فقط Scannen می‌بینند.
+
+## ۱۲.۱۲.۲۰۲۶ (شب) – Lager: Bestellung با چند ردیف (Purchase Order) و مقایسه با Lieferschein
+- **SQL 91 (`docs/sql/91-lager-bestellung-kopf.sql`، migration `91_lager_bestellung_kopf`، اجرا شد، اول rollback تست):**
+  - جدول `inv_pos` (po_no یکتا در شرکت، supplier_id/name، ordered_on، wanted_by، note، status open/cancelled، rfq_id، sent_at/to، mail_*، by_name). RLS عضو/manager؛ trial_guard.
+  - `inv_orders.po_id` = ردیف‌های سفارش. تریگر `inv_orders_number` ردیف را از سر برگه پر می‌کند (order_no = po_no، Lieferant، تاریخ). `inv_pos_sync`: تغییر سر برگه به ردیف‌های باز می‌رسد؛ status cancelled → ردیف‌های بدون دریافت بسته (cancelled). `inv_next_po_no()` شمارهٔ آزاد B-YYYY-NNNN.
+  - همهٔ سفارش‌های قدیمی هر کدام یک برگهٔ یک‌ردیفی با همان شماره گرفتند (on conflict → همان برگه).
+  - `inv_delivery_docs.po_id`.
+- **UI (`LagerView.jsx`):** `createPO`, `loadPoLines`, `poState` (offen/teilweise/vollständig/storniert), `PoBadge`, `poMail`, `printPO` (PDF/چاپ با سربرگ، آدرس Lieferant، Art.-Nr.، قیمت فقط اگر هست، «Bitte geben Sie unsere Bestell-Nr. … an»), `PODialog` (Lieferant اجباری، Liefertermin، ردیف‌ها با کالاهای همان Lieferant اول، «Zu einer noch nicht gesendeten Bestellung hinzufügen?»، ویرایش)، `PODetail` (ردیف‌ها با Bestellt/Erhalten/Offen، Lieferscheine وصل، PDF، «An Lieferant senden» با متن قابل ویرایش، Bearbeiten، Stornieren).
+  - Bestellungen: «+ Neue Bestellung»؛ «Bestellen» در Zu bestellen → PODialog با پیشنهاد مقدار و ★Lieferant؛ «Bestellt» به شکل کارت برای هر برگه؛ Bestellliste → یک برگه برای هر Lieferant؛ «Beauftragen» در Preisanfrage → برگه.
+  - `ReviewDocDialog`: «Bestellung (Abgleich)» (پیدا شدن خودکار از Bestell-Nr. روی Lieferschein) + جدول Bestellt/Früher/Jetzt/Offen با وضعیت (vollständig/teilweise/fehlt/zu viel) و ردیف قرمز «nicht bestellt»؛ doc.po_id ذخیره می‌شود.
+  - منوی «Lieferscheine» → **«Belege»** با دو زبانه Lieferscheine / Bestellungen (پوشهٔ Lieferant › Jahr › Monat، `B-…pdf` با وضعیت).
+  - اپ موبایل: زبانهٔ سوم «Belege».
+- **API reklamation:** `type: "po"` (inv_pos، sent_at/sent_to).
+
+## ۱۲.۱۲.۲۰۲۶ (شب) – محصولات جدا: Einkauf، Lieferschein-Scan (KI)، KI-Assistent
+- خواست کاربر: Lagerverwaltung معمولی = فقط اپ اسکن انبار + «Zu bestellen»/علامت سفارش؛ Lieferanten/Bestellungen، اسکن Lieferschein و دستیار هوش مصنوعی هر کدام جدا (محصول جدا، برای همهٔ برنامه‌ها)؛ دستیار ۲۰ سؤال در روز برای هر نفر، Support آزاد؛ شرکت‌های فعلی همه‌چیز روشن.
+- **SQL 92 (`docs/sql/92-zusatzprodukte-ki.sql`، migration `92_zusatzprodukte_ki`، اجرا شد، اول rollback تست):** محصولات تازه در `org_products`: `inv_purchasing`, `inv_docs_ai`, `ai_assistant` (شرکت‌های با inventory → دو محصول Lager روشن؛ همهٔ شرکت‌ها → ai_assistant روشن). جدول `assistant_usage_user` + `assistant_count_user(p_user, p_org, p_limit)` (برمی‌گرداند باقی‌مانده یا ‎-1). تابع `has_product(org, product)`.
+- **Admin:** `PRODUCT_LABEL` + `PRODUCTS` (route): «Einkauf (Lieferanten, Bestellungen)»، «Lieferschein-Scan (KI)»، «KI-Assistent». قیمت مثل قبل در Abrechnung هر شرکت (یک مبلغ).
+- **کد:** `makeCtx` → `ctx.pur`, `ctx.docsAi`. بدون Einkauf: منوی Lieferanten/Belege نیست، در Bestellungen فقط «Zu bestellen» و «Bestellt» با `OrderDialog` قدیمی («Artikel bestellen»)، بدون Preisanfragen/Wareneingang/Reklamation/Lieferanten در کالا. بدون Lieferschein-Scan: دکمه‌های اسکن و زبانهٔ Lieferscheine در Belege نیست. اپ موبایل: زبانهٔ Belege فقط با یکی از این دو.
+  - `ProductGate`: روبات فقط با `ai_assistant`. API assistant: بدون محصول → فقط Support؛ سقف `DAILY_LIMIT` = ۲۰ پیش‌فرض **برای هر نفر** (`assistant_count_user`)، پیام «Ihr Tageslimit von 20 Fragen ist erreicht … Support weiterhin möglich». API lieferschein → `inv_docs_ai`؛ API reklamation (Reklamation/Preisanfrage/Bestellung) → `inv_purchasing`.
+- باز: محدودیت در سطح RLS دیتابیس برای جدول‌های Einkauf (فعلاً در UI و API).
+- **(بعد) Admin:** «KI-Assistent» یک دکمهٔ جدا؛ سه بخش Lager (`INV_GROUP`: inventory, inv_purchasing, inv_docs_ai) در یک دکمهٔ کشویی «Lagerverwaltung (n/3) ▾» با تیک برای هر کدام (`data-inv-group`)؛ هشدار اگر Einkauf/Scan بدون Lagerverwaltung روشن باشد.

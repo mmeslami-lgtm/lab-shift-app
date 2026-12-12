@@ -101,12 +101,12 @@ export function useTree(locs) {
 // Daten laden (auch für die Scan-Seite)
 export function useInvData(org) {
   const sb = org.supabase;
-  const [d, setD] = useState({ locs: [], items: [], codes: [], places: [], stock: [], settings: null, orders: [], units: [], itemUnits: [], suppliers: [], itemSups: [] });
+  const [d, setD] = useState({ locs: [], items: [], codes: [], places: [], stock: [], settings: null, orders: [], units: [], itemUnits: [], suppliers: [], itemSups: [], pos: [] });
   const [loaded, setLoaded] = useState(false);
   const [loadErr, setLoadErr] = useState(null);
   const load = useCallback(async () => {
     const o = org.orgId;
-    const [l, i, c, p, s, st, oo, un, iu, su, is] = await Promise.all([
+    const [l, i, c, p, s, st, oo, un, iu, su, is, po] = await Promise.all([
       sb.from("inv_locations").select("*").eq("org_id", o),
       sb.from("inv_items").select("*").eq("org_id", o).order("name"),
       sb.from("inv_codes").select("*").eq("org_id", o),
@@ -118,6 +118,7 @@ export function useInvData(org) {
       sb.from("inv_item_units").select("*").eq("org_id", o),
       sb.from("inv_suppliers").select("*").eq("org_id", o).order("name"), // Skript 87: Lieferanten (auch archivierte – für den Verlauf)
       sb.from("inv_item_suppliers").select("*").eq("org_id", o),
+      sb.from("inv_pos").select("*").eq("org_id", o).order("created_at", { ascending: false }).limit(1500), // Skript 91: Bestellungen (Kopf)
     ]);
     const err = [l, i, c, p, s, st].find((x) => x.error);
     const cacheKey = `dg-inv-cache:${o}`; // Offline (29.11.2026): letzter Stand auf dem Gerät
@@ -128,7 +129,7 @@ export function useInvData(org) {
       setLoadErr(errText(err.error)); setLoaded(true); return;
     }
     const next = { locs: l.data || [], items: i.data || [], codes: c.data || [], places: p.data || [], stock: s.data || [], settings: st.data || null, orders: (oo.error ? [] : oo.data) || [],
-      units: (un.error ? [] : un.data) || [], itemUnits: (iu.error ? [] : iu.data) || [], suppliers: (su.error ? [] : su.data) || [], itemSups: (is.error ? [] : is.data) || [] };
+      units: (un.error ? [] : un.data) || [], itemUnits: (iu.error ? [] : iu.data) || [], suppliers: (su.error ? [] : su.data) || [], itemSups: (is.error ? [] : is.data) || [], pos: (po.error ? [] : po.data) || [] };
     setD(next);
     try { window.localStorage.setItem(cacheKey, JSON.stringify(next)); } catch (e) { /* zu groß – dann eben ohne */ }
     setLoadErr(null); setLoaded(true);
@@ -153,7 +154,9 @@ export function makeCtx(org, d, tree, load) {
     for (const p of d.places.filter((x) => x.item_id === it.id && x.is_main && x.location_id !== first)) out.push({ location_id: p.location_id, min_qty: Number(p.min_qty) || 0, target_qty: Number(p.target_qty) || 0 });
     return out;
   };
-  return { org, sb: org.supabase, d, tree, load, canManage: ["owner", "supervisor", "office"].includes(org.role), isLead: ["owner", "supervisor"].includes(org.role), mainId, mainPlaces, unitMain, warnDays: (d.settings && d.settings.expiry_warn_days) || 30,
+  const prods = Array.isArray(org.products) ? org.products : [];
+  return { org, sb: org.supabase, d, tree, load, canManage: ["owner", "supervisor", "office"].includes(org.role),
+    pur: prods.includes("inv_purchasing"), docsAi: prods.includes("inv_docs_ai") /* Zusatzprodukte (SQL 92) */, isLead: ["owner", "supervisor"].includes(org.role), mainId, mainPlaces, unitMain, warnDays: (d.settings && d.settings.expiry_warn_days) || 30,
     units: (d.units || []).filter((u) => u.active), unitById: (id) => (d.units || []).find((u) => u.id === id) || null,
     unitsOf: (itemId) => (d.itemUnits || []).filter((x) => x.item_id === itemId).map((x) => (d.units || []).find((u) => u.id === x.unit_id)).filter(Boolean).sort((a, b) => a.sort - b.sort),
     inUnit: (itemId, unitId) => !unitId || (unitId === "none" ? !(d.itemUnits || []).some((x) => x.item_id === itemId) : (d.itemUnits || []).some((x) => x.item_id === itemId && x.unit_id === unitId)),
@@ -394,10 +397,10 @@ export default function LagerView() {
         </button>
         <button type="button" className="dg-item" aria-current={tab === "orders" ? "page" : undefined} onClick={() => setTab("orders")} data-nav-orders>
           <ShoppingCart size={18} strokeWidth={1.9} aria-hidden="true" /><span className="dg-item-label">{tx("Bestellungen")}</span>
-          <span className="ml-auto flex shrink-0 gap-[3px]">{[[toOrderN, "#DC2626", "#fff", "zu bestellen"], [(d.orders || []).length, "#F59E0B", "#422006", "bestellt"]].map(([n, bg, fg, t]) => n ? <span key={t} title={`${n} ${tx(t)}`} style={{ minWidth: 19, height: 19, borderRadius: 10, background: bg, color: fg, fontSize: 11, fontWeight: 700, display: "inline-grid", placeItems: "center", padding: "0 5px" }}>{n}</span> : null)}</span>
+          <span className="ml-auto flex shrink-0 gap-[3px]">{[[toOrderN, "#DC2626", "#fff", "zu bestellen"], [new Set((d.orders || []).map((o) => o.po_id || o.id)).size, "#F59E0B", "#422006", "bestellt"]].map(([n, bg, fg, t]) => n ? <span key={t} title={`${n} ${tx(t)}`} style={{ minWidth: 19, height: 19, borderRadius: 10, background: bg, color: fg, fontSize: 11, fontWeight: 700, display: "inline-grid", placeItems: "center", padding: "0 5px" }}>{n}</span> : null)}</span>
         </button>
-        {canManage && item(Truck, "Lieferanten", "suppliers")}
-        {canManage && item(FileText, "Lieferscheine", "docs")}
+        {canManage && ctx.pur && item(Truck, "Lieferanten", "suppliers")}
+        {canManage && (ctx.pur || ctx.docsAi) && item(FileText, "Belege", "docs")}
         {item(ArrowLeftRight, "Buchen", "book")}
         {item(Package, "Artikel", "items")}
         {item(MapPin, "Orte", "locs")}
@@ -410,7 +413,7 @@ export default function LagerView() {
       </div>
     </nav>
   );
-  const HEAD = { scan: ["Scannen", "Mit Handscanner oder Kamera: Ausgang, Wareneingang mit Einlagerliste, Umlagern, Info."], stock: ["Bestand", "Was liegt wo – mit Hinweisen zu Mindestmenge und Verfall."], alerts: ["Warnhinweise", "Mindestmenge und Kühlung – mit „Zu bestellen“ und „Bestellt“."], orders: ["Bestellungen", "Was bestellt werden muss, was schon bestellt ist – und jeden Artikel einzeln bestellen."], suppliers: ["Lieferanten", "Kontakt, Kundennummer, Verlauf aller Bestellungen und Lieferungen, Reklamationen."], docs: ["Lieferscheine", "Scannen, vom Programm lesen lassen, prüfen – und geordnet ablegen nach Lieferant, Jahr und Monat."], expiry: ["Verfallsdatum", "Rot = abgelaufen · Gelb = in höchstens 1 Woche · Lila = in höchstens 3 Wochen."], book: ["Buchen", "Eingang, Ausgang, Umlagern oder Korrektur."], items: ["Artikel", "Verbrauchsmaterial und Geräte – mit Zählweise, Lot und Verfall."], locs: ["Orte", "Gebäude, Räume, Schränke und Kühlschränke – jeder Ort mit QR-Etikett."], moves: ["Verlauf", "Alle Buchungen, neueste zuerst."], stats: ["Statistik", "Verbrauch für das ganze Labor, je Untereinheit und je Artikel."], settings: ["Einstellungen", "Hauptlager, Warnung vor Verfall, Bestellungen und Scanner-App."] };
+  const HEAD = { scan: ["Scannen", "Mit Handscanner oder Kamera: Ausgang, Wareneingang mit Einlagerliste, Umlagern, Info."], stock: ["Bestand", "Was liegt wo – mit Hinweisen zu Mindestmenge und Verfall."], alerts: ["Warnhinweise", "Mindestmenge und Kühlung – mit „Zu bestellen“ und „Bestellt“."], orders: ["Bestellungen", "Was bestellt werden muss, was schon bestellt ist – und jeden Artikel einzeln bestellen."], suppliers: ["Lieferanten", "Kontakt, Kundennummer, Verlauf aller Bestellungen und Lieferungen, Reklamationen."], docs: ["Belege", "Lieferscheine und Bestellungen – geordnet nach Lieferant, Jahr und Monat. Lieferscheine scannen, vom Programm lesen lassen und mit der Bestellung abgleichen."], expiry: ["Verfallsdatum", "Rot = abgelaufen · Gelb = in höchstens 1 Woche · Lila = in höchstens 3 Wochen."], book: ["Buchen", "Eingang, Ausgang, Umlagern oder Korrektur."], items: ["Artikel", "Verbrauchsmaterial und Geräte – mit Zählweise, Lot und Verfall."], locs: ["Orte", "Gebäude, Räume, Schränke und Kühlschränke – jeder Ort mit QR-Etikett."], moves: ["Verlauf", "Alle Buchungen, neueste zuerst."], stats: ["Statistik", "Verbrauch für das ganze Labor, je Untereinheit und je Artikel."], settings: ["Einstellungen", "Hauptlager, Warnung vor Verfall, Bestellungen und Scanner-App."] };
   const [h1, sub] = HEAD[tab];
   const book = (preset) => { setBookPreset({ ...preset, t: Date.now() }); setTab("book"); window.scrollTo(0, 0); };
 
@@ -432,8 +435,8 @@ export default function LagerView() {
         {!loadErr && loaded && tab === "alerts" && <AlertsView ctx={ctx} alerts={alerts} goStock={() => setTab("stock")} />}
         {!loadErr && loaded && tab === "expiry" && <ExpiryView ctx={ctx} alerts={expAlerts} onBook={book} />}
         {!loadErr && loaded && tab === "orders" && <OrdersView ctx={ctx} alerts={alerts} />}
-        {!loadErr && loaded && tab === "suppliers" && canManage && <SuppliersView ctx={ctx} />}
-        {!loadErr && loaded && tab === "docs" && canManage && <DocsView ctx={ctx} />}
+        {!loadErr && loaded && tab === "suppliers" && canManage && ctx.pur && <SuppliersView ctx={ctx} />}
+        {!loadErr && loaded && tab === "docs" && canManage && (ctx.pur || ctx.docsAi) && <DocsView ctx={ctx} />}
         {!loadErr && loaded && tab === "book" && <BookView ctx={ctx} preset={bookPreset} />}
         {!loadErr && loaded && tab === "items" && <ItemsView ctx={ctx} onBook={book} />}
         {!loadErr && loaded && tab === "locs" && <LocsView ctx={ctx} />}
@@ -452,7 +455,7 @@ export default function LagerView() {
 
 // ---------- Hinweise: Mindestmenge am Hauptlagerplatz, Verfall, Kühlung ----------
 const EXP_WEEK = 7, EXP_SOON = 21;
-const isExp = (a) => a.kind === "expired" || a.kind === "week" || a.kind === "soon";
+export const isExp = (a) => a.kind === "expired" || a.kind === "week" || a.kind === "soon";
 // Farbe des Menüpunkts „Verfall“: die dringendste Stufe
 // Farbige Zahlen auf dem Knopf (Knopf selbst bleibt in seiner normalen Farbe)
 const EXP_DOT = { expired: { bg: "#DC2626", fg: "#fff", t: "abgelaufen" }, week: { bg: "#F59E0B", fg: "#422006", t: "läuft in höchstens 1 Woche ab" }, soon: { bg: "#9333EA", fg: "#fff", t: "läuft in höchstens 3 Wochen ab" } };
@@ -481,7 +484,7 @@ function ExpDots({ alerts }) {
     </span>
   );
 }
-function buildAlerts({ d, tree, mainId }) {
+export function buildAlerts({ d, tree, mainId }) {
   const out = [];
   for (const it of d.items.filter((x) => x.active)) {
     const rows = d.stock.filter((s) => s.item_id === it.id);
@@ -721,9 +724,12 @@ function OrderListDialog({ ctx, items, unitId, onClose }) {
     if (!chosen.length) return;
     for (const x of chosen) { const n = num(x.qty); if (!(n > 0)) return setMsg({ kind: "err", text: tx("Bitte bei „{0}“ eine Menge größer als 0 eintragen.", x.it.name) }); }
     setBusy(true);
-    const r = await sb.from("inv_orders").insert(chosen.map((x) => ({ org_id: org.orgId, item_id: x.it.id, ordered_on: today(), qty: num(x.qty), supplier: x.supplier.trim() || null, supplier_id: ((ctx.activeSups().find((y) => y.name.toLowerCase() === x.supplier.trim().toLowerCase())) || {}).id || null })));
+    // je Lieferant eine Bestellung (SQL 91)
+    const groups = new Map();
+    for (const x of chosen) { const sp = ctx.activeSups().find((y) => y.name.toLowerCase() === x.supplier.trim().toLowerCase()); const key = sp ? sp.id : `n:${x.supplier.trim().toLowerCase()}`;
+      if (!groups.has(key)) groups.set(key, { supplier_id: sp ? sp.id : null, supplier_name: sp ? sp.name : x.supplier.trim() || null, lines: [] }); groups.get(key).lines.push({ item_id: x.it.id, qty: num(x.qty) }); }
+    for (const g of groups.values()) { const r = await createPO(sb, org.orgId, { supplier_id: g.supplier_id, supplier_name: g.supplier_name }, g.lines); if (r.error) { setBusy(false); return setMsg({ kind: "err", text: errText(r.error) }); } }
     setBusy(false);
-    if (r.error) return setMsg({ kind: "err", text: errText(r.error) });
     await load(); onClose();
   }
   return (
@@ -1179,6 +1185,246 @@ function SupplierPage({ ctx, id, onBack }) {
   );
 }
 
+// ---------- Bestellung als Beleg mit mehreren Positionen (12.12.2026, SQL 91) ----------
+async function createPO(sb, orgId, head, lines) {
+  const h = await sb.from("inv_pos").insert({ org_id: orgId, supplier_id: head.supplier_id || null, supplier_name: head.supplier_name || null, wanted_by: head.wanted_by || null, note: head.note || null, rfq_id: head.rfq_id || null }).select("*").single();
+  if (h.error) return { error: h.error };
+  if (lines.length) {
+    const r = await sb.from("inv_orders").insert(lines.map((l) => ({ org_id: orgId, po_id: h.data.id, item_id: l.item_id, ordered_on: today(), qty: l.qty, price: l.price == null ? null : l.price, note: l.note || null, rfq_id: head.rfq_id || null })));
+    if (r.error) return { error: r.error };
+  }
+  return { po: h.data };
+}
+// Positionen einer Bestellung (auch abgeschlossene) – aus der Datenbank
+async function loadPoLines(sb, poId) {
+  const r = await sb.from("inv_orders").select("*").eq("po_id", poId).order("created_at");
+  return r.error ? [] : r.data || [];
+}
+// Zustand: offen / teilweise / vollständig / storniert
+function poState(po, lines) {
+  if (po.status === "cancelled") return "cancelled";
+  const act = lines.filter((l) => l.closed_reason !== "cancelled");
+  if (!act.length) return "cancelled";
+  if (act.every((l) => l.closed_at)) return "done";
+  if (act.some((l) => Number(l.received_qty || 0) > 0 || l.closed_at)) return "partial";
+  return "open";
+}
+const PO_STATE = { open: ["offen", "bg-slate-100 text-slate-700"], partial: ["teilweise geliefert", "bg-amber-100 text-amber-900"], done: ["vollständig geliefert", "bg-emerald-100 text-emerald-800"], cancelled: ["storniert", "bg-rose-100 text-rose-800"] };
+function PoBadge({ state }) { const [t, c] = PO_STATE[state] || PO_STATE.open; return <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${c}`} data-po-state={state}>{tx(t)}</span>; }
+
+function poMail({ po, lines, items, sup, orgName, userName, lang, links }) {
+  const en = lang === "en"; const itemOf = (id) => items.find((x) => x.id === id);
+  const rows = lines.filter((l) => l.closed_reason !== "cancelled").map((l, i) => { const it = itemOf(l.item_id); const art = (links || []).find((x) => x.item_id === l.item_id && x.supplier_id === po.supplier_id);
+    return `${i + 1}. ${it ? it.name : "?"}${art && art.order_no ? ` (${en ? "your item no." : "Ihre Art.-Nr."} ${art.order_no})` : ""} – ${String(r2(Number(l.qty || 0))).replace(".", en ? "." : ",")} ${it ? orderUnit(it) : ""}${l.price != null ? ` – ${eur(l.price)}` : ""}`; });
+  const subject = en ? `Purchase order ${po.po_no}${sup && sup.customer_no ? ` · Customer no. ${sup.customer_no}` : ""}` : `Bestellung ${po.po_no}${sup && sup.customer_no ? ` · Kunden-Nr. ${sup.customer_no}` : ""}`;
+  const text = [
+    en ? (sup && sup.contact ? `Dear ${sup.contact},` : "Dear Sir or Madam,") : (sup && sup.contact ? `Guten Tag ${sup.contact},` : "Sehr geehrte Damen und Herren,"), "",
+    en ? `we hereby order the following items (our order no. ${po.po_no}):` : `hiermit bestellen wir folgende Artikel (unsere Bestell-Nr. ${po.po_no}):`, "",
+    ...rows, "",
+    ...(po.wanted_by ? [en ? `Requested delivery date: ${dmyIso(po.wanted_by)}` : `Gewünschter Liefertermin: ${dmyIso(po.wanted_by)}`] : []),
+    ...(po.note ? [`${en ? "Note:" : "Hinweis:"} ${po.note}`] : []),
+    en ? `Please state our order no. ${po.po_no} on the delivery note and invoice.` : `Bitte geben Sie unsere Bestell-Nr. ${po.po_no} auf Lieferschein und Rechnung an.`,
+    "", en ? "Kind regards" : "Mit freundlichen Grüßen", userName || "", orgName || "",
+  ];
+  return { subject, text: text.join("\n") };
+}
+
+async function printPO(ctx, po, lines) {
+  const { org, d } = ctx;
+  const w = window.open("", "_blank");
+  if (!w) { window.alert(tx("Das Druckfenster wurde blockiert. Bitte Pop-ups für diese Seite erlauben.")); return; }
+  const lh = await loadLetterhead(org.supabase, org.orgId);
+  const sup = ctx.supById(po.supplier_id);
+  const esc = (v) => String(v == null ? "" : v).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const act = lines.filter((l) => l.closed_reason !== "cancelled");
+  const withPrice = act.some((l) => l.price != null);
+  const total = act.reduce((a, l) => a + (l.price != null ? Number(l.price) : 0), 0);
+  const tr = act.map((l, i) => { const it = d.items.find((x) => x.id === l.item_id); const art = (d.itemSups || []).find((x) => x.item_id === l.item_id && x.supplier_id === po.supplier_id);
+    return `<tr><td>${i + 1}</td><td>${esc(it ? it.name : "?")}${it && it.code ? `<div class="c">${esc(it.code)}</div>` : ""}</td><td>${esc(art && art.order_no ? art.order_no : "")}</td><td class="n">${esc(String(r2(Number(l.qty || 0))).replace(".", ","))} ${esc(it ? orderUnit(it) : "")}</td>${withPrice ? `<td class="n r">${l.price != null ? esc(eur(l.price)) : ""}</td>` : ""}</tr>`; }).join("");
+  const supAddr = sup ? [sup.name, sup.contact ? `${tx("z. Hd.")} ${sup.contact}` : "", sup.street, sup.zip_city, sup.country].filter(Boolean) : [po.supplier_name || ""];
+  const foot = footerParts(lh, org.orgName).map(esc).join(" · ");
+  w.document.open();
+  w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(po.po_no)}</title><style>
+    @page{size:A4;margin:16mm 16mm 20mm}body{font:10.5pt Arial,sans-serif;color:#0f172a;margin:0}
+    .hd{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:10mm}.hd img{max-height:18mm;max-width:65mm}
+    .addr{font-size:10pt;line-height:1.45;min-height:28mm}.meta{font-size:9.5pt;line-height:1.6;text-align:right}
+    h1{font-size:16pt;margin:0 0 4mm}table{width:100%;border-collapse:collapse;margin-top:3mm}th{text-align:left;font-size:9pt;color:#475569;border-bottom:1px solid #94a3b8;padding:2mm}
+    td{border-bottom:1px solid #e2e8f0;padding:2.2mm 2mm;vertical-align:top}.c{font:8.5pt monospace;color:#64748b}.n{white-space:nowrap}.r{text-align:right}
+    .tot td{border:none;font-weight:bold}.note{margin-top:6mm;font-size:10pt}.ft{position:fixed;bottom:0;left:0;right:0;font-size:8pt;color:#64748b;border-top:1px solid #cbd5e1;padding-top:2mm}
+    </style></head><body>
+    <div class="hd"><div class="addr">${supAddr.map(esc).join("<br>")}</div><div>${lh && lh.logo ? `<img src="${lh.logo}" alt="">` : `<b>${esc((lh && lh.name) || org.orgName)}</b>`}
+      <div class="meta">${esc(tx("Bestell-Nr."))}: <b>${esc(po.po_no)}</b><br>${esc(tx("Datum"))}: ${esc(dmyIso(po.ordered_on))}${sup && sup.customer_no ? `<br>${esc(tx("Unsere Kunden-Nr."))}: ${esc(sup.customer_no)}` : ""}${po.wanted_by ? `<br>${esc(tx("Liefertermin"))}: ${esc(dmyIso(po.wanted_by))}` : ""}</div></div></div>
+    <h1>${esc(tx("Bestellung"))} ${esc(po.po_no)}</h1>
+    <table><thead><tr><th>#</th><th>${esc(tx("Artikel"))}</th><th>${esc(tx("Art.-Nr."))}</th><th>${esc(tx("Menge"))}</th>${withPrice ? `<th class="r">${esc(tx("Preis"))}</th>` : ""}</tr></thead><tbody>${tr}</tbody>
+    ${withPrice ? `<tfoot><tr class="tot"><td></td><td></td><td></td><td class="r">${esc(tx("Summe"))}</td><td class="n r">${esc(eur(total))}</td></tr></tfoot>` : ""}</table>
+    ${po.note ? `<div class="note">${esc(po.note)}</div>` : ""}
+    <div class="note">${esc(tx("Bitte geben Sie unsere Bestell-Nr. {0} auf Lieferschein und Rechnung an.", po.po_no))}</div>
+    <div class="ft">${foot}</div>
+    <script>window.onload=function(){setTimeout(function(){window.print()},250)}</script></body></html>`);
+  w.document.close();
+}
+
+// Neue Bestellung / Bestellung bearbeiten
+function PODialog({ ctx, po, init, onClose, onSaved }) {
+  const { org, sb, d } = ctx;
+  const [head, setHead] = useState({ supplier_id: (po && po.supplier_id) || (init && init.supplier_id) || "", wanted_by: (po && po.wanted_by) || "", note: (po && po.note) || "" });
+  const [lines, setLines] = useState(() => (init && init.lines ? init.lines : []).map((l, k) => ({ k, id: null, item_id: l.item_id, qty: l.qty != null ? String(l.qty).replace(".", ",") : "", price: "" })));
+  const [old, setOld] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  useEffect(() => { if (!po) return; loadPoLines(sb, po.id).then((ls) => { setOld(ls); setLines(ls.filter((l) => l.closed_reason !== "cancelled").map((l) => ({ k: l.id, id: l.id, item_id: l.item_id, qty: l.qty != null ? String(r2(Number(l.qty))).replace(".", ",") : "", price: l.price != null ? String(l.price).replace(".", ",") : "", got: Number(l.received_qty || 0), closed: !!l.closed_at }))); }); }, [po, sb]);
+  const supItems = head.supplier_id ? (d.itemSups || []).filter((x) => x.supplier_id === head.supplier_id).map((x) => x.item_id) : [];
+  const act = d.items.filter((x) => x.active);
+  const first = act.filter((x) => supItems.includes(x.id)), rest = act.filter((x) => !supItems.includes(x.id));
+  const itemOf = (id) => d.items.find((x) => x.id === id);
+  const setLine = (k, p) => setLines((ls) => ls.map((l) => (l.k === k ? { ...l, ...p } : l)));
+  const openPOs = !po && head.supplier_id ? (d.pos || []).filter((x) => x.supplier_id === head.supplier_id && x.status === "open" && !x.sent_at) : [];
+  const [addTo, setAddTo] = useState("");
+  async function save() {
+    setMsg(null);
+    if (!head.supplier_id) return setMsg({ kind: "err", text: tx("Bitte einen Lieferanten wählen.") });
+    const ls = lines.filter((l) => l.item_id);
+    if (!ls.length) return setMsg({ kind: "err", text: tx("Bitte mindestens einen Artikel eintragen.") });
+    for (const l of ls) { if (!(num(l.qty) > 0)) return setMsg({ kind: "err", text: tx("Bitte bei „{0}“ eine Menge größer als 0 eintragen.", (itemOf(l.item_id) || {}).name || "?") });
+      if (l.price.trim() && !(num(l.price) >= 0)) return setMsg({ kind: "err", text: tx("Bitte einen gültigen Preis eintragen.") }); }
+    const ids = ls.map((l) => l.item_id); if (new Set(ids).size !== ids.length) return setMsg({ kind: "err", text: tx("Jeder Artikel nur einmal pro Bestellung.") });
+    setBusy(true);
+    const price = (l) => (l.price.trim() ? num(l.price) : null);
+    let poRow = po;
+    if (!po && addTo) poRow = (d.pos || []).find((x) => x.id === addTo);
+    if (!poRow) {
+      const r = await createPO(sb, org.orgId, { supplier_id: head.supplier_id, wanted_by: head.wanted_by, note: head.note }, ls.map((l) => ({ item_id: l.item_id, qty: num(l.qty), price: price(l) })));
+      setBusy(false);
+      if (r.error) return setMsg({ kind: "err", text: errText(r.error) });
+      for (const l of ls) await notePrice(sb, l.item_id, head.supplier_id, price(l), num(l.qty));
+      return onSaved(r.po);
+    }
+    const u = po ? await sb.from("inv_pos").update({ supplier_id: head.supplier_id, wanted_by: head.wanted_by || null, note: head.note.trim() || null }).eq("id", poRow.id) : { error: null };
+    if (u.error) { setBusy(false); return setMsg({ kind: "err", text: errText(u.error) }); }
+    const have = po ? old : await loadPoLines(sb, poRow.id);
+    for (const l of ls) {
+      const ex = l.id ? have.find((x) => x.id === l.id) : have.find((x) => x.item_id === l.item_id && !x.closed_at);
+      const r = ex ? await sb.from("inv_orders").update({ qty: num(l.qty), price: price(l) }).eq("id", ex.id)
+        : await sb.from("inv_orders").insert({ org_id: org.orgId, po_id: poRow.id, item_id: l.item_id, ordered_on: today(), qty: num(l.qty), price: price(l) });
+      if (r.error) { setBusy(false); return setMsg({ kind: "err", text: errText(r.error) }); }
+      await notePrice(sb, l.item_id, head.supplier_id, price(l), num(l.qty));
+    }
+    if (po) for (const x of old.filter((x) => !x.closed_at && !ls.some((l) => l.id === x.id))) {
+      if (Number(x.received_qty || 0) > 0) continue; // schon teilweise geliefert: bleibt
+      await sb.from("inv_orders").update({ closed_at: new Date().toISOString(), closed_reason: "cancelled" }).eq("id", x.id);
+    }
+    setBusy(false); onSaved(poRow);
+  }
+  return (
+    <Modal title={po ? tx("Bestellung {0} bearbeiten", po.po_no) : tx("Neue Bestellung")} onClose={onClose} wide>
+      <div className="space-y-3" data-po-form>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <label className="block sm:col-span-2"><span className={lbl}>{tx("Lieferant")} *</span>
+            <select className={inp} value={head.supplier_id} onChange={(e) => { setHead({ ...head, supplier_id: e.target.value }); setAddTo(""); }} data-po-sup>
+              <option value="">{tx("– bitte wählen –")}</option>{ctx.activeSups().map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
+          <label className="block"><span className={lbl}>{tx("Gewünschter Liefertermin")}</span><input type="date" className={inp} value={head.wanted_by || ""} min={today()} onChange={(e) => setHead({ ...head, wanted_by: e.target.value })} /></label>
+          {openPOs.length > 0 && <label className="block sm:col-span-3"><span className={lbl}>{tx("Zu einer noch nicht gesendeten Bestellung hinzufügen?")}</span>
+            <select className={inp} value={addTo} onChange={(e) => setAddTo(e.target.value)} data-po-addto><option value="">{tx("Nein – neue Bestellung")}</option>{openPOs.map((x) => <option key={x.id} value={x.id}>{x.po_no} · {dmyIso(x.ordered_on)}</option>)}</select></label>}
+        </div>
+        <div className="overflow-x-auto rounded-xl border border-slate-200">
+          <table className="w-full text-sm" data-po-lines>
+            <thead className="bg-slate-50 text-left text-xs text-slate-500"><tr><th className="p-2">{tx("Artikel")}</th><th className="p-2">{tx("Menge")}</th><th className="p-2">{tx("Preis gesamt (€) – optional")}</th><th></th></tr></thead>
+            <tbody>{lines.map((l) => { const it = itemOf(l.item_id); return (
+              <tr key={l.k} className="border-t border-slate-100">
+                <td className="p-2"><select className={`${inpBase} w-full min-w-[12rem]`} value={l.item_id || ""} disabled={!!l.id} onChange={(e) => setLine(l.k, { item_id: e.target.value })} data-po-item>
+                  <option value="">{tx("– Artikel wählen –")}</option>
+                  {first.length > 0 && <optgroup label={tx("Von diesem Lieferanten")}>{first.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup>}
+                  <optgroup label={first.length ? tx("Weitere Artikel") : tx("Artikel")}>{rest.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</optgroup></select>
+                  {l.got > 0 && <div className="mt-0.5 text-xs text-amber-700">{tx("schon erhalten: {0}", String(r2(l.got)).replace(".", ","))}</div>}</td>
+                <td className="p-2"><span className="flex items-center gap-1"><input className={`${inpBase} w-20`} inputMode="decimal" value={l.qty} onChange={(e) => setLine(l.k, { qty: e.target.value })} data-po-qty /><span className="text-xs text-slate-500">{it ? orderUnit(it) : ""}</span></span></td>
+                <td className="p-2"><input className={`${inpBase} w-24`} inputMode="decimal" value={l.price} onChange={(e) => setLine(l.k, { price: e.target.value })} /></td>
+                <td className="p-2">{!(l.got > 0) && <button type="button" className="text-slate-400 hover:text-rose-600" aria-label={tx("Entfernen")} onClick={() => setLines(lines.filter((x) => x.k !== l.k))}><X size={15} /></button>}</td>
+              </tr>); })}</tbody>
+          </table>
+        </div>
+        <button type="button" className={btnLight} onClick={() => setLines([...lines, { k: Date.now(), id: null, item_id: "", qty: "", price: "" }])} data-po-add><Plus size={14} />{tx("Position")}</button>
+        <label className="block"><span className={lbl}>{tx("Hinweis an den Lieferanten – optional")}</span><input className={inp} maxLength={1000} value={head.note} onChange={(e) => setHead({ ...head, note: e.target.value })} /></label>
+        <Msg msg={msg} />
+        <div className="flex justify-end gap-2">
+          <button type="button" className={btnLight} onClick={onClose}>{tx("Abbrechen")}</button>
+          <button type="button" className={btnPrimary} disabled={busy} onClick={save} data-po-save>{busy ? tx("Speichert …") : tx("Speichern")}</button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+// Bestellung ansehen: Positionen, Lieferstand, Lieferscheine, PDF, Senden
+function PODetail({ ctx, po, onClose, onChanged, onEdit }) {
+  const { org, sb, d } = ctx;
+  const [lines, setLines] = useState(null);
+  const [docs, setDocs] = useState([]);
+  const [mail, setMail] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  const [rev, setRev] = useState(0);
+  useEffect(() => { let alive = true; loadPoLines(sb, po.id).then((ls) => { if (alive) setLines(ls); });
+    sb.from("inv_delivery_docs").select("id, ls_no, ls_date, created_at, files, status").eq("po_id", po.id).order("created_at").then((r) => { if (alive) setDocs(r.error ? [] : r.data || []); });
+    return () => { alive = false; }; }, [po.id, sb, rev]);
+  const sup = ctx.supById(po.supplier_id);
+  const userName = (org.session && org.session.user && ((org.session.user.user_metadata || {}).full_name || org.session.user.email)) || "";
+  const itemOf = (id) => d.items.find((x) => x.id === id);
+  const nf = (n) => String(r2(Number(n || 0))).replace(".", ",");
+  const state = lines ? poState(po, lines) : "open";
+  function startMail() { setMail(poMail({ po, lines: lines || [], items: d.items, sup, orgName: org.orgName, userName, lang: sup && sup.lang, links: d.itemSups })); }
+  async function send() {
+    setBusy(true); setMsg(null);
+    const u = await sb.from("inv_pos").update({ mail_subject: mail.subject, mail_text: mail.text }).eq("id", po.id);
+    const e = u.error ? errText(u.error) : await mailApi(org, { type: "po", id: po.id, subject: mail.subject, text: mail.text });
+    setBusy(false);
+    if (e) return setMsg({ kind: "err", text: e });
+    setMail(null); setMsg({ kind: "ok", text: tx("Bestellung per E-Mail gesendet.") }); onChanged();
+  }
+  async function cancel() {
+    if (!window.confirm(tx("Bestellung {0} stornieren? Schon gelieferte Positionen bleiben erhalten.", po.po_no))) return;
+    const r = await sb.from("inv_pos").update({ status: "cancelled" }).eq("id", po.id);
+    if (r.error) return setMsg({ kind: "err", text: errText(r.error) });
+    onChanged(); onClose();
+  }
+  return (
+    <Modal title={`${tx("Bestellung")} ${po.po_no}`} onClose={onClose} wide>
+      <div className="space-y-3" data-po-detail>
+        <div className="flex flex-wrap items-center gap-2 text-sm text-slate-600">
+          <PoBadge state={state} /><span>{sup ? sup.name : po.supplier_name || "–"} · {tx("bestellt am {0}", dmyIso(po.ordered_on))}{po.wanted_by ? ` · ${tx("Liefertermin")} ${dmyIso(po.wanted_by)}` : ""}</span>
+          <span className="text-xs text-slate-500">{po.sent_at ? `✉ ${tx("gesendet {0}", dmyIso(isoDay(po.sent_at)))}` : tx("noch nicht gesendet")}</span>
+        </div>
+        <div className="overflow-x-auto rounded-xl border border-slate-200">
+          <table className="w-full text-sm" data-po-detail-lines>
+            <thead className="bg-slate-50 text-left text-xs text-slate-500"><tr><th className="p-2">{tx("Artikel")}</th><th className="p-2 text-right">{tx("Bestellt")}</th><th className="p-2 text-right">{tx("Erhalten")}</th><th className="p-2 text-right">{tx("Offen")}</th><th className="p-2 text-right">{tx("Preis")}</th><th className="p-2"></th></tr></thead>
+            <tbody>{(lines || []).map((l) => { const it = itemOf(l.item_id); const got = Number(l.received_qty || 0); const rest = l.qty != null ? Math.max(0, Number(l.qty) - got) : null;
+              const st = l.closed_reason === "cancelled" && !got ? ["storniert", "text-rose-700"] : l.closed_at ? (rest > 0 ? ["abgeschlossen (Rest kommt nicht)", "text-slate-500"] : ["vollständig", "text-emerald-700"]) : got > 0 ? ["teilweise", "text-amber-700"] : ["offen", "text-slate-500"];
+              return (<tr key={l.id} className="border-t border-slate-100"><td className="p-2">{it ? it.name : "?"}</td><td className="p-2 text-right">{nf(l.qty)} {it ? orderUnit(it) : ""}</td><td className="p-2 text-right">{nf(got)}</td>
+                <td className={`p-2 text-right ${rest > 0 && !l.closed_at ? "font-semibold text-amber-700" : ""}`}>{rest == null ? "–" : nf(l.closed_at ? 0 : rest)}</td><td className="p-2 text-right">{l.price != null ? eur(l.price) : ""}</td><td className={`p-2 text-right text-xs ${st[1]}`}>{tx(st[0])}</td></tr>); })}</tbody>
+          </table>
+        </div>
+        <div className="text-sm"><span className="text-xs font-medium text-slate-500">{tx("Lieferscheine")}: </span>
+          {docs.length ? docs.map((x) => <button key={x.id} type="button" className="mr-2 underline" onClick={() => openDoc(sb, x.id)}>📄 {x.ls_no || tx("ohne Nr.")} ({dmyIso(x.ls_date || isoDay(x.created_at))})</button>) : <span className="text-slate-500">{tx("noch keine")}</span>}</div>
+        {mail && (
+          <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3" data-po-mail>
+            <div className="text-xs text-slate-500">{tx("E-Mail an {0}", sup && sup.email ? `${sup.name} <${sup.email}>` : "?")}</div>
+            <input className={inp} value={mail.subject} onChange={(e) => setMail({ ...mail, subject: e.target.value })} />
+            <textarea className={`${inp} min-h-[14rem] font-mono text-[12.5px]`} value={mail.text} onChange={(e) => setMail({ ...mail, text: e.target.value })} />
+            {!(sup && sup.email) && <p className="text-xs text-rose-700">{tx("Für diesen Lieferanten ist keine E-Mail-Adresse eingetragen (Menü „Lieferanten“).")}</p>}
+            <div className="flex justify-end gap-2"><button type="button" className={btnLight} onClick={() => setMail(null)}>{tx("Abbrechen")}</button>
+              <button type="button" className={btnPrimary} disabled={busy || !(sup && sup.email)} onClick={send} data-po-send>{busy ? tx("Sendet …") : tx("Senden")}</button></div>
+          </div>)}
+        <Msg msg={msg} />
+        <div className="flex flex-wrap justify-end gap-2">
+          {ctx.canManage && state !== "cancelled" && state !== "done" && <button type="button" className="mr-auto text-sm text-rose-700 underline" onClick={cancel}>{tx("Stornieren")}</button>}
+          <button type="button" className={btnLight} onClick={() => lines && printPO(ctx, po, lines)} data-po-pdf>{tx("PDF / Drucken")}</button>
+          {ctx.canManage && state !== "cancelled" && state !== "done" && <button type="button" className={btnLight} onClick={() => onEdit(po)}>{tx("Bearbeiten")}</button>}
+          {ctx.canManage && state !== "cancelled" && !mail && <button type="button" className={btnPrimary} disabled={!lines} onClick={startMail} data-po-mail-open>✉ {po.sent_at ? tx("Erneut senden") : tx("An Lieferant senden")}</button>}
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 // Bestellungen (12.12.2026): aufklappbare Bereiche – Zu bestellen · Preisanfragen · Bestellt · Wareneingang
 function Section({ id, title, dots, open, onToggle, children, extra }) {
   return (
@@ -1419,7 +1665,7 @@ function LinkDialog({ ctx, o, moves, onClose, onDone }) {
   );
 }
 
-function OrdersView({ ctx, alerts }) {
+export function OrdersView({ ctx, alerts }) {
   const { org, sb, d, orderOf, mainPlaces, load } = ctx;
   const [open, setOpen] = useState(() => ({ to: true }));
   const tog = (k) => setOpen((p) => ({ ...p, [k]: !p[k] }));
@@ -1433,6 +1679,8 @@ function OrdersView({ ctx, alerts }) {
   const [recv, setRecv] = useState(null);
   const [linkO, setLinkO] = useState(null);
   const [scanDoc, setScanDoc] = useState(false);
+  const [poDlg, setPoDlg] = useState(null); // { po?, init? }
+  const [poView, setPoView] = useState(null);
   const [reviewDoc, setReviewDoc] = useState(null);
   const [rek, setRek] = useState(null);
   const [msg, setMsg] = useState(null);
@@ -1464,8 +1712,9 @@ function OrdersView({ ctx, alerts }) {
   async function award(rfq, off) {
     const sp = ctx.supById(off.supplier_id);
     if (!window.confirm(tx("{0} mit {1} beauftragen? Daraus wird eine Bestellung.", rfq.ref_no, sp ? sp.name : "?"))) return;
-    const ins = await sb.from("inv_orders").insert({ org_id: org.orgId, item_id: rfq.item_id, ordered_on: today(), qty: rfq.qty, supplier_id: off.supplier_id, supplier: sp ? sp.name : null, price: off.price, rfq_id: rfq.id, note: `${tx("aus Preisanfrage")} ${rfq.ref_no}` }).select("id, order_no").single();
-    if (ins.error) return setMsg({ kind: "err", text: errText(ins.error) });
+    const cp = await createPO(sb, org.orgId, { supplier_id: off.supplier_id, rfq_id: rfq.id, note: `${tx("Ihr Angebot zu unserer Anfrage")} ${rfq.ref_no}` }, [{ item_id: rfq.item_id, qty: rfq.qty, price: off.price }]);
+    if (cp.error) return setMsg({ kind: "err", text: errText(cp.error) });
+    const ln = await loadPoLines(sb, cp.po.id); const ins = { data: { id: ln[0] && ln[0].id, order_no: cp.po.po_no } };
     await notePrice(sb, rfq.item_id, off.supplier_id, off.price, rfq.qty);
     await sb.from("inv_rfq_offers").update({ status: "won" }).eq("id", off.id);
     await sb.from("inv_rfq_offers").update({ status: "lost" }).eq("rfq_id", rfq.id).neq("id", off.id).in("status", ["asked", "offered"]);
@@ -1487,9 +1736,11 @@ function OrdersView({ ctx, alerts }) {
     setMsg({ kind: "ok", text: tx("Bestellung {0} abgeschlossen.", o.order_no || "") });
     await reload();
   }
-  async function addLs(m) {
-    const v = window.prompt(tx("Lieferschein-Nr. für die Lieferung vom {0}:", dmyIso(isoDay(m.at))));
-    if (v == null || !v.trim()) return;
+  const [lsDlg, setLsDlg] = useState(null);
+  function addLs(m) { setLsDlg({ m, v: "" }); }
+  async function saveLs() {
+    const { m, v } = lsDlg; if (!v.trim()) return;
+    setLsDlg(null);
     const r = await sb.rpc("inv_set_delivery_note", { p_move: m.id, p_delivery: v.trim() });
     if (r.error) return setMsg({ kind: "err", text: errText(r.error) });
     await reload();
@@ -1500,9 +1751,9 @@ function OrdersView({ ctx, alerts }) {
       <div className="flex flex-wrap items-center gap-2">
         <UnitFilter ctx={ctx} value={unitF} onChange={setUnitF} />
         {ctx.canManage && <div className="ml-auto flex flex-wrap gap-2">
-          <button type="button" className={btnLight} onClick={() => setScanDoc(true)} data-orders-scan-doc><Camera size={15} />{tx("Lieferschein scannen")}</button>
-          <button type="button" className={btnLight} onClick={() => setRfqNew(true)} data-rfq-new><Plus size={15} />{tx("Preisanfrage")}</button>
-          <button type="button" className={btnLight} onClick={() => setPick(true)} data-order-any><Plus size={15} />{tx("Artikel bestellen")}</button>
+          {ctx.docsAi && <button type="button" className={btnLight} onClick={() => setScanDoc(true)} data-orders-scan-doc><Camera size={15} />{tx("Lieferschein scannen")}</button>}
+          {ctx.pur && <button type="button" className={btnLight} onClick={() => setRfqNew(true)} data-rfq-new><Plus size={15} />{tx("Preisanfrage")}</button>}
+          <button type="button" className={btnLight} onClick={() => (ctx.pur ? setPoDlg({}) : setPick(true))} data-order-any><Plus size={15} />{ctx.pur ? tx("Neue Bestellung") : tx("Artikel bestellen")}</button>
           <button type="button" className={btnPrimary} disabled={!toOrder.length} onClick={() => setListDlg(true)}>🧾 {tx("Bestellliste ({0})", toOrder.length)}</button></div>}
       </div>
       <Msg msg={msg} />
@@ -1513,12 +1764,13 @@ function OrdersView({ ctx, alerts }) {
             <Dot c={DOT_C.low} />
             <span className="min-w-0 flex-1"><span className="font-medium">{it.name}</span> · {tx("{0} von mindestens {1}", fmtQty(it, atMain(it)), fmtQty(it, it.min_qty))}
               <span className="block text-xs text-slate-500">{nSup > 1 ? tx("{0} Lieferanten", nSup) : sp ? `${tx("Lieferant")}: ${sp.name}` : tx("kein Lieferant hinterlegt")}</span></span>
-            {ctx.canManage ? <button type="button" data-order-btn className="inline-flex items-center gap-1 rounded-lg border border-rose-400 bg-white px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-50" onClick={() => setDlg({ it })}>🛒 {tx("Bestellen")}</button>
+            {ctx.canManage ? <button type="button" data-order-btn className="inline-flex items-center gap-1 rounded-lg border border-rose-400 bg-white px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-50" onClick={() => { if (!ctx.pur) { setDlg({ it }); return; } const sp = ctx.prefSup(it.id); const goal = Number(it.target_qty) > 0 ? Number(it.target_qty) : Number(it.min_qty); const per = it.unit_mode === "both" ? Math.max(1, it.pack_size) : 1;
+              setPoDlg({ init: { supplier_id: sp ? sp.id : "", lines: [{ item_id: it.id, qty: Math.max(1, Math.ceil((goal - atMain(it)) / per)) }] } }); }}>🛒 {tx("Bestellen")}</button>
               : <span className={`${chip} border-rose-300 text-rose-700`}>🛒 {tx("Zu bestellen")}</span>}
           </li>); })}</ul> : <p className="px-3 py-2.5 text-sm text-emerald-800">✓ {tx("Nichts zu bestellen – alles über der Mindestmenge.")}</p>}
       </Section>
 
-      <Section id="rfq" title={tx("Preisanfragen")} dots={[[rfqs.length, "#7C3AED", "#fff"]]} open={!!open.rfq} onToggle={() => tog("rfq")}>
+      {ctx.pur && <Section id="rfq" title={tx("Preisanfragen")} dots={[[rfqs.length, "#7C3AED", "#fff"]]} open={!!open.rfq} onToggle={() => tog("rfq")}>
         {!rfqs.length && <p className="px-3 py-2.5 text-sm text-slate-500">{tx("Keine offenen Preisanfragen.")}</p>}
         {rfqs.map((q) => { const offs = offers.filter((o) => o.rfq_id === q.id); const priced = offs.filter((o) => o.status === "offered" && o.price != null);
           const cheap = priced.length > 1 ? Math.min(...priced.map((o) => Number(o.price))) : null; const fastL = priced.filter((o) => o.lead_days != null); const fast = fastL.length > 1 ? Math.min(...fastL.map((o) => o.lead_days)) : null;
@@ -1540,20 +1792,26 @@ function OrdersView({ ctx, alerts }) {
                     {o.status === "offered" && <button type="button" className="rounded-lg bg-teal-700 px-2 py-1 text-xs font-semibold text-white hover:bg-teal-800" onClick={() => award(q, o)} data-offer-award>{tx("Beauftragen")}</button>}</span>}</td>
                 </tr>); })}</tbody></table></div>
           </div>); })}
-      </Section>
+      </Section>}
 
-      <Section id="ord" title={tx("Bestellt")} dots={[[openO.length, "#F59E0B", "#422006"]]} open={!!open.ord} onToggle={() => tog("ord")}>
-        {openO.length ? <ul>{openO.map((o) => { const it = itemOf(o.item_id); if (!it) return null; const late = age(o) > (ctx.overdueDays || 7); return (
-          <li key={o.id} className={rowCls}>
-            <Dot c={DOT_C.ord} />
-            <span className="min-w-0 flex-1"><span className="font-medium">{it.name}</span>{o.qty != null ? ` · ${nf(o.qty)} ${orderUnit(it)}` : ""}
-              <span className="block text-xs text-slate-500">{o.order_no ? `${o.order_no} · ` : ""}{tx("bestellt am {0}", dmyIso(o.ordered_on))} ({tx("vor {0} Tagen", age(o))}){supName(ctx, o.supplier_id, o.supplier) ? ` · ${supName(ctx, o.supplier_id, o.supplier)}` : ""}{o.price != null ? ` · ${eur(o.price)}` : ""}</span></span>
-            {late && <span className="text-xs font-semibold text-amber-700">{tx("überfällig")}</span>}
-            {ctx.canManage && <button type="button" className="text-xs underline" onClick={() => setDlg({ it, o })}>{tx("Ändern")}</button>}
+      <Section id="ord" title={tx("Bestellt")} dots={[[new Set(openO.map((o) => o.po_id || o.id)).size, "#F59E0B", "#422006"]]} open={!!open.ord} onToggle={() => tog("ord")}>
+        {openO.length ? <ul>{[...new Map(openO.map((o) => [o.po_id || o.id, o])).values()].map((o0) => {
+          const po = (d.pos || []).find((x) => x.id === o0.po_id); const ls = openO.filter((o) => (o.po_id || o.id) === (o0.po_id || o0.id)); const late = age(o0) > (ctx.overdueDays || 7);
+          const state = ls.some((o) => Number(o.received_qty || 0) > 0) ? "partial" : "open";
+          return (
+          <li key={o0.po_id || o0.id} className="border-b border-slate-100 px-3 py-2 last:border-0" data-po-card>
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <Dot c={DOT_C.ord} /><button type="button" className="font-semibold hover:underline" onClick={() => { if (ctx.pur && po) setPoView(po); else { const it = itemOf(o0.item_id); if (it && ctx.canManage) setDlg({ it, o: o0 }); } }} data-po-open>{o0.order_no || "–"}</button>
+              <span className="text-slate-600">{supName(ctx, o0.supplier_id, o0.supplier) || tx("ohne Lieferant")}</span><PoBadge state={state} />
+              {po && po.sent_at && <span className="text-xs text-slate-500">✉ {tx("gesendet")}</span>}
+              <span className="ml-auto text-xs text-slate-500">{tx("bestellt am {0}", dmyIso(o0.ordered_on))} ({tx("vor {0} Tagen", age(o0))})</span>
+              {late && <span className="text-xs font-semibold text-amber-700">{tx("überfällig")}</span>}
+            </div>
+            <ul className="mt-1 pl-5 text-sm text-slate-700">{ls.map((o) => { const it = itemOf(o.item_id); return it ? <li key={o.id}>{it.name}{o.qty != null ? ` · ${nf(o.qty)} ${orderUnit(it)}` : ""}{Number(o.received_qty || 0) > 0 ? <span className="text-xs text-amber-700"> · {tx("erhalten {0}", nf(o.received_qty))}</span> : null}</li> : null; })}</ul>
           </li>); })}</ul> : <p className="px-3 py-2.5 text-sm text-slate-500">{tx("Keine offenen Bestellungen.")}</p>}
       </Section>
 
-      <Section id="in" title={tx("Wareneingang")} dots={[[recent.filter((m) => !m.delivery_note).length, "#64748B", "#fff"]]} open={!!open.in} onToggle={() => tog("in")} extra={openO.length ? <span className="text-xs text-slate-500">{tx("{0} Lieferungen erwartet", openO.length)}</span> : null}>
+      {ctx.pur && <Section id="in" title={tx("Wareneingang")} dots={[[recent.filter((m) => !m.delivery_note).length, "#64748B", "#fff"]]} open={!!open.in} onToggle={() => tog("in")} extra={openO.length ? <span className="text-xs text-slate-500">{tx("{0} Lieferungen erwartet", openO.length)}</span> : null}>
         {openO.length ? <div className="overflow-x-auto"><table className="w-full text-sm" data-receive-table>
           <thead className="bg-slate-50 text-left text-xs text-slate-500"><tr><th className="px-3 py-1.5">{tx("Bestell-Nr.")}</th><th className="pr-3">{tx("Lieferant")}</th><th className="pr-3">{tx("Artikel")}</th><th className="pr-3 text-right">{tx("Bestellt")}</th><th className="pr-3 text-right">{tx("Erhalten")}</th><th className="pr-3 text-right">{tx("Offen")}</th><th></th></tr></thead>
           <tbody>{openO.map((o) => { const it = itemOf(o.item_id); if (!it) return null; const rest = o.qty != null ? Math.max(0, r2(Number(o.qty) - Number(o.received_qty || 0))) : null; return (
@@ -1576,7 +1834,7 @@ function OrdersView({ ctx, alerts }) {
                   : <span className="inline-flex items-center gap-2"><span className="text-xs text-slate-500">{tx("Lieferschein fehlt")}</span>{ctx.canManage && <button type="button" className="text-xs underline" onClick={() => addLs(m)} data-add-ls>{tx("nachtragen")}</button>}</span>}</li>); })}</ul>
             <p className="mt-1 text-xs text-slate-500">{tx("Versehentlich doppelt eingebucht? Unter „Verlauf“ die Buchung stornieren.")}</p>
           </div>)}
-      </Section>
+      </Section>}
 
       {pick && (
         <Modal title={tx("Artikel bestellen")} onClose={() => setPick(false)}>
@@ -1594,6 +1852,17 @@ function OrdersView({ ctx, alerts }) {
       {listDlg && <OrderListDialog ctx={ctx} items={toOrder.map((a) => a.item)} unitId={unitF} onClose={() => setListDlg(false)} />}
       {rfqNew && <RfqDialog ctx={ctx} onClose={() => setRfqNew(false)} onSaved={(ref, sent, fails) => { setRfqNew(false); setOpen((p) => ({ ...p, rfq: true })); setMsg(fails.length ? { kind: "warn", text: tx("{0} angelegt. Nicht gesendet: {1}", ref, fails.join("; ")) } : { kind: "ok", text: sent ? tx("{0} angelegt und per E-Mail gesendet.", ref) : tx("{0} angelegt.", ref) }); setRev((x) => x + 1); }} />}
       {offDlg && <OfferDialog ctx={ctx} off={offDlg.off} rfq={offDlg.rfq} onClose={() => setOffDlg(null)} onDone={() => { setOffDlg(null); setRev((x) => x + 1); }} />}
+      {poDlg && <PODialog ctx={ctx} po={poDlg.po} init={poDlg.init} onClose={() => setPoDlg(null)} onSaved={(po) => { setPoDlg(null); setOpen((p) => ({ ...p, ord: true })); setMsg({ kind: "ok", text: tx("Bestellung {0} gespeichert.", po.po_no) }); reload().then(() => setPoView(po)); }} />}
+      {poView && <PODetail ctx={ctx} po={(d.pos || []).find((x) => x.id === poView.id) || poView} onClose={() => setPoView(null)} onChanged={() => reload()} onEdit={(po) => { setPoView(null); setPoDlg({ po }); }} />}
+      {lsDlg && (
+        <Modal title={tx("Lieferschein nachtragen")} onClose={() => setLsDlg(null)}>
+          <div className="space-y-3" data-ls-form>
+            <p className="text-sm text-slate-600">{tx("Lieferschein-Nr. für die Lieferung vom {0}:", dmyIso(isoDay(lsDlg.m.at)))}</p>
+            <input className={inp} autoFocus maxLength={120} value={lsDlg.v} onChange={(e) => setLsDlg({ ...lsDlg, v: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter") saveLs(); }} data-ls-input />
+            <div className="flex justify-end gap-2"><button type="button" className={btnLight} onClick={() => setLsDlg(null)}>{tx("Abbrechen")}</button>
+              <button type="button" className={btnPrimary} disabled={!lsDlg.v.trim()} onClick={saveLs} data-ls-save>{tx("Speichern")}</button></div>
+          </div>
+        </Modal>)}
       {scanDoc && <ScanDocDialog ctx={ctx} onClose={() => setScanDoc(false)} onRead={(doc, ai) => { setScanDoc(false); setReviewDoc({ doc, ai }); }} />}
       {reviewDoc && <ReviewDocDialog ctx={ctx} doc={reviewDoc.doc} ai={reviewDoc.ai} onClose={() => setReviewDoc(null)} onDone={() => { setReviewDoc(null); setMsg({ kind: "ok", text: tx("Lieferschein abgelegt.") }); reload(); }} />}
       {linkO && <LinkDialog ctx={ctx} o={linkO} moves={cand(linkO)} onClose={() => setLinkO(null)}
@@ -1720,6 +1989,48 @@ function CropEditor({ page, onDone, onCancel }) {
   );
 }
 
+// Kamera direkt im Programm (Handy und Computer): Live-Bild, „Aufnehmen“ – mehrere Seiten hintereinander
+function DocCamera({ onShot, onClose, onFallback }) {
+  const vid = useRef(null); const stream = useRef(null);
+  const [err, setErr] = useState(null); const [n, setN] = useState(0); const [flash, setFlash] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { setErr("nocam"); return undefined; }
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 2560 }, height: { ideal: 1920 } }, audio: false })
+      .then((s) => { if (!alive) { s.getTracks().forEach((t) => t.stop()); return; } stream.current = s; if (vid.current) { vid.current.srcObject = s; vid.current.play().catch(() => {}); } })
+      .catch((e) => setErr(e && e.name === "NotAllowedError" ? "denied" : "nocam"));
+    return () => { alive = false; if (stream.current) stream.current.getTracks().forEach((t) => t.stop()); };
+  }, []);
+  function shoot() {
+    const v = vid.current; if (!v || !v.videoWidth) return;
+    const c = document.createElement("canvas"); c.width = v.videoWidth; c.height = v.videoHeight; c.getContext("2d").drawImage(v, 0, 0);
+    c.toBlob((b) => { if (b) { onShot(b); setN((x) => x + 1); setFlash(true); setTimeout(() => setFlash(false), 180); } }, "image/jpeg", 0.9);
+  }
+  return (
+    <Modal title={tx("Lieferschein scannen")} onClose={onClose}>
+      <div className="space-y-3" data-doc-camera>
+        {err ? (
+          <div className="space-y-2 rounded-xl bg-amber-50 px-3 py-3 text-sm text-amber-900">
+            <p>{err === "denied" ? tx("Der Zugriff auf die Kamera wurde nicht erlaubt. Bitte im Browser die Kamera für diese Seite erlauben.") : tx("Keine Kamera gefunden.")}</p>
+            <button type="button" className={btnLight} onClick={onFallback}>{tx("Foto oder Datei wählen")}</button>
+          </div>
+        ) : (
+          <div className="relative overflow-hidden rounded-xl bg-black">
+            <video ref={vid} playsInline muted className="block max-h-[65vh] w-full object-contain" />
+            <div className="pointer-events-none absolute inset-[6%] rounded-lg border-2 border-dashed border-white/70" />
+            {flash && <div className="absolute inset-0 bg-white/70" />}
+          </div>)}
+        <p className="text-xs text-slate-500">{tx("Lieferschein flach hinlegen, ganz ins Bild nehmen, gutes Licht. Danach „Aufnehmen“ – für jede Seite einmal.")}</p>
+        <div className="flex items-center justify-end gap-2">
+          {n > 0 && <span className="mr-auto text-sm text-emerald-700">✓ {tx("{0} Seite(n) aufgenommen", n)}</span>}
+          <button type="button" className={btnLight} onClick={onClose}>{n ? tx("Fertig") : tx("Abbrechen")}</button>
+          {!err && <button type="button" className={btnPrimary} onClick={shoot} data-cam-shot><Camera size={16} />{tx("Aufnehmen")}</button>}
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 async function signedUrl(sb, path) {
   try { const r = await sb.storage.from(LS_BUCKET).createSignedUrl(path, 900); return r.error ? null : r.data && r.data.signedUrl; } catch (e) { return null; }
 }
@@ -1733,6 +2044,7 @@ function ScanDocDialog({ ctx, onClose, onRead }) {
   const { org, sb } = ctx;
   const [pages, setPages] = useState([]); // { kind, blob, url, name }
   const [crop, setCrop] = useState(null);
+  const [camOn, setCamOn] = useState(false);
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState(null);
   const camRef = useRef(null), fileRef = useRef(null);
@@ -1747,7 +2059,7 @@ function ScanDocDialog({ ctx, onClose, onRead }) {
   }
   async function go(read) {
     setMsg(null);
-    if (!pages.length) return setMsg({ kind: "err", text: tx("Bitte zuerst den Lieferschein scannen oder eine Datei wählen.") });
+    if (!pages.length && read) return setMsg({ kind: "err", text: tx("Bitte zuerst den Lieferschein scannen oder eine Datei wählen.") });
     setBusy(tx("Wird hochgeladen …"));
     const ins = await sb.from("inv_delivery_docs").insert({ org_id: org.orgId }).select("*").single();
     if (ins.error) { setBusy(""); return setMsg({ kind: "err", text: errText(ins.error) }); }
@@ -1758,7 +2070,7 @@ function ScanDocDialog({ ctx, onClose, onRead }) {
       if (up.error) { setBusy(""); return setMsg({ kind: "err", text: errText(up.error) }); }
       files.push(path);
     }
-    await sb.from("inv_delivery_docs").update({ files }).eq("id", doc.id);
+    if (files.length) await sb.from("inv_delivery_docs").update({ files }).eq("id", doc.id);
     doc.files = files;
     let ai = null;
     if (read) {
@@ -1766,8 +2078,8 @@ function ScanDocDialog({ ctx, onClose, onRead }) {
       try {
         const res = await fetch("/api/lager/lieferschein", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${org.session && org.session.access_token}` }, body: JSON.stringify({ id: doc.id }) });
         const j = await res.json().catch(() => ({}));
-        if (res.ok && j.ok) ai = j.ai; else setMsg({ kind: "warn", text: (j.error || tx("Lesen nicht möglich")) + " – " + tx("bitte von Hand eintragen.") });
-      } catch (e) { setMsg({ kind: "warn", text: tx("Lesen nicht möglich") + " – " + tx("bitte von Hand eintragen.") }); }
+        if (res.ok && j.ok) ai = j.ai; else setMsg({ kind: "warn", text: (j.error || tx("Lesen nicht möglich")) + " – " + tx("bitte manuell eintragen.") });
+      } catch (e) { setMsg({ kind: "warn", text: tx("Lesen nicht möglich") + " – " + tx("bitte manuell eintragen.") }); }
     }
     setBusy("");
     onRead(doc, ai);
@@ -1777,7 +2089,7 @@ function ScanDocDialog({ ctx, onClose, onRead }) {
       <div className="space-y-3" data-scan-doc>
         <p className="text-sm text-slate-600">{tx("Lieferschein fotografieren oder als PDF/Bild wählen. Mehrere Seiten möglich. Danach liest das Programm die Daten – Sie prüfen und bestätigen.")}</p>
         <div className="flex flex-wrap gap-2">
-          <button type="button" className={btnPrimary} onClick={() => camRef.current && camRef.current.click()} data-scan-cam><Camera size={16} />{tx("Seite scannen")}</button>
+          <button type="button" className={btnPrimary} onClick={() => setCamOn(true)} data-scan-cam><Camera size={16} />{tx("Seite scannen")}</button>
           <button type="button" className={btnLight} onClick={() => fileRef.current && fileRef.current.click()} data-scan-file>{tx("PDF oder Bild wählen")}</button>
           <input ref={camRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => { add(e.target.files); e.target.value = ""; }} data-scan-cam-input />
           <input ref={fileRef} type="file" accept="image/*,application/pdf" multiple className="hidden" onChange={(e) => { add(e.target.files); e.target.value = ""; }} data-scan-file-input />
@@ -1793,10 +2105,11 @@ function ScanDocDialog({ ctx, onClose, onRead }) {
         <Msg msg={msg} />
         <div className="flex flex-wrap justify-end gap-2">
           <button type="button" className={btnLight} onClick={onClose}>{tx("Abbrechen")}</button>
-          <button type="button" className={btnLight} disabled={!!busy} onClick={() => go(false)}>{tx("Nur ablegen, von Hand eintragen")}</button>
+          <button type="button" className={btnLight} disabled={!!busy} onClick={() => go(false)} data-scan-manual>{pages.length ? tx("Nur ablegen, manuell eintragen") : tx("Ohne Scan manuell eintragen")}</button>
           <button type="button" className={btnPrimary} disabled={!!busy} onClick={() => go(true)} data-scan-read>{busy || tx("Lesen lassen")}</button>
         </div>
       </div>
+      {camOn && <DocCamera onClose={() => setCamOn(false)} onShot={(b) => add([new File([b], "scan.jpg", { type: "image/jpeg" })])} onFallback={() => { setCamOn(false); if (camRef.current) camRef.current.click(); }} />}
       {crop != null && pages[crop] && <CropEditor page={pages[crop]} onCancel={() => setCrop(null)} onDone={(b) => { setPages(pages.map((p, j) => { if (j !== crop) return p; if (p.url) URL.revokeObjectURL(p.url); return { ...p, blob: b, url: URL.createObjectURL(b) }; })); setCrop(null); }} />}
     </Modal>
   );
@@ -1815,15 +2128,23 @@ function ReviewDocDialog({ ctx, doc, ai, onClose, onDone }) {
   const itemOf = (id) => d.items.find((x) => x.id === id);
   const per = (it) => (it && it.unit_mode === "both" && Number(it.pack_size) > 0 ? Number(it.pack_size) : 1);
   const toOU = (l, it) => { if (l.qty == null || !it) return l.qty == null ? "" : String(l.qty); const q = Number(l.qty); return String(r2(it.unit_mode === "both" && l.unit_kind === "content" ? q / per(it) : q)).replace(".", ","); };
-  const [rows, setRows] = useState(() => (a.lines || []).map((l, k) => ({ k, text: l.text || "", art_no: l.art_no || "", item_id: l.item_id || "", qty: toOU(l, itemOf(l.item_id)), lot: l.lot || "", exp: l.expiry || "", sure: !!l.sure, to: null, pick: null, order: undefined })));
+  const [rows, setRows] = useState(() => !(a.lines || []).length ? [{ k: 1, text: "", art_no: "", item_id: "", qty: "", lot: "", exp: "", sure: true, to: null, pick: null, order: undefined }] : (a.lines || []).map((l, k) => ({ k, text: l.text || "", art_no: l.art_no || "", item_id: l.item_id || "", qty: toOU(l, itemOf(l.item_id)), lot: l.lot || "", exp: l.expiry || "", sure: !!l.sure, to: null, pick: null, order: undefined })));
   useEffect(() => { let alive = true; Promise.all((doc.files || []).map((f) => signedUrl(sb, f))).then((u) => { if (alive) setUrls(u); }); return () => { alive = false; }; }, [doc.files, sb]);
   useEffect(() => { let alive = true; const since = new Date(Date.now() - 45 * 86400000).toISOString();
     sb.from("inv_moves").select("id, at, item_id, qty, supplier, supplier_id, order_id, doc_id, delivery_note, voided_at").eq("org_id", org.orgId).eq("kind", "in").is("voided_at", null).is("doc_id", null).gte("at", since).order("at", { ascending: false }).limit(300)
       .then((r) => { if (alive) setMoves(r.error ? [] : r.data || []); }); return () => { alive = false; }; }, [sb, org.orgId]);
   const sup = ctx.supById(head.supplier_id);
-  const refs = (a.order_refs || []).map((x) => String(x).trim().toLowerCase());
+  const normNo = (x) => String(x || "").replace(/\s+/g, "").toLowerCase();
+  const refs = (a.order_refs || []).map(normNo);
+  // Abgleich mit der Bestellung (SQL 91): Bestell-Nr. vom Lieferschein → Bestellung
+  const matchPo = (d.pos || []).find((p) => p.po_no && refs.includes(normNo(p.po_no))) || null;
+  const [poId, setPoId] = useState(doc.po_id || (matchPo ? matchPo.id : ""));
+  const [poLines, setPoLines] = useState([]);
+  useEffect(() => { let alive = true; if (!poId) { setPoLines([]); return undefined; } loadPoLines(sb, poId).then((ls) => { if (alive) setPoLines(ls); }); return () => { alive = false; }; }, [poId, sb]);
+  const poRow = (d.pos || []).find((p) => p.id === poId) || null;
+  const poChoices = (d.pos || []).filter((p) => p.status === "open" && (!head.supplier_id || p.supplier_id === head.supplier_id || p.id === poId)).slice(0, 60);
   const ordersFor = (itemId) => (d.orders || []).filter((o) => o.item_id === itemId);
-  const bestOrder = (itemId) => { const os = ordersFor(itemId); return os.find((o) => o.order_no && refs.includes(String(o.order_no).toLowerCase())) || os.find((o) => head.supplier_id && o.supplier_id === head.supplier_id) || os[0] || null; };
+  const bestOrder = (itemId) => { const os = ordersFor(itemId); return (poId && os.find((o) => o.po_id === poId)) || os.find((o) => o.order_no && refs.includes(normNo(o.order_no))) || os.find((o) => head.supplier_id && o.supplier_id === head.supplier_id) || os[0] || null; };
   const candOf = (itemId) => moves.filter((m) => m.item_id === itemId);
   const setRow = (k, p) => setRows((rs) => rs.map((r) => (r.k === k ? { ...r, ...p } : r)));
   const view = rows.map((r) => { const it = itemOf(r.item_id); const cand = it ? candOf(it.id) : [];
@@ -1860,7 +2181,7 @@ function ReviewDocDialog({ ctx, doc, ai, onClose, onDone }) {
         if (r.ord && !firstOrder) firstOrder = r.ord;
         if (ids.length) { const at = await sb.rpc("inv_doc_attach", { p_doc: doc.id, p_moves: ids }); if (at.error) throw at.error; }
       }
-      const up = await sb.from("inv_delivery_docs").update({ status: "confirmed", supplier_id: sup ? sup.id : null, supplier_name: sup ? sup.name : (a.supplier_name || null), ls_no: ls, ls_date: head.ls_date || null, order_id: firstOrder }).eq("id", doc.id);
+      const up = await sb.from("inv_delivery_docs").update({ status: "confirmed", supplier_id: sup ? sup.id : null, supplier_name: sup ? sup.name : (a.supplier_name || null), ls_no: ls, ls_date: head.ls_date || null, order_id: firstOrder, po_id: poId || null }).eq("id", doc.id);
       if (up.error) throw up.error;
     } catch (e) { setBusy(false); return setMsg({ kind: "err", text: errText(e) }); }
     setBusy(false); onDone();
@@ -1877,7 +2198,8 @@ function ReviewDocDialog({ ctx, doc, ai, onClose, onDone }) {
       <div className="grid gap-4 md:grid-cols-2" data-review-doc>
         <div>
           <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
-            {!cur ? <div className="grid h-72 place-items-center text-sm text-slate-500">{tx("Lädt …")}</div>
+            {!(doc.files || []).length ? <div className="grid h-40 place-items-center px-4 text-center text-sm text-slate-500">{tx("Kein Scan – Daten manuell eintragen. Den Lieferschein bitte später noch scannen.")}</div>
+              : !cur ? <div className="grid h-72 place-items-center text-sm text-slate-500">{tx("Lädt …")}</div>
               : curPath.endsWith(".pdf") ? <iframe title={tx("Lieferschein")} src={cur} className="h-[60vh] w-full" />
               : <a href={cur} target="_blank" rel="noopener noreferrer"><img src={cur} alt={tx("Lieferschein")} className="max-h-[60vh] w-full object-contain" /></a>}
           </div>
@@ -1894,6 +2216,27 @@ function ReviewDocDialog({ ctx, doc, ai, onClose, onDone }) {
             <label className="block sm:col-span-2"><span className={lbl}>{tx("Lieferschein-Nr.")}</span><input className={inp} maxLength={120} value={head.ls_no} onChange={(e) => setHead({ ...head, ls_no: e.target.value })} data-review-ls /></label>
             <label className="block"><span className={lbl}>{tx("Datum")}</span><input type="date" className={inp} value={head.ls_date || ""} onChange={(e) => setHead({ ...head, ls_date: e.target.value })} /></label>
           </div>
+          <label className="block"><span className={lbl}>{tx("Bestellung (Abgleich)")}</span>
+            <select className={inp} value={poId} onChange={(e) => { setPoId(e.target.value); setRows((rs) => rs.map((r) => ({ ...r, order: undefined }))); }} data-review-po>
+              <option value="">{tx("– keine Bestellung –")}</option>
+              {poChoices.map((p) => <option key={p.id} value={p.id}>{p.po_no} · {p.supplier_name || ""} · {dmyIso(p.ordered_on)}{matchPo && p.id === matchPo.id ? ` ✓ ${tx("auf dem Lieferschein")}` : ""}</option>)}</select></label>
+          {poRow && poLines.length > 0 && (() => {
+            const nowOf = (itemId) => view.filter((r) => r.it && r.it.id === itemId).reduce((acc, r) => acc + (r.mode === "attach" ? r.pick.reduce((x, id) => { const m = moves.find((y) => y.id === id); return x + (m ? Number(m.qty) / per(r.it) : 0); }, 0) : (num(r.qty) || 0)), 0);
+            const act = poLines.filter((l) => !(l.closed_reason === "cancelled" && !Number(l.received_qty || 0)));
+            const extra = view.filter((r) => r.it && !act.some((l) => l.item_id === r.it.id));
+            const nf2 = (n) => String(r2(n)).replace(".", ",");
+            return (
+              <div className="overflow-x-auto rounded-xl border border-slate-200" data-review-compare>
+                <div className="bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-600">{tx("Abgleich mit {0}", poRow.po_no)}</div>
+                <table className="w-full text-xs">
+                  <thead className="text-left text-slate-500"><tr><th className="px-2 py-1">{tx("Artikel")}</th><th className="px-2 text-right">{tx("Bestellt")}</th><th className="px-2 text-right">{tx("Früher")}</th><th className="px-2 text-right">{tx("Jetzt")}</th><th className="px-2 text-right">{tx("Offen")}</th><th className="px-2"></th></tr></thead>
+                  <tbody>{act.map((l) => { const it = itemOf(l.item_id); const before = Number(l.received_qty || 0); const now = nowOf(l.item_id); const q = Number(l.qty || 0); const open = Math.max(0, q - before - now);
+                    const st = before + now > q ? ["zu viel", "text-rose-700"] : open <= 0 ? ["vollständig", "text-emerald-700"] : before + now > 0 ? ["teilweise", "text-amber-700"] : ["fehlt", "text-slate-500"];
+                    return <tr key={l.id} className="border-t border-slate-100"><td className="px-2 py-1">{it ? it.name : "?"}</td><td className="px-2 text-right">{nf2(q)}</td><td className="px-2 text-right">{nf2(before)}</td><td className="px-2 text-right font-semibold">{nf2(now)}</td><td className="px-2 text-right">{nf2(open)}</td><td className={`px-2 text-right font-medium ${st[1]}`}>{tx(st[0])}</td></tr>; })}
+                    {extra.map((r) => <tr key={`x${r.k}`} className="border-t border-rose-100 bg-rose-50 text-rose-800"><td className="px-2 py-1">{r.it.name}</td><td className="px-2 text-right">–</td><td></td><td className="px-2 text-right font-semibold">{r.qty || ""}</td><td></td><td className="px-2 text-right font-medium">{tx("nicht bestellt")}</td></tr>)}</tbody>
+                </table>
+              </div>);
+          })()}
           <div className="space-y-2" data-review-lines>
             {view.map((r) => (
               <div key={r.k} className={`rounded-xl border p-2.5 ${!r.sure || !r.it ? "border-amber-300 bg-amber-50" : "border-slate-200 bg-white"}`} data-review-line>
@@ -1939,8 +2282,12 @@ function ReviewDocDialog({ ctx, doc, ai, onClose, onDone }) {
 }
 
 // Ordner: Lieferant › Jahr › Monat
-function DocsView({ ctx }) {
+export function DocsView({ ctx }) {
   const { org, sb } = ctx;
+  const [kind, setKind] = useState(ctx.docsAi ? "ls" : "po"); // ls = Lieferscheine · po = Bestellungen
+  const [poLinesAll, setPoLinesAll] = useState(null);
+  const [poView, setPoView] = useState(null);
+  const [poEdit, setPoEdit] = useState(null);
   const [docs, setDocs] = useState(null);
   const [miss, setMiss] = useState([]);
   const [q, setQ] = useState("");
@@ -1955,6 +2302,9 @@ function DocsView({ ctx }) {
       sb.from("inv_moves").select("id, at, item_id, qty, supplier, supplier_id, order_id, doc_id, voided_at").eq("org_id", org.orgId).eq("kind", "in").is("voided_at", null).is("doc_id", null).gte("at", since).order("at", { ascending: false }).limit(200),
     ]).then(([a, b]) => { if (!alive) return; setDocs(a.error ? [] : a.data || []); setMiss(b.error ? [] : (b.data || []).filter((m) => m.order_id || m.supplier_id || m.supplier)); });
     return () => { alive = false; }; }, [sb, org.orgId, rev]);
+  useEffect(() => { if (kind !== "po") return undefined; let alive = true;
+    sb.from("inv_orders").select("id, po_id, qty, received_qty, closed_at, closed_reason, item_id").eq("org_id", org.orgId).limit(10000).then((r) => { if (alive) setPoLinesAll(r.error ? [] : r.data || []); });
+    return () => { alive = false; }; }, [kind, sb, org.orgId, rev]);
   const ordNo = (id) => { const o = (ctx.d.orders || []).find((x) => x.id === id); return o ? o.order_no : ""; };
   const supOf = (x) => (x.supplier_id && ctx.supById(x.supplier_id) ? ctx.supById(x.supplier_id).name : x.supplier_name) || tx("Ohne Lieferant");
   const s = q.trim().toLowerCase();
@@ -1966,9 +2316,37 @@ function DocsView({ ctx }) {
   const done = (t) => { setScan(false); setReview(null); setMsg({ kind: "ok", text: t }); setRev((r) => r + 1); ctx.load(); };
   return (
     <div className="space-y-3" data-docs-view>
+      <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1" role="tablist" data-docs-kind>
+        {[["ls", "Lieferscheine"], ["po", "Bestellungen"]].filter(([k]) => (k === "po" ? ctx.pur : ctx.docsAi)).map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={kind === k} onClick={() => setKind(k)} className={`rounded-lg px-3 py-1.5 text-sm font-medium ${kind === k ? "bg-teal-700 text-white" : "text-slate-700"}`}>{tx(l)}</button>)}
+      </div>
+      {kind === "po" && (() => {
+        const linesOf = (id) => (poLinesAll || []).filter((l) => l.po_id === id);
+        const itemName = (id) => (ctx.d.items.find((x) => x.id === id) || {}).name || "";
+        const pl = (ctx.d.pos || []).filter((p) => !s || [p.po_no, p.supplier_name, ...linesOf(p.id).map((l) => itemName(l.item_id))].join(" ").toLowerCase().includes(s));
+        const g2 = new Map(); for (const p of pl) { const key = `${(ctx.supById(p.supplier_id) || {}).name || p.supplier_name || tx("Ohne Lieferant")} › ${String(p.ordered_on).slice(0, 4)} › ${String(p.ordered_on).slice(5, 7)}`; if (!g2.has(key)) g2.set(key, []); g2.get(key).push(p); }
+        return (<>
+          <input className={`${inpBase} w-64`} placeholder={tx("Suchen: Bestell-Nr., Lieferant, Artikel")} value={q} onChange={(e) => setQ(e.target.value)} />
+          {poLinesAll === null ? <p className="text-sm text-slate-500">{tx("Lädt …")}</p> : !g2.size ? <p className="rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm text-slate-500">{s ? tx("Nichts gefunden.") : tx("Noch keine Bestellungen.")}</p> : (
+            <section className="rounded-xl border border-slate-200 bg-white" data-po-folders>
+              {[...g2.entries()].map(([k, xs]) => (
+                <div key={k} className="border-b border-slate-100 last:border-0">
+                  <button type="button" className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm font-medium" aria-expanded={!!open[k] || !!s} onClick={() => setOpen({ ...open, [k]: !open[k] })}>
+                    <span className={`text-slate-500 transition-transform ${open[k] || s ? "rotate-90" : ""}`}>›</span>📁 {k}<span className="ml-auto text-xs text-slate-500">{xs.length}</span></button>
+                  {(open[k] || s) && <ul className="pb-1">{xs.map((p) => (
+                    <li key={p.id} className="flex flex-wrap items-center gap-2 py-1.5 pl-9 pr-3 text-sm">
+                      <button type="button" className="text-left underline decoration-slate-300 hover:decoration-slate-700" onClick={() => setPoView(p)} data-po-folder-open>📄 {p.po_no}.pdf</button>
+                      <PoBadge state={poState(p, linesOf(p.id))} />
+                      <span className="ml-auto text-xs text-slate-500">{dmyIso(p.ordered_on)}{p.sent_at ? ` · ✉ ${tx("gesendet")}` : ""}</span></li>))}</ul>}
+                </div>))}
+            </section>)}
+          {poView && <PODetail ctx={ctx} po={(ctx.d.pos || []).find((x) => x.id === poView.id) || poView} onClose={() => setPoView(null)} onChanged={() => { ctx.load(); setRev((r) => r + 1); }} onEdit={(po) => { setPoView(null); setPoEdit(po); }} />}
+          {poEdit && <PODialog ctx={ctx} po={poEdit} onClose={() => setPoEdit(null)} onSaved={(po) => { setPoEdit(null); ctx.load(); setRev((r) => r + 1); setPoView(po); }} />}
+        </>);
+      })()}
+      {kind === "ls" && <>
       <div className="flex flex-wrap items-center gap-2">
         <input className={`${inpBase} w-64`} placeholder={tx("Suchen: Lieferant, LS-Nr., Bestellung, Artikel")} value={q} onChange={(e) => setQ(e.target.value)} />
-        {ctx.canManage && <button type="button" className={`${btnPrimary} ml-auto`} onClick={() => setScan(true)} data-docs-scan><Camera size={16} />{tx("Lieferschein scannen")}</button>}
+        {ctx.canManage && ctx.docsAi && <button type="button" className={`${btnPrimary} ml-auto`} onClick={() => setScan(true)} data-docs-scan><Camera size={16} />{tx("Lieferschein scannen")}</button>}
       </div>
       <Msg msg={msg} />
       {miss.length > 0 && (
@@ -1992,9 +2370,10 @@ function DocsView({ ctx }) {
               {(open[k] || s) && <ul className="pb-1">{xs.map((x) => (
                 <li key={x.id} className="flex flex-wrap items-center gap-2 py-1.5 pl-9 pr-3 text-sm">
                   <button type="button" className="text-left underline decoration-slate-300 hover:decoration-slate-700" onClick={() => openDoc(sb, x.id)} data-docs-open>📄 {fileName(x)}{(x.files || []).length > 1 ? ` (${x.files.length} ${tx("Seiten")})` : ""}</button>
-                  <span className="ml-auto text-xs text-slate-500">{x.order_id && ordNo(x.order_id) ? `${ordNo(x.order_id)} · ` : ""}{x.confirmed_by_name || ""}</span></li>))}</ul>}
+                  <span className="ml-auto text-xs text-slate-500">{(() => { const p = x.po_id && (ctx.d.pos || []).find((y) => y.id === x.po_id); const n = p ? p.po_no : x.order_id && ordNo(x.order_id); return n ? `→ ${n} · ` : ""; })()}{x.confirmed_by_name || ""}</span></li>))}</ul>}
             </div>))}
         </section>)}
+      </>}
       {scan && <ScanDocDialog ctx={ctx} onClose={() => setScan(false)} onRead={(doc, ai) => { setScan(false); setRev((r) => r + 1); setReview({ doc, ai }); }} />}
       {review && <ReviewDocDialog ctx={ctx} doc={review.doc} ai={review.ai} onClose={() => { setReview(null); setRev((r) => r + 1); }} onDone={() => done(tx("Lieferschein abgelegt."))} />}
     </div>
@@ -2408,7 +2787,7 @@ export function ItemDialog({ ctx, item, onClose, preset, onSaved, onCopy }) {
               {toggle("cold", "Kühl lagern (2–8 °C)")}
             </div>
           </div>
-          {(ctx.canManage || sups.length > 0) && <ItemSuppliersEdit ctx={ctx} rows={sups} setRows={setSups} ro={ro || !ctx.canManage} />}
+          {ctx.pur && (ctx.canManage || sups.length > 0) && <ItemSuppliersEdit ctx={ctx} rows={sups} setRows={setSups} ro={ro || !ctx.canManage} />}
           <label className="block"><span className={lbl}>{tx("Notiz")}</span><textarea rows={2} className={inp} value={f.notes || ""} onChange={(e) => set("notes", e.target.value)} maxLength={1000} /></label>
           {item && <label className="flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={!!f.active} onChange={(e) => set("active", e.target.checked)} />{tx("aktiv")}</label>}
         </fieldset>
@@ -2822,7 +3201,7 @@ function MovesView({ ctx }) {
                 <span className="block text-xs text-slate-500">{m.from_location_id ? tree.path(m.from_location_id) : ""}{m.from_location_id && m.to_location_id ? " → " : ""}{m.to_location_id ? tree.path(m.to_location_id) : ""}{m.supplier ? ` · ${m.supplier}` : ""}{m.delivery_note ? ` · ${tx("LS")} ${m.delivery_note}` : ""}{m.note ? ` · ${m.note}` : ""}</span></span>
               {m.voided_at && <span className="w-full text-xs text-rose-700" data-move-voided>{tx("Storniert {0}", fmtAt(m.voided_at))}{m.void_reason ? ` – „${m.void_reason}“` : ""}</span>}
               {!m.voided_at && m.edited_at && <span className="w-full text-xs text-amber-700" data-move-edited>{tx("Korrigiert {0}", fmtAt(m.edited_at))}{m.edit_reason ? ` – „${m.edit_reason}“` : ""}</span>}
-              {ctx.canManage && !m.voided_at && m.kind === "in" && (ctx.d.suppliers || []).length > 0 && (
+              {ctx.canManage && ctx.pur && !m.voided_at && m.kind === "in" && (ctx.d.suppliers || []).length > 0 && (
                 <button type="button" className="ml-auto shrink-0 text-xs text-slate-600 underline" onClick={() => setRekM(m)} data-move-rek>{tx("Reklamation")}</button>)}
               {ctx.isLead && !m.voided_at && (
                 <span className="ml-auto flex shrink-0 gap-1">

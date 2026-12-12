@@ -19,7 +19,7 @@ const PAPER = "#E9EEF8";
 const INK = "#1B2433";
 const MUTED = "#6B7588";
 const PRIMARY = "#243B6B";
-const PRODUCT_LABEL = { lab_planner: "Dienstplaner Labor", generic_planner: "Dienstplaner allgemein", employee_app: "Mitarbeiter-App", time_tracking: "Zeiterfassung", touren: "Touren", inventory: "Lagerverwaltung", gulf_accounting: "Gulf Accounting" };
+const PRODUCT_LABEL = { lab_planner: "Dienstplaner Labor", generic_planner: "Dienstplaner allgemein", employee_app: "Mitarbeiter-App", time_tracking: "Zeiterfassung", touren: "Touren", inventory: "Lagerverwaltung", inv_purchasing: "Einkauf (Lieferanten, Bestellungen)", inv_docs_ai: "Lieferschein-Scan (KI)", ai_assistant: "KI-Assistent", gulf_accounting: "Gulf Accounting" };
 const ROLE_LABEL = { owner: "Inhaber", supervisor: "Leitung", planner: "Schichtplaner", employee: "Mitarbeitende", office: "Büro" };
 // Planer-Seiten (supervisorOnly): nur diese Rollen. „office“ (Büro, Touren D3a) gehört bewusst NICHT dazu.
 const PLANNER_ROLES = ["owner", "supervisor", "planner"];
@@ -190,7 +190,7 @@ export default function ProductGate({ product, supervisorOnly = false, roles = n
       {(supervisorOnly || roles) && state.ctx.trialUntil && <TrialBanner supabase={supabase} orgId={state.ctx.orgId} role={state.ctx.role} trialUntil={state.ctx.trialUntil} timezone={state.ctx.timezone} />}
       {children}
       {/* 11.12.2026: KI-Assistent für Inhaber, Leitung, Planer und Büro (nicht in der Mitarbeiter-App / am Scanner) */}
-      {(supervisorOnly || roles) && LEADERS.includes(state.ctx.role) && <AssistantWidget org={state.ctx} />}
+      {(supervisorOnly || roles) && LEADERS.includes(state.ctx.role) && (state.ctx.products || []).includes("ai_assistant") && <AssistantWidget org={state.ctx} />}
     </OrgContext.Provider>
   );
 }
