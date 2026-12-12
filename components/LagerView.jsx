@@ -14,7 +14,7 @@ import { qrSvg } from "../lib/qr";
 import { parseScan } from "../lib/gs1";
 import CameraScan from "./CameraScan";
 import { loadLetterhead, footerParts } from "../lib/letterhead";
-import { Package, Boxes, MapPin, ArrowLeftRight, History, Settings, LogOut, Plus, X, Printer, Snowflake, Search, AlertTriangle, ScanLine, Camera, BarChart3, PencilLine, Trash2, CalendarClock } from "lucide-react";
+import { Package, Boxes, MapPin, ArrowLeftRight, History, Settings, LogOut, Plus, X, Printer, Snowflake, Search, AlertTriangle, ScanLine, Camera, BarChart3, PencilLine, Trash2, CalendarClock, ShoppingCart, Truck } from "lucide-react";
 import LagerScan from "./LagerScan";
 
 const ROLE_LABEL = { owner: "Inhaber", supervisor: "Leitung", office: "Büro", planner: "Schichtplaner", employee: "Mitarbeitende" };
@@ -101,12 +101,12 @@ export function useTree(locs) {
 // Daten laden (auch für die Scan-Seite)
 export function useInvData(org) {
   const sb = org.supabase;
-  const [d, setD] = useState({ locs: [], items: [], codes: [], places: [], stock: [], settings: null, orders: [], units: [], itemUnits: [] });
+  const [d, setD] = useState({ locs: [], items: [], codes: [], places: [], stock: [], settings: null, orders: [], units: [], itemUnits: [], suppliers: [], itemSups: [] });
   const [loaded, setLoaded] = useState(false);
   const [loadErr, setLoadErr] = useState(null);
   const load = useCallback(async () => {
     const o = org.orgId;
-    const [l, i, c, p, s, st, oo, un, iu] = await Promise.all([
+    const [l, i, c, p, s, st, oo, un, iu, su, is] = await Promise.all([
       sb.from("inv_locations").select("*").eq("org_id", o),
       sb.from("inv_items").select("*").eq("org_id", o).order("name"),
       sb.from("inv_codes").select("*").eq("org_id", o),
@@ -116,6 +116,8 @@ export function useInvData(org) {
       sb.from("inv_orders").select("*").eq("org_id", o).is("closed_at", null), // Skript 69; fehlt die Tabelle: keine Bestellungen
       sb.from("inv_units").select("*").eq("org_id", o).order("sort"), // Skript 70: Untereinheiten
       sb.from("inv_item_units").select("*").eq("org_id", o),
+      sb.from("inv_suppliers").select("*").eq("org_id", o).order("name"), // Skript 87: Lieferanten (auch archivierte – für den Verlauf)
+      sb.from("inv_item_suppliers").select("*").eq("org_id", o),
     ]);
     const err = [l, i, c, p, s, st].find((x) => x.error);
     const cacheKey = `dg-inv-cache:${o}`; // Offline (29.11.2026): letzter Stand auf dem Gerät
@@ -126,7 +128,7 @@ export function useInvData(org) {
       setLoadErr(errText(err.error)); setLoaded(true); return;
     }
     const next = { locs: l.data || [], items: i.data || [], codes: c.data || [], places: p.data || [], stock: s.data || [], settings: st.data || null, orders: (oo.error ? [] : oo.data) || [],
-      units: (un.error ? [] : un.data) || [], itemUnits: (iu.error ? [] : iu.data) || [] };
+      units: (un.error ? [] : un.data) || [], itemUnits: (iu.error ? [] : iu.data) || [], suppliers: (su.error ? [] : su.data) || [], itemSups: (is.error ? [] : is.data) || [] };
     setD(next);
     try { window.localStorage.setItem(cacheKey, JSON.stringify(next)); } catch (e) { /* zu groß – dann eben ohne */ }
     setLoadErr(null); setLoaded(true);
@@ -155,7 +157,11 @@ export function makeCtx(org, d, tree, load) {
     units: (d.units || []).filter((u) => u.active), unitById: (id) => (d.units || []).find((u) => u.id === id) || null,
     unitsOf: (itemId) => (d.itemUnits || []).filter((x) => x.item_id === itemId).map((x) => (d.units || []).find((u) => u.id === x.unit_id)).filter(Boolean).sort((a, b) => a.sort - b.sort),
     inUnit: (itemId, unitId) => !unitId || (unitId === "none" ? !(d.itemUnits || []).some((x) => x.item_id === itemId) : (d.itemUnits || []).some((x) => x.item_id === itemId && x.unit_id === unitId)),
-    orderOf: (itemId) => (d.orders || []).find((o) => o.item_id === itemId) || null, overdueDays: (d.settings && d.settings.order_overdue_days) || 7 };
+    orderOf: (itemId) => (d.orders || []).find((o) => o.item_id === itemId) || null,
+    supById: (id) => (d.suppliers || []).find((x) => x.id === id) || null,
+    activeSups: () => (d.suppliers || []).filter((x) => !x.archived_at),
+    supsOf: (itemId) => (d.itemSups || []).filter((x) => x.item_id === itemId).sort((a, b) => (b.preferred ? 1 : 0) - (a.preferred ? 1 : 0)),
+    prefSup: (itemId) => { const l = (d.itemSups || []).filter((x) => x.item_id === itemId); const p = l.find((x) => x.preferred) || l[0]; return p ? (d.suppliers || []).find((x) => x.id === p.supplier_id && !x.archived_at) || null : null; }, overdueDays: (d.settings && d.settings.order_overdue_days) || 7 };
 }
 
 export function Modal({ title, onClose, children, wide }) {
@@ -363,6 +369,7 @@ export default function LagerView() {
   const alerts = allAlerts.filter((a) => !isExp(a)); // Hinweise: Mindestmenge, Kühlung
   const expAlerts = allAlerts.filter(isExp).sort((a, b) => a.days - b.days); // Verfall: eigener Menüpunkt
   const expLevel = expAlerts.length ? expAlerts[0].kind : null;
+  const toOrderN = new Set(alerts.filter((a) => a.kind === "low" && a.main && !ctx.orderOf(a.item.id)).map((a) => a.item.id)).size;
 
   const item = (Icon, label, key, badge) => (
     <button type="button" className={`dg-item${badge && tab !== key ? " dg-item-alert" : ""}`} aria-current={tab === key ? "page" : undefined} onClick={() => setTab(key)} title={badge ? tx("{0} Hinweise", badge) : undefined}>
@@ -385,6 +392,11 @@ export default function LagerView() {
         <button type="button" className="dg-item" aria-current={tab === "alerts" ? "page" : undefined} onClick={() => setTab("alerts")} data-nav-alerts>
           <AlertTriangle size={18} strokeWidth={1.9} aria-hidden="true" /><span className="dg-item-label">{tx("Warnhinweise")}</span><WarnDots alerts={alerts} orderOf={ctx.orderOf} />
         </button>
+        <button type="button" className="dg-item" aria-current={tab === "orders" ? "page" : undefined} onClick={() => setTab("orders")} data-nav-orders>
+          <ShoppingCart size={18} strokeWidth={1.9} aria-hidden="true" /><span className="dg-item-label">{tx("Bestellungen")}</span>
+          <span className="ml-auto flex shrink-0 gap-[3px]">{[[toOrderN, "#DC2626", "#fff", "zu bestellen"], [(d.orders || []).length, "#F59E0B", "#422006", "bestellt"]].map(([n, bg, fg, t]) => n ? <span key={t} title={`${n} ${tx(t)}`} style={{ minWidth: 19, height: 19, borderRadius: 10, background: bg, color: fg, fontSize: 11, fontWeight: 700, display: "inline-grid", placeItems: "center", padding: "0 5px" }}>{n}</span> : null)}</span>
+        </button>
+        {canManage && item(Truck, "Lieferanten", "suppliers")}
         {item(ArrowLeftRight, "Buchen", "book")}
         {item(Package, "Artikel", "items")}
         {item(MapPin, "Orte", "locs")}
@@ -397,7 +409,7 @@ export default function LagerView() {
       </div>
     </nav>
   );
-  const HEAD = { scan: ["Scannen", "Mit Handscanner oder Kamera: Ausgang, Wareneingang mit Einlagerliste, Umlagern, Info."], stock: ["Bestand", "Was liegt wo – mit Hinweisen zu Mindestmenge und Verfall."], alerts: ["Warnhinweise", "Mindestmenge und Kühlung – mit „Zu bestellen“ und „Bestellt“."], expiry: ["Verfallsdatum", "Rot = abgelaufen · Gelb = in höchstens 1 Woche · Lila = in höchstens 3 Wochen."], book: ["Buchen", "Eingang, Ausgang, Umlagern oder Korrektur."], items: ["Artikel", "Verbrauchsmaterial und Geräte – mit Zählweise, Lot und Verfall."], locs: ["Orte", "Gebäude, Räume, Schränke und Kühlschränke – jeder Ort mit QR-Etikett."], moves: ["Verlauf", "Alle Buchungen, neueste zuerst."], stats: ["Statistik", "Verbrauch für das ganze Labor, je Untereinheit und je Artikel."], settings: ["Einstellungen", "Hauptlager, Warnung vor Verfall, Bestellungen und Scanner-App."] };
+  const HEAD = { scan: ["Scannen", "Mit Handscanner oder Kamera: Ausgang, Wareneingang mit Einlagerliste, Umlagern, Info."], stock: ["Bestand", "Was liegt wo – mit Hinweisen zu Mindestmenge und Verfall."], alerts: ["Warnhinweise", "Mindestmenge und Kühlung – mit „Zu bestellen“ und „Bestellt“."], orders: ["Bestellungen", "Was bestellt werden muss, was schon bestellt ist – und jeden Artikel einzeln bestellen."], suppliers: ["Lieferanten", "Kontakt, Kundennummer, Verlauf aller Bestellungen und Lieferungen, Reklamationen."], expiry: ["Verfallsdatum", "Rot = abgelaufen · Gelb = in höchstens 1 Woche · Lila = in höchstens 3 Wochen."], book: ["Buchen", "Eingang, Ausgang, Umlagern oder Korrektur."], items: ["Artikel", "Verbrauchsmaterial und Geräte – mit Zählweise, Lot und Verfall."], locs: ["Orte", "Gebäude, Räume, Schränke und Kühlschränke – jeder Ort mit QR-Etikett."], moves: ["Verlauf", "Alle Buchungen, neueste zuerst."], stats: ["Statistik", "Verbrauch für das ganze Labor, je Untereinheit und je Artikel."], settings: ["Einstellungen", "Hauptlager, Warnung vor Verfall, Bestellungen und Scanner-App."] };
   const [h1, sub] = HEAD[tab];
   const book = (preset) => { setBookPreset({ ...preset, t: Date.now() }); setTab("book"); window.scrollTo(0, 0); };
 
@@ -418,6 +430,8 @@ export default function LagerView() {
         {!loadErr && loaded && tab === "stock" && <StockView ctx={ctx} alerts={alerts} expAlerts={expAlerts} goExpiry={() => { setTab("expiry"); window.scrollTo(0, 0); }} onBook={book} goItems={() => setTab("items")} goLocs={() => setTab("locs")} goAlerts={() => { setTab("alerts"); window.scrollTo(0, 0); }} goStats={() => { setTab("stats"); window.scrollTo(0, 0); }} />}
         {!loadErr && loaded && tab === "alerts" && <AlertsView ctx={ctx} alerts={alerts} goStock={() => setTab("stock")} />}
         {!loadErr && loaded && tab === "expiry" && <ExpiryView ctx={ctx} alerts={expAlerts} onBook={book} />}
+        {!loadErr && loaded && tab === "orders" && <OrdersView ctx={ctx} alerts={alerts} />}
+        {!loadErr && loaded && tab === "suppliers" && canManage && <SuppliersView ctx={ctx} />}
         {!loadErr && loaded && tab === "book" && <BookView ctx={ctx} preset={bookPreset} />}
         {!loadErr && loaded && tab === "items" && <ItemsView ctx={ctx} onBook={book} />}
         {!loadErr && loaded && tab === "locs" && <LocsView ctx={ctx} />}
@@ -449,16 +463,19 @@ function WarnDots({ alerts, orderOf }) {
   };
   const C = { low: ["#DC2626", "#fff", "Mindestmenge unterschritten"], ord: ["#F59E0B", "#422006", "bestellt"], cold: ["#0284C7", "#fff", "Kühlung prüfen"] };
   return (
-    <span className="ml-auto flex shrink-0 gap-1" data-warn-dots>
-      {Object.keys(C).map((k) => n[k] ? <span key={k} data-warn-dot={k} title={`${n[k]} ${tx(C[k][2])}`} style={{ minWidth: 22, height: 22, borderRadius: 11, background: C[k][0], color: C[k][1], fontSize: 12, fontWeight: 700, display: "inline-grid", placeItems: "center", padding: "0 6px" }}>{n[k]}</span> : null)}
+    <span className="ml-auto flex shrink-0 gap-[3px]" data-warn-dots>
+      {Object.keys(C).map((k) => n[k] ? <span key={k} data-warn-dot={k} title={`${n[k]} ${tx(C[k][2])}`} style={{ minWidth: 19, height: 19, borderRadius: 10, background: C[k][0], color: C[k][1], fontSize: 11, fontWeight: 700, display: "inline-grid", placeItems: "center", padding: "0 5px" }}>{n[k]}</span> : null)}
     </span>
   );
 }
+// 12.12.2026: Listen weiß, Farbe nur als kleiner Punkt am Zeilenanfang
+const Dot = ({ c }) => <span aria-hidden="true" className="mt-1.5 inline-block h-2.5 w-2.5 shrink-0 self-start rounded-full" style={{ background: c }} />;
+const DOT_C = { expired: "#DC2626", week: "#F59E0B", soon: "#9333EA", low: "#DC2626", ord: "#F59E0B", cold: "#0284C7" };
 function ExpDots({ alerts }) {
   return (
-    <span className="ml-auto flex shrink-0 gap-1" data-exp-dots>
+    <span className="ml-auto flex shrink-0 gap-[3px]" data-exp-dots>
       {["expired", "week", "soon"].map((k) => { const n = alerts.filter((a) => a.kind === k).length; if (!n) return null; const c = EXP_DOT[k];
-        return <span key={k} data-exp-dot={k} title={`${n} ${tx(c.t)}`} style={{ minWidth: 22, height: 22, borderRadius: 11, background: c.bg, color: c.fg, fontSize: 12, fontWeight: 700, display: "inline-grid", placeItems: "center", padding: "0 6px" }}>{n}</span>; })}
+        return <span key={k} data-exp-dot={k} title={`${n} ${tx(c.t)}`} style={{ minWidth: 19, height: 19, borderRadius: 10, background: c.bg, color: c.fg, fontSize: 11, fontWeight: 700, display: "inline-grid", placeItems: "center", padding: "0 5px" }}>{n}</span>; })}
     </span>
   );
 }
@@ -578,28 +595,31 @@ function StockView({ ctx, alerts, expAlerts = [], goExpiry, onBook, goItems, goL
 function ExpiryView({ ctx, alerts: all, onBook }) {
   const [unitF, setUnitF] = useState("");
   const alerts = all.filter((a) => ctx.inUnit(a.item.id, unitF));
-  const GROUPS = [["expired", tx("Abgelaufen"), "border-rose-200 bg-rose-50 text-rose-900"], ["week", tx("Läuft in höchstens 1 Woche ab"), "border-amber-200 bg-amber-50 text-amber-900"], ["soon", tx("Läuft in höchstens 3 Wochen ab"), "border-purple-200 bg-purple-50 text-purple-900"]];
+  const GROUPS = [["expired", tx("Abgelaufen")], ["week", tx("Läuft in höchstens 1 Woche ab")], ["soon", tx("Läuft in höchstens 3 Wochen ab")]];
   return (
     <div className="space-y-4" data-expiry-view>
       <div className="flex flex-wrap items-center gap-2"><UnitFilter ctx={ctx} value={unitF} onChange={setUnitF} /></div>
       {!alerts.length && <div className={`${card} text-sm text-emerald-800`}>✓ {tx("Nichts läuft in den nächsten 3 Wochen ab.")}</div>}
-      {GROUPS.map(([k, title, cls]) => {
+      {alerts.length > 0 && <div className="overflow-hidden rounded-xl border border-slate-200 bg-white text-slate-800">
+      {GROUPS.map(([k, title]) => {
         const list = alerts.filter((a) => a.kind === k);
         if (!list.length) return null;
         return (
           <section key={k} data-expiry-group={k}>
-            <h2 className="mb-1.5 text-sm font-semibold text-slate-700">{title} ({list.length})</h2>
-            <ul className="space-y-1.5">
+            <h2 className="border-b border-slate-100 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-500">{title} ({list.length})</h2>
+            <ul>
               {list.map((a, i) => (
-                <li key={i} className={`flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border px-3 py-2 text-sm ${cls}`}>
-                  <span className="w-28 shrink-0 font-semibold">{dmyIso(a.expiry)}<span className="block text-xs font-normal">{a.days < 0 ? tx("seit {0} Tagen", -a.days) : a.days === 0 ? tx("heute") : tx("noch {0} Tage", a.days)}</span></span>
-                  <span className="min-w-0 flex-1"><b>{a.item.name}</b>{ctx.unitsOf(a.item.id).map((u) => <span key={u.id} className="ml-1.5"><UnitChip u={u} /></span>)} · {fmtQty(a.item, a.qty)}{a.lot ? ` · Lot ${a.lot}` : ""}
-                    <span className="block text-xs opacity-80">{a.where}</span></span>
+                <li key={i} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-slate-100 px-3 py-2 text-sm last:border-0">
+                  <Dot c={DOT_C[k]} />
+                  <span className="w-28 shrink-0">{dmyIso(a.expiry)}<span className="block text-xs font-normal">{a.days < 0 ? tx("seit {0} Tagen", -a.days) : a.days === 0 ? tx("heute") : tx("noch {0} Tage", a.days)}</span></span>
+                  <span className="min-w-0 flex-1"><span className="font-medium">{a.item.name}</span>{ctx.unitsOf(a.item.id).map((u) => <span key={u.id} className="ml-1.5"><UnitChip u={u} /></span>)} · {fmtQty(a.item, a.qty)}{a.lot ? ` · Lot ${a.lot}` : ""}
+                    <span className="block text-xs text-slate-500">{a.where}</span></span>
                   {k === "expired" && <button type="button" className="rounded-lg border border-rose-400 bg-white px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-50" onClick={() => { const st = ctx.d.stock.find((x) => x.item_id === a.item.id && x.lot === a.lot && x.expiry === a.expiry); onBook({ kind: "out", itemId: a.item.id, stockId: st ? st.id : undefined }); }}>{tx("Ausbuchen")}</button>}
                 </li>))}
             </ul>
           </section>);
       })}
+      </div>}
     </div>
   );
 }
@@ -611,7 +631,6 @@ function AlertsView({ ctx, alerts: allAlerts, goStock }) {
   const [unitF, setUnitF] = useState("");
   const [listDlg, setListDlg] = useState(false);
   const alerts = allAlerts.filter((a) => ctx.inUnit(a.item.id, unitF));
-  const tone = { cold: "border-sky-200 bg-sky-50 text-sky-800", low: "border-rose-200 bg-rose-50 text-rose-800" };
   const isOrd = (a) => a.kind === "low" && a.main && orderOf(a.item.id);
   const isTo = (a) => a.kind === "low" && a.main && !orderOf(a.item.id);
   const FILTERS = [["all", tx("Alle ({0})", alerts.length)], ["to", tx("Zu bestellen ({0})", alerts.filter(isTo).length)], ["ord", tx("Bestellt ({0})", alerts.filter(isOrd).length)]];
@@ -627,12 +646,13 @@ function AlertsView({ ctx, alerts: allAlerts, goStock }) {
         <button type="button" className={btnPrimary} data-order-list-btn disabled={!alerts.filter(isTo).length} onClick={() => setListDlg(true)}>🧾 {tx("Bestellliste ({0})", alerts.filter(isTo).length)}</button>
       </div>
       {!alerts.length && <div className={`${card} text-sm text-emerald-800`}>✓ {tx("Keine Hinweise – alles in Ordnung.")}</div>}
-      <ul className="space-y-1.5" aria-label={tx("Warnhinweise")}>
+      <ul className={shown.length ? "overflow-hidden rounded-xl border border-slate-200 bg-white text-slate-800" : ""} aria-label={tx("Warnhinweise")}>
         {shown.map((a, i) => {
           const o = a.kind === "low" && a.main ? orderOf(a.item.id) : null;
           return (
-            <li key={i} data-alert={a.kind} data-ordered={o ? "1" : undefined} className={`flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border px-3 py-2 text-sm ${o ? "border-amber-400 border-l-4 bg-amber-100 text-amber-900" : tone[a.kind]}`}>
-              <span className="min-w-0 flex-1"><b>{a.item.name}</b>{ctx.unitsOf(a.item.id).map((u) => <span key={u.id} className="ml-1.5"><UnitChip u={u} /></span>)} · {a.text}{a.where ? <span className="text-xs opacity-80"> · {a.where}</span> : null}
+            <li key={i} data-alert={a.kind} data-ordered={o ? "1" : undefined} className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-slate-100 px-3 py-2 text-sm last:border-0">
+              <Dot c={DOT_C[o ? "ord" : a.kind]} />
+              <span className="min-w-0 flex-1"><span className="font-medium">{a.item.name}</span>{ctx.unitsOf(a.item.id).map((u) => <span key={u.id} className="ml-1.5"><UnitChip u={u} /></span>)} · {a.text}{a.where ? <span className="text-xs text-slate-500"> · {a.where}</span> : null}
                 {o && <OrderLine ctx={ctx} o={o} it={a.item} />}</span>
               {a.kind === "low" && a.main && (o
                 ? <span className="flex items-center gap-2"><span className={`${chip} border-amber-500 bg-amber-200 font-semibold text-amber-900`}>🛒 {tx("Bestellt")}</span>{ctx.canManage && <button type="button" className="text-xs underline" onClick={() => setOrdDlg({ it: a.item, o })}>{tx("Ändern")}</button>}</span>
@@ -656,7 +676,7 @@ function OrderListDialog({ ctx, items, unitId, onClose }) {
   const atMain = (it) => { const ids = mainPlaces(it).map((p) => p.location_id); return d.stock.filter((s) => s.item_id === it.id && (!ids.length || ids.includes(s.location_id))).reduce((a, s) => a + Number(s.qty), 0); };
   const per = (it) => (it.unit_mode === "both" ? Math.max(1, it.pack_size) : 1); // Bestellung in Packungen bei „Beides“
   const suggest = (it) => { const goal = Number(it.target_qty) > 0 ? Number(it.target_qty) : Number(it.min_qty); return Math.max(1, Math.ceil((goal - atMain(it)) / per(it))); };
-  const [rows, setRows] = useState(() => items.map((it) => ({ it, on: true, qty: String(suggest(it)), supplier: "" })));
+  const [rows, setRows] = useState(() => items.map((it) => ({ it, on: true, qty: String(suggest(it)), supplier: ctx.prefSup(it.id) ? ctx.prefSup(it.id).name : "" })));
   const [msg, setMsg] = useState(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => { // Lieferant vom letzten Wareneingang vorschlagen
@@ -699,7 +719,7 @@ function OrderListDialog({ ctx, items, unitId, onClose }) {
     if (!chosen.length) return;
     for (const x of chosen) { const n = num(x.qty); if (!(n > 0)) return setMsg({ kind: "err", text: tx("Bitte bei „{0}“ eine Menge größer als 0 eintragen.", x.it.name) }); }
     setBusy(true);
-    const r = await sb.from("inv_orders").insert(chosen.map((x) => ({ org_id: org.orgId, item_id: x.it.id, ordered_on: today(), qty: num(x.qty), supplier: x.supplier.trim() || null })));
+    const r = await sb.from("inv_orders").insert(chosen.map((x) => ({ org_id: org.orgId, item_id: x.it.id, ordered_on: today(), qty: num(x.qty), supplier: x.supplier.trim() || null, supplier_id: ((ctx.activeSups().find((y) => y.name.toLowerCase() === x.supplier.trim().toLowerCase())) || {}).id || null })));
     setBusy(false);
     if (r.error) return setMsg({ kind: "err", text: errText(r.error) });
     await load(); onClose();
@@ -753,7 +773,11 @@ function OrderLine({ ctx, o, it }) {
 }
 function OrderDialog({ ctx, it, o, onClose }) {
   const { org, sb, load } = ctx;
-  const [f, setF] = useState({ ordered_on: (o && o.ordered_on) || today(), qty: o && o.qty ? String(r2(Number(o.qty))).replace(".", ",") : "", supplier: (o && o.supplier) || "", note: (o && o.note) || "" });
+  // 12.12.2026: hat der Artikel mehrere Lieferanten, muss einer bewusst gewählt werden; bei genau einem wird er vorgeschlagen
+  const links = ctx.supsOf(it.id).filter((l) => { const x = ctx.supById(l.supplier_id); return x && !x.archived_at; });
+  const only = links.length === 1 ? ctx.supById(links[0].supplier_id) : null;
+  const [f, setF] = useState({ ordered_on: (o && o.ordered_on) || today(), qty: o && o.qty ? String(r2(Number(o.qty))).replace(".", ",") : "", supplier: (o && o.supplier) || (only ? only.name : ""),
+    supplier_id: (o && o.supplier_id) || (o ? "" : only ? only.id : ""), price: o && o.price != null ? String(o.price).replace(".", ",") : "", note: (o && o.note) || "", order_no: (o && o.order_no) || "" });
   const [msg, setMsg] = useState(null);
   const [busy, setBusy] = useState(false);
   const set = (k, v) => setF((p) => ({ ...p, [k]: v }));
@@ -762,9 +786,14 @@ function OrderDialog({ ctx, it, o, onClose }) {
     const qn = f.qty.trim() ? num(f.qty) : null;
     if (qn !== null && !(qn > 0)) return setMsg({ kind: "err", text: tx("Bitte eine Menge größer als 0 eintragen.") });
     if (!f.ordered_on || f.ordered_on > today()) return setMsg({ kind: "err", text: tx("Das Bestelldatum darf nicht in der Zukunft liegen.") });
+    if (links.length > 1 && !f.supplier_id) return setMsg({ kind: "err", text: tx("Dieser Artikel hat mehrere Lieferanten – bitte einen wählen.") });
     setBusy(true);
-    const row = { ordered_on: f.ordered_on, qty: qn, supplier: f.supplier.trim() || null, note: f.note.trim() || null };
+    const pn = f.price.trim() ? num(f.price) : null;
+    if (pn !== null && !(pn >= 0)) { setBusy(false); return setMsg({ kind: "err", text: tx("Bitte einen gültigen Preis eintragen.") }); }
+    const sp = ctx.supById(f.supplier_id);
+    const row = { ordered_on: f.ordered_on, qty: qn, supplier_id: sp ? sp.id : null, supplier: sp ? sp.name : f.supplier.trim() || null, price: pn, note: f.note.trim() || null, order_no: f.order_no.trim() || (o ? o.order_no : null) };
     const r = o ? await sb.from("inv_orders").update(row).eq("id", o.id) : await sb.from("inv_orders").insert({ ...row, org_id: org.orgId, item_id: it.id });
+    if (!r.error) await notePrice(sb, it.id, row.supplier_id, pn, qn);
     setBusy(false);
     if (r.error) return setMsg({ kind: "err", text: errText(r.error) });
     await load(); onClose();
@@ -784,7 +813,17 @@ function OrderDialog({ ctx, it, o, onClose }) {
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="block"><span className={lbl}>{tx("Bestellt am")}</span><input type="date" className={inp} value={f.ordered_on} max={today()} onChange={(e) => set("ordered_on", e.target.value)} /></label>
           <label className="block"><span className={lbl}>{tx("Menge ({0}) – optional", orderUnit(it))}</span><input inputMode="decimal" className={inp} value={f.qty} onChange={(e) => set("qty", e.target.value)} /></label>
-          <label className="block"><span className={lbl}>{tx("Lieferant – optional")}</span><input className={inp} maxLength={120} value={f.supplier} onChange={(e) => set("supplier", e.target.value)} /></label>
+          <label className="block sm:col-span-2"><span className={lbl}>{links.length > 1 ? tx("Lieferant * ({0} Lieferanten für diesen Artikel)", links.length) : tx("Lieferant – optional")}</span>
+            {ctx.activeSups().length > 0
+              ? <select className={inp} value={f.supplier_id} onChange={(e) => set("supplier_id", e.target.value)} data-order-sup>
+                  <option value="">{links.length > 1 ? tx("– bitte wählen –") : tx("– ohne –")}</option>
+                  {[...ctx.supsOf(it.id).map((l) => ctx.supById(l.supplier_id)).filter((x) => x && !x.archived_at), ...ctx.activeSups().filter((x) => !ctx.supsOf(it.id).some((l) => l.supplier_id === x.id))].map((x) => {
+                    const l = ctx.supsOf(it.id).find((y) => y.supplier_id === x.id);
+                    return <option key={x.id} value={x.id}>{l && l.preferred ? "★ " : ""}{x.name}{l && l.order_no ? ` · ${tx("Art.-Nr.")} ${l.order_no}` : ""}{!l ? ` (${tx("anderer Lieferant")})` : ""}</option>; })}
+                </select>
+              : <input className={inp} maxLength={120} value={f.supplier} onChange={(e) => set("supplier", e.target.value)} />}</label>
+          <label className="block"><span className={lbl}>{tx("Bestell-Nr.")}</span><input className={inp} maxLength={40} value={f.order_no} onChange={(e) => set("order_no", e.target.value)} placeholder={tx("automatisch")} data-order-no /></label>
+          <label className="block"><span className={lbl}>{tx("Preis gesamt (€) – optional")}</span><input inputMode="decimal" className={inp} value={f.price} onChange={(e) => set("price", e.target.value)} data-order-price /></label>
           <label className="block"><span className={lbl}>{tx("Notiz – optional")}</span><input className={inp} maxLength={300} value={f.note} onChange={(e) => set("note", e.target.value)} placeholder={tx("z. B. Bestell-Nr. oder Liefertermin")} /></label>
         </div>
         <Msg msg={msg} />
@@ -795,6 +834,719 @@ function OrderDialog({ ctx, it, o, onClose }) {
         </div>
       </div>
     </Modal>
+  );
+}
+
+// ---------- Lieferanten, Bestellungen, Reklamationen (12.12.2026, Skript 87) ----------
+const REK_KIND = [["damage", "Transportschaden", "Transport damage"], ["quantity", "Mengenabweichung", "Quantity discrepancy"], ["wrong", "Falschlieferung", "Wrong item delivered"], ["late", "Lieferverzug", "Late delivery"], ["expiry", "Restlaufzeit zu kurz", "Shelf life too short"], ["quality", "Qualitätsmangel", "Quality defect"], ["suggestion", "Verbesserungsvorschlag", "Suggestion for improvement"], ["other", "Sonstiges", "Other"]];
+const REK_REMEDY = [["replace", "Ersatzlieferung", "a replacement delivery"], ["credit", "Gutschrift", "a credit note"], ["deliver", "Nachlieferung", "delivery of the missing quantity"], ["statement", "Stellungnahme", "your statement"], ["info", "Nur zur Kenntnis", "–"]];
+const supName = (ctx, id, fallback) => { const x = id && ctx.supById(id); return x ? x.name : fallback || ""; };
+const eur = (n) => (n == null || !Number.isFinite(Number(n)) ? "–" : Number(n).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €");
+// Letzter echter Preis je Bestelleinheit (aus Bestellung oder Angebot) – wird beim Artikel angezeigt, nicht von Hand eingegeben
+async function notePrice(sb, itemId, supId, total, qty) {
+  if (!supId || total == null || !(Number(qty) > 0)) return;
+  try { await sb.from("inv_item_suppliers").update({ price: Math.round((Number(total) / Number(qty)) * 100) / 100 }).eq("item_id", itemId).eq("supplier_id", supId); } catch (e) { /* nur Anzeige */ }
+}
+const isoDay = (ts) => (ts ? String(ts).slice(0, 10) : "");
+const leadDays = (o) => (o.received_at && o.ordered_on ? Math.max(0, Math.round((new Date(isoDay(o.received_at) + "T12:00:00") - new Date(o.ordered_on + "T12:00:00")) / 86400000)) : null);
+
+// Formeller Text der Reklamation (DE oder EN, je nach Lieferant)
+function complaintMail({ c, sup, item, move, orgName, userName, lang }) {
+  const en = lang === "en";
+  const k = REK_KIND.find((x) => x[0] === c.kind) || REK_KIND[7];
+  const r = REK_REMEDY.find((x) => x[0] === c.remedy) || REK_REMEDY[4];
+  const delDate = move ? dmy(new Date(move.at)) : null;
+  const ref = c.ref_no || (en ? "(assigned when saved)" : "(wird beim Speichern vergeben)");
+  const head = en
+    ? `Complaint${delDate ? ` – delivery of ${delDate}` : ""}${move && move.delivery_note ? `, delivery note ${move.delivery_note}` : ""}${sup.customer_no ? ` · Customer no. ${sup.customer_no}` : ""}`
+    : `Reklamation${delDate ? ` – Lieferung vom ${delDate}` : ""}${move && move.delivery_note ? `, Lieferschein ${move.delivery_note}` : ""}${sup.customer_no ? ` · Kunden-Nr. ${sup.customer_no}` : ""}`;
+  const subject = c.kind === "suggestion" ? (en ? `Suggestion${sup.customer_no ? ` · Customer no. ${sup.customer_no}` : ""}` : `Verbesserungsvorschlag${sup.customer_no ? ` · Kunden-Nr. ${sup.customer_no}` : ""}`) : head;
+  const rows = [];
+  const add = (de, eng, v) => { if (v) rows.push(`${en ? eng : de} ${v}`); };
+  add("Artikel:", "Item:", item ? `${item.name}${c.order_no ? (en ? ` (your item no. ${c.order_no})` : ` (Ihre Art.-Nr. ${c.order_no})`) : ""}` : null);
+  add("Lot / Verfall:", "Lot / expiry:", move && (move.lot || move.expiry) ? `${move.lot || "–"} / ${move.expiry ? dmyIso(move.expiry) : "–"}` : null);
+  add("Gelieferte Menge:", "Quantity delivered:", move && item ? fmtQty(item, move.qty) : null);
+  add("Betroffene Menge:", "Quantity affected:", c.affected);
+  add("Art der Abweichung:", "Type of issue:", en ? k[2] : k[1]);
+  add("Beschreibung:", "Description:", c.description);
+  const ask = c.remedy === "info"
+    ? (en ? "We are informing you of this for your records." : "Wir teilen Ihnen dies zur Kenntnis mit.")
+    : (en ? `We kindly ask for ${r[2]}${c.due_on ? ` and a short reply by ${dmyIso(c.due_on)}` : ""}.` : `Wir bitten um ${r[1]}${c.due_on ? ` sowie um eine kurze Rückmeldung bis zum ${dmyIso(c.due_on)}` : ""}.`);
+  const intro = c.kind === "suggestion"
+    ? (en ? "we would like to share the following suggestion with you:" : "wir möchten Ihnen folgenden Verbesserungsvorschlag mitteilen:")
+    : (en ? "during the goods receipt inspection of the above delivery we found the following issue:" : "bei der Wareneingangsprüfung der oben genannten Lieferung haben wir folgende Abweichung festgestellt:");
+  const text = [
+    en ? (sup.contact ? `Dear ${sup.contact},` : "Dear Sir or Madam,") : (sup.contact ? `Guten Tag ${sup.contact},` : "Sehr geehrte Damen und Herren,"),
+    "", intro, "", ...rows, "", ask, `${en ? "Our reference" : "Unsere Referenz"}: ${ref}${sup.supplier_no ? (en ? ` · Your supplier no. with us: ${sup.supplier_no}` : ` · Ihre Lieferanten-Nr. bei uns: ${sup.supplier_no}`) : ""}`,
+    "", en ? "Kind regards" : "Mit freundlichen Grüßen", userName || "", orgName || "",
+  ].join("\n");
+  return { subject, text };
+}
+
+function SupplierDialog({ ctx, sup, onClose, onSaved }) {
+  const { org, sb, load } = ctx;
+  const [f, setF] = useState({ name: "", customer_no: "", supplier_no: "", email: "", phone: "", contact: "", lang: "de", notes: "", vat_id: "", website: "", street: "", zip_city: "", country: "", contact_role: "", contact_email: "", contact_phone: "", ...(sup || {}) });
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  const set = (k, v) => setF((p) => ({ ...p, [k]: v }));
+  async function save(e) {
+    e.preventDefault();
+    if (!String(f.name || "").trim()) return setMsg({ kind: "err", text: tx("Bitte den Namen eintragen.") });
+    for (const k of ["email", "contact_email"]) if (f[k] && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(f[k]).trim())) return setMsg({ kind: "err", text: tx("Bitte eine gültige E-Mail-Adresse eintragen.") });
+    setBusy(true);
+    const row = { name: f.name, customer_no: f.customer_no, supplier_no: f.supplier_no, email: f.email, phone: f.phone, contact: f.contact, lang: f.lang, notes: f.notes,
+      vat_id: f.vat_id, website: f.website, street: f.street, zip_city: f.zip_city, country: f.country, contact_role: f.contact_role, contact_email: f.contact_email, contact_phone: f.contact_phone };
+    const r = sup ? await sb.from("inv_suppliers").update(row).eq("id", sup.id).select("id").single() : await sb.from("inv_suppliers").insert({ ...row, org_id: org.orgId }).select("id").single();
+    setBusy(false);
+    if (r.error) return setMsg({ kind: "err", text: /inv_suppliers_name|duplicate/i.test(r.error.message || "") ? tx("Diesen Lieferanten gibt es schon.") : errText(r.error) });
+    await load(); onSaved(r.data.id);
+  }
+  const F = (k, label, props = {}) => <label className="block"><span className={lbl}>{tx(label)}</span><input className={inp} value={f[k] || ""} onChange={(e) => set(k, e.target.value)} {...props} /></label>;
+  return (
+    <Modal title={sup ? tx("Lieferant bearbeiten") : tx("Neuer Lieferant")} onClose={onClose}>
+      <form onSubmit={save} className="space-y-3" data-supplier-form>
+        <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{tx("Firma")}</div>
+        {F("name", "Firmenname *", { maxLength: 120, autoFocus: true })}
+        <div className="grid gap-3 sm:grid-cols-2">
+          {F("customer_no", "Unsere Kundennummer bei ihnen", { maxLength: 60 })}
+          {F("supplier_no", "Lieferanten-Nr. (bei uns)", { maxLength: 60 })}
+          {F("vat_id", "USt-IdNr. / TRN", { maxLength: 40 })}
+          {F("website", "Webseite", { maxLength: 200 })}
+        </div>
+        <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{tx("Adresse")}</div>
+        {F("street", "Straße und Nr.", { maxLength: 160 })}
+        <div className="grid gap-3 sm:grid-cols-2">
+          {F("zip_city", "PLZ und Ort", { maxLength: 120 })}
+          {F("country", "Land", { maxLength: 80 })}
+        </div>
+        <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{tx("Kontakt der Firma")}</div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {F("email", "E-Mail (für Bestellungen und Reklamationen)", { type: "email", maxLength: 200 })}
+          {F("phone", "Telefon", { maxLength: 60 })}
+        </div>
+        <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{tx("Ansprechpartner:in")}</div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {F("contact", "Name", { maxLength: 120 })}
+          {F("contact_role", "Funktion", { maxLength: 80 })}
+          {F("contact_email", "Direkte E-Mail", { type: "email", maxLength: 200 })}
+          {F("contact_phone", "Direkte Telefonnummer / Handy", { maxLength: 60 })}
+          <label className="block"><span className={lbl}>{tx("Sprache für E-Mails")}</span><select className={inp} value={f.lang} onChange={(e) => set("lang", e.target.value)}><option value="de">Deutsch</option><option value="en">English</option></select></label>
+        </div>
+        <label className="block"><span className={lbl}>{tx("Notiz")}</span><textarea className={inp} rows={2} maxLength={1000} value={f.notes || ""} onChange={(e) => set("notes", e.target.value)} /></label>
+        <Msg msg={msg} />
+        <div className="flex justify-end gap-2"><button type="button" className={btnLight} onClick={onClose}>{tx("Abbrechen")}</button><button type="submit" className={btnPrimary} disabled={busy}>{busy ? tx("Speichert …") : tx("Speichern")}</button></div>
+      </form>
+    </Modal>
+  );
+}
+
+// Reklamation / Rückmeldung an einen Lieferanten
+function ComplaintDialog({ ctx, init, onClose, onSaved }) {
+  const { org, sb, d } = ctx;
+  const [f, setF] = useState({ supplier_id: init.supplier_id || "", item_id: init.item_id || "", kind: "damage", remedy: "replace", affected: "", due_on: "", description: "" });
+  const [mail, setMail] = useState(null); // { subject, text } – bearbeitet
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  const set = (k, v) => { setF((p) => ({ ...p, [k]: v })); setMail(null); };
+  const sup = ctx.supById(f.supplier_id);
+  const item = d.items.find((x) => x.id === f.item_id) || null;
+  const move = init.move || null;
+  const link = item && sup ? (d.itemSups || []).find((x) => x.item_id === item.id && x.supplier_id === sup.id) : null;
+  const userName = (org.session && org.session.user && ((org.session.user.user_metadata || {}).full_name || org.session.user.email)) || "";
+  const draft = sup ? complaintMail({ c: { ...f, order_no: link && link.order_no }, sup, item, move, orgName: org.orgName, userName, lang: sup.lang }) : null;
+  const cur = mail || draft;
+  async function save(send) {
+    setMsg(null);
+    if (!sup) return setMsg({ kind: "err", text: tx("Bitte einen Lieferanten wählen.") });
+    if (!String(f.description).trim()) return setMsg({ kind: "err", text: tx("Bitte kurz beschreiben, was nicht gestimmt hat.") });
+    if (send && !sup.email) return setMsg({ kind: "err", text: tx("Für diesen Lieferanten ist keine E-Mail-Adresse eingetragen.") });
+    setBusy(true);
+    const ins = await sb.from("inv_complaints").insert({ org_id: org.orgId, supplier_id: sup.id, item_id: item ? item.id : null, item_name: item ? item.name : null, move_id: move ? move.id : null,
+      kind: f.kind, remedy: f.remedy, affected: f.affected.trim() || null, due_on: f.due_on || null, description: f.description.trim(), mail_subject: cur.subject, mail_text: cur.text }).select("id, ref_no").single();
+    if (ins.error) { setBusy(false); return setMsg({ kind: "err", text: errText(ins.error) }); }
+    // Referenz-Nr. kennt erst die Datenbank → in den Text einsetzen
+    const fix = (t) => t.replace("(wird beim Speichern vergeben)", ins.data.ref_no).replace("(assigned when saved)", ins.data.ref_no);
+    const subject = fix(cur.subject), text = fix(cur.text);
+    await sb.from("inv_complaints").update({ mail_subject: subject, mail_text: text }).eq("id", ins.data.id);
+    if (send) {
+      const token = org.session && org.session.access_token;
+      try {
+        const res = await fetch("/api/lager/reklamation", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ id: ins.data.id, subject, text }) });
+        const j = await res.json().catch(() => ({}));
+        if (!res.ok || !j.ok) { setBusy(false); setMsg({ kind: "err", text: tx("Gespeichert ({0}), aber die E-Mail ging nicht raus: {1}", ins.data.ref_no, j.error || res.status) }); return; }
+      } catch (e) { setBusy(false); setMsg({ kind: "err", text: tx("Gespeichert ({0}), aber die E-Mail ging nicht raus: {1}", ins.data.ref_no, String(e.message || e)) }); return; }
+    }
+    setBusy(false); onSaved(ins.data.ref_no, send);
+  }
+  return (
+    <Modal title={tx("Reklamation / Rückmeldung an Lieferanten")} onClose={onClose} wide>
+      <div className="space-y-3" data-complaint-form>
+        {move && <p className="text-sm text-slate-600">{tx("Lieferung vom {0}", dmy(new Date(move.at)))}{item ? ` · ${item.name} · ${fmtQty(item, move.qty)}` : ""}{move.delivery_note ? ` · ${tx("LS")} ${move.delivery_note}` : ""}</p>}
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="block"><span className={lbl}>{tx("Lieferant")} *</span>
+            <select className={inp} value={f.supplier_id} onChange={(e) => set("supplier_id", e.target.value)} data-rek-sup>
+              <option value="">{tx("– bitte wählen –")}</option>
+              {ctx.activeSups().map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+            </select></label>
+          <label className="block"><span className={lbl}>{tx("Artikel")}</span>
+            <select className={inp} value={f.item_id} onChange={(e) => set("item_id", e.target.value)} disabled={!!move}>
+              <option value="">{tx("– ohne Artikel –")}</option>
+              {d.items.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+            </select></label>
+          <label className="block"><span className={lbl}>{tx("Art der Abweichung")}</span>
+            <select className={inp} value={f.kind} onChange={(e) => set("kind", e.target.value)} data-rek-kind>{REK_KIND.map(([k, de]) => <option key={k} value={k}>{tx(de)}</option>)}</select></label>
+          <label className="block"><span className={lbl}>{tx("Gewünschte Lösung")}</span>
+            <select className={inp} value={f.remedy} onChange={(e) => set("remedy", e.target.value)} data-rek-remedy>{REK_REMEDY.map(([k, de]) => <option key={k} value={k}>{tx(de)}</option>)}</select></label>
+          <label className="block"><span className={lbl}>{tx("Betroffene Menge")}</span><input className={inp} maxLength={60} value={f.affected} onChange={(e) => set("affected", e.target.value)} placeholder={item ? tx("z. B. 3 {0}", orderUnit(item)) : ""} /></label>
+          <label className="block"><span className={lbl}>{tx("Antwort erbeten bis")}</span><input type="date" className={inp} value={f.due_on} min={today()} onChange={(e) => set("due_on", e.target.value)} /></label>
+        </div>
+        <label className="block"><span className={lbl}>{tx("Beschreibung")} *</span><textarea className={inp} rows={3} maxLength={3000} value={f.description} onChange={(e) => set("description", e.target.value)} data-rek-desc /></label>
+        {cur && (
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3" data-rek-preview>
+            <div className="mb-1 text-xs text-slate-500">{tx("Vorschau der E-Mail – Sie können den Text ändern")}{sup.email ? ` · ${tx("An")}: ${sup.email}` : ""}</div>
+            <input className={`${inp} mb-2 font-medium`} value={cur.subject} onChange={(e) => setMail({ ...cur, subject: e.target.value })} />
+            <textarea className={`${inp} font-mono text-[12.5px]`} rows={14} value={cur.text} onChange={(e) => setMail({ ...cur, text: e.target.value })} />
+            {mail && <button type="button" className="mt-1 text-xs text-slate-600 underline" onClick={() => setMail(null)}>{tx("Text neu aus den Angaben erstellen")}</button>}
+          </div>)}
+        <Msg msg={msg} />
+        <div className="flex flex-wrap justify-end gap-2">
+          <button type="button" className={btnLight} onClick={onClose}>{tx("Abbrechen")}</button>
+          <button type="button" className={btnLight} disabled={busy} onClick={() => save(false)} data-rek-save>{tx("Nur speichern")}</button>
+          <button type="button" className={btnPrimary} disabled={busy || !sup || !sup.email} onClick={() => save(true)} title={sup && !sup.email ? tx("Für diesen Lieferanten ist keine E-Mail-Adresse eingetragen.") : undefined} data-rek-send>{busy ? tx("Sendet …") : tx("Speichern und per E-Mail senden")}</button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function SuppliersView({ ctx }) {
+  const { org, sb, d, load } = ctx;
+  const [arch, setArch] = useState(false);
+  const [openId, setOpenId] = useState(null);
+  const [dlg, setDlg] = useState(null);
+  const [q, setQ] = useState("");
+  const list = (d.suppliers || []).filter((x) => !!x.archived_at === arch && (!q || x.name.toLowerCase().includes(q.toLowerCase())));
+  const itemsOf = (id) => (d.itemSups || []).filter((x) => x.supplier_id === id).length;
+  if (openId) return <SupplierPage ctx={ctx} id={openId} onBack={() => setOpenId(null)} />;
+  return (
+    <div className="space-y-3" data-suppliers-view>
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" aria-pressed={!arch} onClick={() => setArch(false)} className={`rounded-full border px-3 py-1 text-sm ${!arch ? "border-slate-800 bg-slate-800 text-white" : "border-slate-300 bg-white text-slate-700"}`}>{tx("Aktiv ({0})", (d.suppliers || []).filter((x) => !x.archived_at).length)}</button>
+        <button type="button" aria-pressed={arch} onClick={() => setArch(true)} className={`rounded-full border px-3 py-1 text-sm ${arch ? "border-slate-800 bg-slate-800 text-white" : "border-slate-300 bg-white text-slate-700"}`}>{tx("Archiv ({0})", (d.suppliers || []).filter((x) => x.archived_at).length)}</button>
+        <input className={`${inpBase} w-56`} placeholder={tx("Suchen …")} value={q} onChange={(e) => setQ(e.target.value)} />
+        {ctx.canManage && <button type="button" className={`${btnPrimary} ml-auto`} onClick={() => setDlg({})} data-add-supplier><Plus size={15} />{tx("Lieferant")}</button>}
+      </div>
+      {!list.length && <div className={`${card} text-sm text-slate-600`}>{arch ? tx("Keine archivierten Lieferanten.") : tx("Noch keine Lieferanten. Mit „+ Lieferant“ anlegen.")}</div>}
+      {list.length > 0 && (
+        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+          {list.map((x) => (
+            <button key={x.id} type="button" className="flex w-full items-center gap-3 border-b border-slate-100 px-4 py-2.5 text-left text-sm last:border-0 hover:bg-slate-50" onClick={() => setOpenId(x.id)} data-supplier-row>
+              <span className="min-w-0 flex-1"><span className="font-medium text-slate-800">{x.name}</span>
+                <span className="block text-xs text-slate-500">{[x.customer_no && `${tx("Kunden-Nr.")} ${x.customer_no}`, x.supplier_no && `${tx("Lief.-Nr.")} ${x.supplier_no}`, tx("{0} Artikel", itemsOf(x.id)), x.email].filter(Boolean).join(" · ")}</span></span>
+              <span className="text-slate-400" aria-hidden="true">›</span>
+            </button>))}
+        </div>)}
+      {dlg && <SupplierDialog ctx={ctx} onClose={() => setDlg(null)} onSaved={(id) => { setDlg(null); setOpenId(id); }} />}
+    </div>
+  );
+}
+
+function SupplierPage({ ctx, id, onBack }) {
+  const { org, sb, d, load } = ctx;
+  const sup = ctx.supById(id);
+  const [orders, setOrders] = useState(null);
+  const [moves, setMoves] = useState(null);
+  const [rek, setRek] = useState(null);
+  const [edit, setEdit] = useState(false);
+  const [newRek, setNewRek] = useState(false);
+  const [rev, setRev] = useState(0);
+  const [msg, setMsg] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    Promise.all([
+      sb.from("inv_orders").select("*").eq("org_id", org.orgId).eq("supplier_id", id).order("ordered_on", { ascending: false }).limit(500),
+      sb.from("inv_moves").select("id, at, item_id, qty, lot, expiry, delivery_note, supplier, voided_at").eq("org_id", org.orgId).eq("kind", "in").eq("supplier_id", id).is("voided_at", null).order("at", { ascending: false }).limit(500),
+      sb.from("inv_complaints").select("*").eq("org_id", org.orgId).eq("supplier_id", id).order("created_at", { ascending: false }),
+    ]).then(([o, m, c]) => { if (!alive) return; setOrders(o.data || []); setMoves(m.data || []); setRek(c.data || []); });
+    return () => { alive = false; };
+  }, [sb, org.orgId, id, rev]);
+  if (!sup) return <div className={card}>{tx("Lieferant nicht gefunden.")} <button type="button" className="underline" onClick={onBack}>{tx("Zurück")}</button></div>;
+  const itemOf = (iid) => d.items.find((x) => x.id === iid);
+  const yearAgo = new Date(Date.now() - 365 * 86400000).toISOString().slice(0, 10);
+  const o12 = (orders || []).filter((o) => o.ordered_on >= yearAgo && o.closed_reason !== "cancelled");
+  const got = o12.filter((o) => o.received_at);
+  const avg = got.length ? Math.round(got.reduce((a, o) => a + leadDays(o), 0) / got.length) : null;
+  const onTime = got.length ? Math.round((got.filter((o) => leadDays(o) <= (ctx.overdueDays || 7)).length / got.length) * 100) : null;
+  const spend = o12.reduce((a, o) => a + (Number(o.price) || 0), 0);
+  const rek12 = (rek || []).filter((c) => isoDay(c.created_at) >= yearAgo);
+  const checked = rek12.filter((c) => c.status !== "open");
+  // Lieferungen ohne Bestellung zusätzlich zeigen
+  const orderMoves = new Set((orders || []).map((o) => o.received_move).filter(Boolean));
+  const loose = (moves || []).filter((m) => !orderMoves.has(m.id));
+  async function archive() {
+    if (!window.confirm(sup.archived_at ? tx("„{0}“ wieder aktivieren?", sup.name) : tx("„{0}“ archivieren? Er wird nicht mehr vorgeschlagen, sein Verlauf bleibt erhalten.", sup.name))) return;
+    const r = await sb.from("inv_suppliers").update({ archived_at: sup.archived_at ? null : new Date().toISOString() }).eq("id", sup.id);
+    if (r.error) return setMsg({ kind: "err", text: /inv_suppliers_name|duplicate/i.test(r.error.message || "") ? tx("Es gibt schon einen aktiven Lieferanten mit diesem Namen.") : errText(r.error) });
+    await load();
+  }
+  async function setStatus(c, status) {
+    const r = await sb.from("inv_complaints").update({ status }).eq("id", c.id);
+    if (r.error) return setMsg({ kind: "err", text: errText(r.error) });
+    setRev((x) => x + 1);
+  }
+  const rows = [
+    ...(orders || []).map((o) => ({ k: "o" + o.id, date: o.ordered_on, item: itemOf(o.item_id), qty: o.qty, o })),
+    ...loose.map((m) => ({ k: "m" + m.id, date: isoDay(m.at), item: itemOf(m.item_id), qty: null, m })),
+  ].sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+  const KIND_T = Object.fromEntries(REK_KIND.map(([k, de]) => [k, de]));
+  function csv() {
+    const q = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
+    const head = [tx("Bestellt am"), tx("Artikel"), tx("Menge bestellt"), tx("Geliefert am"), tx("Menge geliefert"), tx("Lieferzeit (Tage)"), tx("Preis (€)"), tx("Status")];
+    const lines = rows.map((r) => r.o
+      ? [dmyIso(r.date), r.item ? r.item.name : "?", r.o.qty == null ? "" : String(r2(r.o.qty)).replace(".", ","), r.o.received_at ? dmyIso(isoDay(r.o.received_at)) : "", r.o.received_qty == null ? "" : String(r2(r.o.received_qty)).replace(".", ","), leadDays(r.o) ?? "", r.o.price == null ? "" : String(r.o.price).replace(".", ","), r.o.closed_reason === "cancelled" ? tx("storniert") : r.o.received_at ? tx("geliefert") : tx("offen")]
+      : ["", r.item ? r.item.name : "?", "", dmyIso(r.date), String(r2(r.m.qty)).replace(".", ","), "", "", tx("Lieferung ohne Bestellung")]);
+    const blob = new Blob(["﻿" + [head.map(q).join(";"), ...lines.map((l) => l.map(q).join(";"))].join("\r\n")], { type: "text/csv;charset=utf-8" });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `Lieferant-${sup.name.replace(/[^\w-]+/g, "_")}.csv`; a.click();
+  }
+  const dotC = { open: "#F59E0B", better: "#16A34A", not_better: "#DC2626" };
+  return (
+    <div className="space-y-4" data-supplier-page>
+      <button type="button" className={btnLight} onClick={onBack}>‹ {tx("Lieferanten")}</button>
+      <div className={card}>
+        <div className="flex flex-wrap items-start gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="text-lg font-semibold text-slate-800">{sup.name}{sup.archived_at && <span className={`${chip} ml-2 border-slate-300 text-slate-600`}>{tx("archiviert")}</span>}</div>
+            <div className="text-sm text-slate-600">{[sup.customer_no && `${tx("Unsere Kunden-Nr.")}: ${sup.customer_no}`, sup.supplier_no && `${tx("Lieferanten-Nr.")}: ${sup.supplier_no}`].filter(Boolean).join(" · ")}</div>
+            {(sup.street || sup.zip_city || sup.country) && <div className="text-xs text-slate-500">{[sup.street, sup.zip_city, sup.country].filter(Boolean).join(", ")}</div>}
+            <div className="text-xs text-slate-500">{[sup.email, sup.phone, sup.website, sup.vat_id && `${tx("USt-IdNr.")} ${sup.vat_id}`, sup.lang === "en" ? "English" : "Deutsch"].filter(Boolean).join(" · ")}</div>
+            {sup.contact && <div className="text-xs text-slate-600">{tx("Ansprechpartner:in")}: {[sup.contact, sup.contact_role, sup.contact_email, sup.contact_phone].filter(Boolean).join(" · ")}</div>}
+            {sup.notes && <div className="mt-1 text-xs text-slate-500">{sup.notes}</div>}
+          </div>
+          {ctx.canManage && <div className="flex flex-wrap gap-2">
+            <button type="button" className={btnLight} onClick={() => setEdit(true)}><PencilLine size={14} />{tx("Bearbeiten")}</button>
+            <button type="button" className={btnLight} onClick={archive} data-supplier-archive>{sup.archived_at ? tx("Wieder aktivieren") : tx("Archivieren")}</button>
+          </div>}
+        </div>
+        <Msg msg={msg} />
+        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4" data-supplier-kpis>
+          {[[tx("Bestellungen (12 Monate)"), o12.length], [tx("Ø Lieferzeit"), avg == null ? "–" : tx("{0} Tage", avg)], [tx("Pünktlich (≤ {0} Tage)", ctx.overdueDays || 7), onTime == null ? "–" : `${onTime} %`], [tx("Einkauf (12 Monate)"), spend ? eur(spend) : "–"]].map(([l, v]) => (
+            <div key={l} className="rounded-lg bg-slate-50 px-3 py-2"><div className="text-xs text-slate-500">{l}</div><div className="text-lg font-semibold text-slate-800">{v}</div></div>))}
+        </div>
+      </div>
+
+      <div className={card}>
+        <div className="mb-2 flex flex-wrap items-center gap-2"><span className="flex-1 text-sm font-semibold text-slate-800">{tx("Reklamationen und Rückmeldungen")}</span>
+          {rek12.length > 0 && <span className="text-xs text-slate-500">{tx("12 Monate: {0} · besser geworden: {1} von {2}", rek12.length, checked.filter((c) => c.status === "better").length, checked.length)}</span>}
+          {ctx.canManage && !sup.archived_at && <button type="button" className={btnLight} onClick={() => setNewRek(true)} data-new-complaint><Plus size={14} />{tx("Reklamation")}</button>}</div>
+        {rek && !rek.length && <p className="text-sm text-slate-500">{tx("Noch keine.")}</p>}
+        <ul>{(rek || []).map((c) => (
+          <li key={c.id} className="flex flex-wrap items-start gap-x-3 gap-y-1 border-t border-slate-100 py-2 text-sm first:border-0" data-complaint-row={c.status}>
+            <Dot c={dotC[c.status]} />
+            <span className="min-w-0 flex-1"><span className="font-medium">{c.ref_no}</span> · {dmyIso(isoDay(c.created_at))} · {tx(KIND_T[c.kind] || c.kind)}{c.item_name ? ` · ${c.item_name}` : ""}
+              {c.description && <span className="block text-slate-600">„{c.description.length > 160 ? c.description.slice(0, 160) + " …" : c.description}“</span>}
+              <span className="block text-xs text-slate-500">{c.sent_at ? tx("per E-Mail gesendet am {0}", dmyIso(isoDay(c.sent_at))) : tx("nur gespeichert")} · {c.status === "open" ? tx("noch offen") : `${c.status === "better" ? tx("Besser geworden") : tx("Nicht besser")} – ${tx("geprüft {0} von {1}", dmyIso(isoDay(c.checked_at)), c.checked_by_name || "?")}`}</span></span>
+            {ctx.canManage && (c.status === "open"
+              ? <span className="flex flex-wrap gap-1.5"><button type="button" className="rounded-lg border border-emerald-300 bg-white px-2 py-1 text-xs text-emerald-700 hover:bg-emerald-50" onClick={() => setStatus(c, "better")} data-rek-better>✓ {tx("Besser geworden")}</button><button type="button" className="rounded-lg border border-rose-300 bg-white px-2 py-1 text-xs text-rose-700 hover:bg-rose-50" onClick={() => setStatus(c, "not_better")}>✗ {tx("Nicht besser")}</button></span>
+              : <button type="button" className="text-xs text-slate-500 underline" onClick={() => setStatus(c, "open")}>{tx("wieder öffnen")}</button>)}
+          </li>))}</ul>
+      </div>
+
+      <div className={card}>
+        <div className="mb-2 flex flex-wrap items-center gap-2"><span className="flex-1 text-sm font-semibold text-slate-800">{tx("Verlauf: Bestellungen und Lieferungen")}</span>
+          <button type="button" className={btnLight} onClick={csv} disabled={!rows.length}>{tx("Excel (CSV)")}</button></div>
+        {orders && !rows.length && <p className="text-sm text-slate-500">{tx("Noch keine Bestellungen oder Lieferungen.")}</p>}
+        {rows.length > 0 && <div className="overflow-x-auto"><table className="w-full text-sm" data-supplier-history>
+          <thead className="text-left text-xs text-slate-500"><tr><th className="py-1 pr-3">{tx("Bestellt am")}</th><th className="pr-3">{tx("Artikel")}</th><th className="pr-3 text-right">{tx("Menge")}</th><th className="pr-3">{tx("Geliefert")}</th><th className="text-right">{tx("Preis")}</th></tr></thead>
+          <tbody>{rows.map((r) => r.o ? (
+            <tr key={r.k} className="border-t border-slate-100">
+              <td className="py-1.5 pr-3">{dmyIso(r.date)}</td><td className="pr-3">{r.item ? r.item.name : "?"}</td>
+              <td className="pr-3 text-right">{r.o.qty != null && r.item ? `${String(r2(r.o.qty)).replace(".", ",")} ${orderUnit(r.item)}` : "–"}</td>
+              <td className="pr-3">{r.o.closed_reason === "cancelled" ? <span className="text-slate-400">{tx("storniert")}</span> : r.o.received_at
+                ? <span className="inline-flex items-center gap-1.5"><Dot c={leadDays(r.o) <= (ctx.overdueDays || 7) ? "#16A34A" : "#DC2626"} />{dmyIso(isoDay(r.o.received_at))} ({tx("{0} T.", leadDays(r.o))}){r.o.qty != null && r.o.received_qty != null && Number(r.o.received_qty) < Number(r.o.qty) && r.item ? ` · ${tx("Teil: {0} von {1}", fmtQty(r.item, r.o.received_qty), fmtQty(r.item, r.o.qty))}` : ""}</span>
+                : <span className="inline-flex items-center gap-1.5"><Dot c="#F59E0B" />{tx("offen")}</span>}</td>
+              <td className="text-right">{r.o.price != null ? eur(r.o.price) : "–"}</td>
+            </tr>) : (
+            <tr key={r.k} className="border-t border-slate-100 text-slate-600">
+              <td className="py-1.5 pr-3">–</td><td className="pr-3">{r.item ? r.item.name : "?"}</td><td className="pr-3 text-right">–</td>
+              <td className="pr-3">{dmyIso(r.date)} · {r.item ? fmtQty(r.item, r.m.qty) : r.m.qty} <span className="text-xs text-slate-400">({tx("ohne Bestellung")})</span></td><td className="text-right">–</td>
+            </tr>))}</tbody></table></div>}
+      </div>
+      {edit && <SupplierDialog ctx={ctx} sup={sup} onClose={() => setEdit(false)} onSaved={() => setEdit(false)} />}
+      {newRek && <ComplaintDialog ctx={ctx} init={{ supplier_id: sup.id }} onClose={() => setNewRek(false)} onSaved={(ref, sent) => { setNewRek(false); setMsg({ kind: "ok", text: sent ? tx("{0} gespeichert und per E-Mail gesendet.", ref) : tx("{0} gespeichert.", ref) }); setRev((x) => x + 1); }} />}
+    </div>
+  );
+}
+
+// Bestellungen (12.12.2026): aufklappbare Bereiche – Zu bestellen · Preisanfragen · Bestellt · Wareneingang
+function Section({ id, title, dots, open, onToggle, children, extra }) {
+  return (
+    <section className="overflow-hidden rounded-xl border border-slate-200 bg-white" data-order-section={id}>
+      <button type="button" className="flex w-full items-center gap-2 px-3 py-2.5 text-left" aria-expanded={open} onClick={onToggle}>
+        <span className={`text-slate-500 transition-transform ${open ? "rotate-90" : ""}`} aria-hidden="true">›</span>
+        <span className="flex-1 text-sm font-semibold text-slate-800">{title}</span>
+        {extra}
+        <span className="flex gap-[3px]">{dots.map(([n, bg, fg], i) => n ? <span key={i} style={{ minWidth: 19, height: 19, borderRadius: 10, background: bg, color: fg, fontSize: 11, fontWeight: 700, display: "inline-grid", placeItems: "center", padding: "0 5px" }}>{n}</span> : null)}</span>
+      </button>
+      {open && <div className="border-t border-slate-100">{children}</div>}
+    </section>
+  );
+}
+
+function rfqMail({ sup, item, qty, replyBy, note, ref, orgName, userName, lang, orderNo }) {
+  const en = lang === "en";
+  const unit = item ? orderUnit(item) : "";
+  const lines = [
+    en ? (sup.contact ? `Dear ${sup.contact},` : "Dear Sir or Madam,") : (sup.contact ? `Guten Tag ${sup.contact},` : "Sehr geehrte Damen und Herren,"), "",
+    en ? "we kindly ask for your quotation for the following item:" : "wir bitten Sie um ein Angebot für folgenden Artikel:", "",
+    `${en ? "Item:" : "Artikel:"} ${item ? item.name : "–"}${orderNo ? (en ? ` (your item no. ${orderNo})` : ` (Ihre Art.-Nr. ${orderNo})`) : ""}`,
+    `${en ? "Quantity:" : "Menge:"} ${qty ? `${String(qty).replace(".", en ? "." : ",")} ${unit}` : "–"}`,
+    ...(note ? [`${en ? "Note:" : "Hinweis:"} ${note}`] : []), "",
+    en ? `Please let us know the total price, the delivery time and how long the offer is valid${replyBy ? `, if possible by ${dmyIso(replyBy)}` : ""}.`
+       : `Bitte teilen Sie uns den Gesamtpreis, die Lieferzeit und die Gültigkeit Ihres Angebots mit${replyBy ? ` – wenn möglich bis zum ${dmyIso(replyBy)}` : ""}.`,
+    `${en ? "Our reference" : "Unsere Referenz"}: ${ref || (en ? "(assigned when saved)" : "(wird beim Speichern vergeben)")}${sup.customer_no ? (en ? ` · Customer no. ${sup.customer_no}` : ` · Kunden-Nr. ${sup.customer_no}`) : ""}`,
+    "", en ? "Kind regards" : "Mit freundlichen Grüßen", userName || "", orgName || "",
+  ];
+  const subject = en ? `Request for quotation – ${item ? item.name : ""}${sup.customer_no ? ` · Customer no. ${sup.customer_no}` : ""}` : `Preisanfrage – ${item ? item.name : ""}${sup.customer_no ? ` · Kunden-Nr. ${sup.customer_no}` : ""}`;
+  return { subject, text: lines.join("\n") };
+}
+const fillRef = (t, ref) => t.replace("(wird beim Speichern vergeben)", ref).replace("(assigned when saved)", ref);
+async function mailApi(org, body) {
+  try {
+    const res = await fetch("/api/lager/reklamation", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${org.session && org.session.access_token}` }, body: JSON.stringify(body) });
+    const j = await res.json().catch(() => ({}));
+    return res.ok && j.ok ? null : j.error || String(res.status);
+  } catch (e) { return String(e.message || e); }
+}
+
+function RfqDialog({ ctx, onClose, onSaved }) {
+  const { org, sb, d } = ctx;
+  const [itemId, setItemId] = useState("");
+  const [qty, setQty] = useState("");
+  const [replyBy, setReplyBy] = useState("");
+  const [note, setNote] = useState("");
+  const [sel, setSel] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  const item = d.items.find((x) => x.id === itemId) || null;
+  const linked = item ? ctx.supsOf(item.id).map((l) => ctx.supById(l.supplier_id)).filter((x) => x && !x.archived_at) : [];
+  const others = ctx.activeSups().filter((x) => !linked.some((y) => y.id === x.id));
+  const userName = (org.session && org.session.user && ((org.session.user.user_metadata || {}).full_name || org.session.user.email)) || "";
+  const pick = (id) => { setItemId(id); const l = id ? ctx.supsOf(id).map((x) => x.supplier_id) : []; setSel(l.filter((sid) => { const x = ctx.supById(sid); return x && !x.archived_at; })); };
+  const prev = sel.length ? ctx.supById(sel[0]) : null;
+  const mailOf = (sup, ref) => { const l = item && ctx.supsOf(item.id).find((x) => x.supplier_id === sup.id); return rfqMail({ sup, item, qty: num(qty), replyBy, note: note.trim(), ref, orgName: org.orgName, userName, lang: sup.lang, orderNo: l && l.order_no }); };
+  async function save(send) {
+    setMsg(null);
+    if (!item) return setMsg({ kind: "err", text: tx("Bitte einen Artikel wählen.") });
+    if (!(num(qty) > 0)) return setMsg({ kind: "err", text: tx("Bitte eine Menge größer als 0 eintragen.") });
+    if (!sel.length) return setMsg({ kind: "err", text: tx("Bitte mindestens einen Lieferanten wählen.") });
+    setBusy(true);
+    const r = await sb.from("inv_rfqs").insert({ org_id: org.orgId, item_id: item.id, item_name: item.name, qty: num(qty), reply_by: replyBy || null, note: note.trim() || null }).select("id, ref_no").single();
+    if (r.error) { setBusy(false); return setMsg({ kind: "err", text: errText(r.error) }); }
+    const offs = sel.map((sid) => { const m = mailOf(ctx.supById(sid), r.data.ref_no); return { rfq_id: r.data.id, org_id: org.orgId, supplier_id: sid, mail_subject: fillRef(m.subject, r.data.ref_no), mail_text: fillRef(m.text, r.data.ref_no) }; });
+    const o = await sb.from("inv_rfq_offers").insert(offs).select("id, supplier_id, mail_subject, mail_text");
+    if (o.error) { setBusy(false); return setMsg({ kind: "err", text: errText(o.error) }); }
+    const fails = [];
+    if (send) for (const x of o.data || []) { const sp = ctx.supById(x.supplier_id); if (!sp || !sp.email) { fails.push(`${sp ? sp.name : "?"}: ${tx("keine E-Mail")}`); continue; } const e = await mailApi(org, { type: "rfq", id: x.id, subject: x.mail_subject, text: x.mail_text }); if (e) fails.push(`${sp.name}: ${e}`); }
+    setBusy(false);
+    onSaved(r.data.ref_no, send, fails);
+  }
+  return (
+    <Modal title={tx("Neue Preisanfrage")} onClose={onClose} wide>
+      <div className="space-y-3" data-rfq-form>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <label className="block sm:col-span-2"><span className={lbl}>{tx("Artikel")} *</span>
+            <select className={inp} value={itemId} onChange={(e) => pick(e.target.value)} data-rfq-item><option value="">{tx("– Artikel wählen –")}</option>{d.items.filter((x) => x.active).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
+          <label className="block"><span className={lbl}>{item ? tx("Menge ({0}) *", orderUnit(item)) : tx("Menge") + " *"}</span><input className={inp} inputMode="decimal" value={qty} onChange={(e) => setQty(e.target.value)} data-rfq-qty /></label>
+          <label className="block"><span className={lbl}>{tx("Antwort erbeten bis")}</span><input type="date" className={inp} min={today()} value={replyBy} onChange={(e) => setReplyBy(e.target.value)} /></label>
+          <label className="block sm:col-span-2"><span className={lbl}>{tx("Hinweis an die Lieferanten – optional")}</span><input className={inp} maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} placeholder={tx("z. B. Lieferung bis Monatsende nötig")} /></label>
+        </div>
+        <div>
+          <div className={lbl}>{tx("Anfragen bei")} *</div>
+          {!ctx.activeSups().length && <p className="text-sm text-slate-500">{tx("Noch keine Lieferanten angelegt (Menü „Lieferanten“).")}</p>}
+          <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+            {[...linked, ...others].map((x) => (
+              <label key={x.id} className="flex items-center gap-1.5 text-sm"><input type="checkbox" checked={sel.includes(x.id)} onChange={(e) => setSel(e.target.checked ? [...sel, x.id] : sel.filter((y) => y !== x.id))} data-rfq-sup />
+                {x.name}{linked.some((y) => y.id === x.id) ? <span className="text-xs text-slate-400">({tx("für diesen Artikel")})</span> : null}{!x.email ? <span className="text-xs text-rose-600">· {tx("keine E-Mail")}</span> : null}</label>))}
+          </div>
+        </div>
+        {prev && item && (() => { const m = mailOf(prev, null); return (
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3" data-rfq-preview>
+            <div className="mb-1 text-xs text-slate-500">{tx("Vorschau der E-Mail an {0} – jeder Lieferant bekommt seine eigene", prev.name)}</div>
+            <div className="mb-1 text-sm font-medium">{m.subject}</div>
+            <pre className="whitespace-pre-wrap text-[12.5px] text-slate-700">{m.text}</pre>
+          </div>); })()}
+        <Msg msg={msg} />
+        <div className="flex flex-wrap justify-end gap-2">
+          <button type="button" className={btnLight} onClick={onClose}>{tx("Abbrechen")}</button>
+          <button type="button" className={btnLight} disabled={busy} onClick={() => save(false)}>{tx("Nur anlegen")}</button>
+          <button type="button" className={btnPrimary} disabled={busy} onClick={() => save(true)} data-rfq-send>{busy ? tx("Sendet …") : tx("Anlegen und per E-Mail senden")}</button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function OfferDialog({ ctx, off, rfq, onClose, onDone }) {
+  const { sb } = ctx;
+  const sup = ctx.supById(off.supplier_id);
+  const [f, setF] = useState({ price: off.price != null ? String(off.price).replace(".", ",") : "", lead: off.lead_days != null ? String(off.lead_days) : "", valid: off.valid_until || "", note: off.note || "" });
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  async function save(declined) {
+    const p = num(f.price);
+    if (!declined && !(p >= 0)) return setMsg({ kind: "err", text: tx("Bitte einen gültigen Preis eintragen.") });
+    setBusy(true);
+    const r = await sb.from("inv_rfq_offers").update(declined ? { status: "declined", note: f.note.trim() || null }
+      : { status: "offered", price: p, lead_days: f.lead.trim() ? Math.max(0, Math.round(num(f.lead))) : null, valid_until: f.valid || null, note: f.note.trim() || null }).eq("id", off.id);
+    setBusy(false);
+    if (r.error) return setMsg({ kind: "err", text: errText(r.error) });
+    onDone();
+  }
+  return (
+    <Modal title={tx("Angebot von {0}", sup ? sup.name : "?")} onClose={onClose}>
+      <div className="space-y-3" data-offer-form>
+        <p className="text-sm text-slate-600">{rfq.ref_no} · {rfq.item_name} · {String(r2(Number(rfq.qty))).replace(".", ",")}</p>
+        <div className="grid gap-3 sm:grid-cols-3">
+          <label className="block"><span className={lbl}>{tx("Preis gesamt (€)")} *</span><input className={inp} inputMode="decimal" value={f.price} onChange={(e) => setF({ ...f, price: e.target.value })} data-offer-price /></label>
+          <label className="block"><span className={lbl}>{tx("Lieferzeit (Tage)")}</span><input className={inp} inputMode="numeric" value={f.lead} onChange={(e) => setF({ ...f, lead: e.target.value })} /></label>
+          <label className="block"><span className={lbl}>{tx("Gültig bis")}</span><input type="date" className={inp} value={f.valid} onChange={(e) => setF({ ...f, valid: e.target.value })} /></label>
+        </div>
+        <label className="block"><span className={lbl}>{tx("Notiz")}</span><input className={inp} maxLength={1000} value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} placeholder={tx("z. B. Mindestbestellwert, Versandkosten")} /></label>
+        <Msg msg={msg} />
+        <div className="flex flex-wrap justify-end gap-2">
+          <button type="button" className="mr-auto text-sm text-rose-700 underline" disabled={busy} onClick={() => save(true)}>{tx("Kein Angebot / Absage")}</button>
+          <button type="button" className={btnLight} onClick={onClose}>{tx("Abbrechen")}</button>
+          <button type="button" className={btnPrimary} disabled={busy} onClick={() => save(false)} data-offer-save>{tx("Speichern")}</button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function ReceiveDialog({ ctx, o, onClose, onDone, onComplaint }) {
+  const { sb, d, mainId, tree } = ctx;
+  const it = d.items.find((x) => x.id === o.item_id);
+  const open0 = o.qty != null ? Math.max(0, r2(Number(o.qty) - Number(o.received_qty || 0))) : "";
+  const [f, setF] = useState({ qty: open0 === "" ? "" : String(open0).replace(".", ","), ls: "", lot: "", exp: "", to: it ? mainId(it) : null, close: false, note: "" });
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  const sup = supName(ctx, o.supplier_id, o.supplier);
+  async function go() {
+    setMsg(null);
+    const q = num(f.qty);
+    if (!(q > 0)) return setMsg({ kind: "err", text: tx("Bitte eine Menge größer als 0 eintragen.") });
+    if (!f.to) return setMsg({ kind: "err", text: tx("Bitte einen Lagerort wählen.") });
+    if (it && it.track_lot && !f.lot.trim()) return setMsg({ kind: "err", text: tx("Bitte die Lot-Nummer eintragen.") });
+    if (it && it.track_expiry && !f.exp) return setMsg({ kind: "err", text: tx("Bitte das Verfallsdatum eintragen.") });
+    setBusy(true);
+    const r = await sb.rpc("inv_receive", { p_order: o.id, p_qty: q, p_to: f.to, p_lot: f.lot.trim(), p_expiry: f.exp || null, p_delivery: f.ls.trim() || null, p_close: f.close, p_note: f.note.trim() || null });
+    setBusy(false);
+    if (r.error) return setMsg({ kind: "err", text: errText(r.error) });
+    onDone(r.data);
+  }
+  return (
+    <Modal title={tx("Wareneingang · {0}", o.order_no || "")} onClose={onClose}>
+      <div className="space-y-3" data-receive-form>
+        <p className="text-sm text-slate-600">{it ? it.name : "?"}{sup ? ` · ${sup}` : ""}{o.qty != null && it ? ` · ${tx("bestellt {0} · bisher erhalten {1} · offen {2}", `${String(r2(o.qty)).replace(".", ",")} ${orderUnit(it)}`, String(r2(o.received_qty || 0)).replace(".", ","), String(open0).replace(".", ","))}` : ""}</p>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="block"><span className={lbl}>{tx("Jetzt erhalten ({0})", it ? orderUnit(it) : "")} *</span><input className={inp} inputMode="decimal" value={f.qty} onChange={(e) => setF({ ...f, qty: e.target.value })} data-receive-qty /></label>
+          <label className="block"><span className={lbl}>{tx("Lieferschein-Nr. (optional)")}</span><input className={inp} maxLength={120} value={f.ls} onChange={(e) => setF({ ...f, ls: e.target.value })} data-receive-ls /></label>
+          {(!it || it.track_lot) && <label className="block"><span className={lbl}>Lot{it && it.track_lot ? " *" : ""}</span><input className={inp} value={f.lot} onChange={(e) => setF({ ...f, lot: e.target.value })} /></label>}
+          {(!it || it.track_expiry) && <label className="block"><span className={lbl}>{tx("Verwendbar bis")}{it && it.track_expiry ? " *" : ""}</span><input type="date" className={inp} value={f.exp} onChange={(e) => setF({ ...f, exp: e.target.value })} /></label>}
+          <label className="block sm:col-span-2"><span className={lbl}>{tx("Lagerort")}</span><LocSelect tree={tree} value={f.to} onChange={(v) => setF({ ...f, to: v })} /></label>
+        </div>
+        {o.qty != null && <label className="flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={f.close} onChange={(e) => setF({ ...f, close: e.target.checked })} />{tx("Rest kommt nicht mehr – Bestellung abschließen")}</label>}
+        <Msg msg={msg} />
+        <div className="flex flex-wrap justify-end gap-2">
+          {o.supplier_id && <button type="button" className={`${btnLight} mr-auto`} onClick={onComplaint}>{tx("Reklamation")}</button>}
+          <button type="button" className={btnLight} onClick={onClose}>{tx("Abbrechen")}</button>
+          <button type="button" className={btnPrimary} disabled={busy} onClick={go} data-receive-go>{busy ? tx("Speichert …") : tx("Einbuchen")}</button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function OrdersView({ ctx, alerts }) {
+  const { org, sb, d, orderOf, mainPlaces, load } = ctx;
+  const [open, setOpen] = useState(() => ({ to: true }));
+  const tog = (k) => setOpen((p) => ({ ...p, [k]: !p[k] }));
+  const [dlg, setDlg] = useState(null);
+  const [pick, setPick] = useState(false);
+  const [pickId, setPickId] = useState("");
+  const [unitF, setUnitF] = useState("");
+  const [listDlg, setListDlg] = useState(false);
+  const [rfqNew, setRfqNew] = useState(false);
+  const [offDlg, setOffDlg] = useState(null);
+  const [recv, setRecv] = useState(null);
+  const [rek, setRek] = useState(null);
+  const [msg, setMsg] = useState(null);
+  const [rfqs, setRfqs] = useState([]);
+  const [offers, setOffers] = useState([]);
+  const [noLs, setNoLs] = useState([]);
+  const [rev, setRev] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    const since = new Date(Date.now() - 60 * 86400000).toISOString();
+    Promise.all([
+      sb.from("inv_rfqs").select("*").eq("org_id", org.orgId).eq("status", "open").order("created_at", { ascending: false }),
+      sb.from("inv_rfq_offers").select("*").eq("org_id", org.orgId),
+      sb.from("inv_moves").select("id, at, item_id, qty, supplier, supplier_id, order_id, delivery_note, voided_at").eq("org_id", org.orgId).eq("kind", "in").is("voided_at", null).is("delivery_note", null).gte("at", since).order("at", { ascending: false }).limit(100),
+    ]).then(([a, b, c]) => { if (!alive) return; setRfqs(a.error ? [] : a.data || []); setOffers(b.error ? [] : b.data || []); setNoLs(c.error ? [] : (c.data || []).filter((m) => m.order_id || m.supplier_id || m.supplier)); });
+    return () => { alive = false; };
+  }, [sb, org.orgId, rev]);
+  const reload = async () => { await load(); setRev((x) => x + 1); };
+  const toOrder = [...new Map(alerts.filter((a) => a.kind === "low" && a.main && !orderOf(a.item.id) && ctx.inUnit(a.item.id, unitF)).map((a) => [a.item.id, a])).values()];
+  const openO = (d.orders || []).filter((o) => ctx.inUnit(o.item_id, unitF)).sort((a, b) => (a.ordered_on || "").localeCompare(b.ordered_on || ""));
+  const itemOf = (id) => d.items.find((x) => x.id === id);
+  const atMain = (it) => { const ids = mainPlaces(it).map((p) => p.location_id); return d.stock.filter((s) => s.item_id === it.id && (!ids.length || ids.includes(s.location_id))).reduce((a, s) => a + Number(s.qty), 0); };
+  const age = (o) => -daysTo(o.ordered_on);
+  const nf = (n) => (n == null ? "–" : String(r2(Number(n))).replace(".", ","));
+  async function award(rfq, off) {
+    const sp = ctx.supById(off.supplier_id);
+    if (!window.confirm(tx("{0} mit {1} beauftragen? Daraus wird eine Bestellung.", rfq.ref_no, sp ? sp.name : "?"))) return;
+    const ins = await sb.from("inv_orders").insert({ org_id: org.orgId, item_id: rfq.item_id, ordered_on: today(), qty: rfq.qty, supplier_id: off.supplier_id, supplier: sp ? sp.name : null, price: off.price, rfq_id: rfq.id, note: `${tx("aus Preisanfrage")} ${rfq.ref_no}` }).select("id, order_no").single();
+    if (ins.error) return setMsg({ kind: "err", text: errText(ins.error) });
+    await notePrice(sb, rfq.item_id, off.supplier_id, off.price, rfq.qty);
+    await sb.from("inv_rfq_offers").update({ status: "won" }).eq("id", off.id);
+    await sb.from("inv_rfq_offers").update({ status: "lost" }).eq("rfq_id", rfq.id).neq("id", off.id).in("status", ["asked", "offered"]);
+    await sb.from("inv_rfqs").update({ status: "ordered", order_id: ins.data.id }).eq("id", rfq.id);
+    setMsg({ kind: "ok", text: tx("Bestellung {0} bei {1} angelegt.", ins.data.order_no, sp ? sp.name : "?") });
+    setOpen((p) => ({ ...p, ord: true })); await reload();
+  }
+  async function closeRfq(rfq) {
+    if (!window.confirm(tx("{0} ohne Bestellung schließen?", rfq.ref_no))) return;
+    const r = await sb.from("inv_rfqs").update({ status: "closed" }).eq("id", rfq.id);
+    if (r.error) return setMsg({ kind: "err", text: errText(r.error) });
+    setRev((x) => x + 1);
+  }
+  async function addLs(m) {
+    const v = window.prompt(tx("Lieferschein-Nr. für die Lieferung vom {0}:", dmyIso(isoDay(m.at))));
+    if (v == null || !v.trim()) return;
+    const r = await sb.rpc("inv_set_delivery_note", { p_move: m.id, p_delivery: v.trim() });
+    if (r.error) return setMsg({ kind: "err", text: errText(r.error) });
+    await reload();
+  }
+  const rowCls = "flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-slate-100 px-3 py-2 text-sm last:border-0";
+  return (
+    <div className="space-y-2.5" data-orders-view>
+      <div className="flex flex-wrap items-center gap-2">
+        <UnitFilter ctx={ctx} value={unitF} onChange={setUnitF} />
+        {ctx.canManage && <div className="ml-auto flex flex-wrap gap-2">
+          <button type="button" className={btnLight} onClick={() => setRfqNew(true)} data-rfq-new><Plus size={15} />{tx("Preisanfrage")}</button>
+          <button type="button" className={btnLight} onClick={() => setPick(true)} data-order-any><Plus size={15} />{tx("Artikel bestellen")}</button>
+          <button type="button" className={btnPrimary} disabled={!toOrder.length} onClick={() => setListDlg(true)}>🧾 {tx("Bestellliste ({0})", toOrder.length)}</button></div>}
+      </div>
+      <Msg msg={msg} />
+
+      <Section id="to" title={tx("Zu bestellen")} dots={[[toOrder.length, "#DC2626", "#fff"]]} open={!!open.to} onToggle={() => tog("to")}>
+        {toOrder.length ? <ul>{toOrder.map((a) => { const it = a.item; const sp = ctx.prefSup(it.id); const nSup = ctx.supsOf(it.id).length; return (
+          <li key={it.id} className={rowCls} data-order-row>
+            <Dot c={DOT_C.low} />
+            <span className="min-w-0 flex-1"><span className="font-medium">{it.name}</span> · {tx("{0} von mindestens {1}", fmtQty(it, atMain(it)), fmtQty(it, it.min_qty))}
+              <span className="block text-xs text-slate-500">{nSup > 1 ? tx("{0} Lieferanten", nSup) : sp ? `${tx("Lieferant")}: ${sp.name}` : tx("kein Lieferant hinterlegt")}</span></span>
+            {ctx.canManage ? <button type="button" data-order-btn className="inline-flex items-center gap-1 rounded-lg border border-rose-400 bg-white px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-50" onClick={() => setDlg({ it })}>🛒 {tx("Bestellen")}</button>
+              : <span className={`${chip} border-rose-300 text-rose-700`}>🛒 {tx("Zu bestellen")}</span>}
+          </li>); })}</ul> : <p className="px-3 py-2.5 text-sm text-emerald-800">✓ {tx("Nichts zu bestellen – alles über der Mindestmenge.")}</p>}
+      </Section>
+
+      <Section id="rfq" title={tx("Preisanfragen")} dots={[[rfqs.length, "#7C3AED", "#fff"]]} open={!!open.rfq} onToggle={() => tog("rfq")}>
+        {!rfqs.length && <p className="px-3 py-2.5 text-sm text-slate-500">{tx("Keine offenen Preisanfragen.")}</p>}
+        {rfqs.map((q) => { const offs = offers.filter((o) => o.rfq_id === q.id); const priced = offs.filter((o) => o.status === "offered" && o.price != null);
+          const cheap = priced.length > 1 ? Math.min(...priced.map((o) => Number(o.price))) : null; const fastL = priced.filter((o) => o.lead_days != null); const fast = fastL.length > 1 ? Math.min(...fastL.map((o) => o.lead_days)) : null;
+          const it = itemOf(q.item_id); return (
+          <div key={q.id} className="border-b border-slate-100 px-3 py-2.5 last:border-0" data-rfq-row>
+            <div className="flex flex-wrap items-center gap-2 text-sm"><span className="font-medium">{q.ref_no}</span> · {q.item_name} · {nf(q.qty)} {it ? orderUnit(it) : ""}
+              <span className="text-xs text-slate-500">· {tx("angefragt {0} bei {1} Lieferanten", dmyIso(isoDay(q.created_at)), offs.length)}{q.reply_by ? ` · ${tx("Antwort bis {0}", dmyIso(q.reply_by))}` : ""}</span>
+              {ctx.canManage && <button type="button" className="ml-auto text-xs text-slate-500 underline" onClick={() => closeRfq(q)}>{tx("Anfrage schließen")}</button>}</div>
+            <div className="mt-1.5 overflow-x-auto"><table className="w-full text-sm">
+              <thead className="text-left text-xs text-slate-500"><tr><th className="py-1 pr-3">{tx("Lieferant")}</th><th className="pr-3 text-right">{tx("Preis gesamt")}</th><th className="pr-3 text-right">{tx("Lieferzeit")}</th><th className="pr-3">{tx("Gültig bis")}</th><th></th></tr></thead>
+              <tbody>{offs.map((o) => { const sp = ctx.supById(o.supplier_id); return (
+                <tr key={o.id} className="border-t border-slate-100">
+                  <td className="py-1.5 pr-3">{sp ? sp.name : "?"}{o.sent_at ? "" : <span className="ml-1 text-xs text-slate-400">({tx("nicht gesendet")})</span>}</td>
+                  <td className="pr-3 text-right">{o.status === "offered" ? <>{eur(o.price)}{cheap != null && Number(o.price) === cheap && <span className="ml-1 text-[11px] font-semibold text-emerald-700">{tx("günstigster")}</span>}</> : o.status === "declined" ? <span className="text-slate-400">{tx("Absage")}</span> : "–"}</td>
+                  <td className="pr-3 text-right">{o.status === "offered" && o.lead_days != null ? <>{tx("{0} Tage", o.lead_days)}{fast != null && o.lead_days === fast && <span className="ml-1 text-[11px] font-semibold text-emerald-700">{tx("schnellster")}</span>}</> : "–"}</td>
+                  <td className="pr-3">{o.status === "offered" ? (o.valid_until ? dmyIso(o.valid_until) : "–") : o.status === "asked" ? <span className="text-xs text-slate-500">{tx("noch keine Antwort")}</span> : ""}</td>
+                  <td className="whitespace-nowrap text-right">{ctx.canManage && <span className="inline-flex gap-1.5">
+                    <button type="button" className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs" onClick={() => setOffDlg({ off: o, rfq: q })} data-offer-open>{o.status === "asked" ? tx("Angebot eintragen") : tx("Ändern")}</button>
+                    {o.status === "offered" && <button type="button" className="rounded-lg bg-teal-700 px-2 py-1 text-xs font-semibold text-white hover:bg-teal-800" onClick={() => award(q, o)} data-offer-award>{tx("Beauftragen")}</button>}</span>}</td>
+                </tr>); })}</tbody></table></div>
+          </div>); })}
+      </Section>
+
+      <Section id="ord" title={tx("Bestellt")} dots={[[openO.length, "#F59E0B", "#422006"]]} open={!!open.ord} onToggle={() => tog("ord")}>
+        {openO.length ? <ul>{openO.map((o) => { const it = itemOf(o.item_id); if (!it) return null; const late = age(o) > (ctx.overdueDays || 7); return (
+          <li key={o.id} className={rowCls}>
+            <Dot c={late ? DOT_C.low : DOT_C.ord} />
+            <span className="min-w-0 flex-1"><span className="font-medium">{it.name}</span>{o.qty != null ? ` · ${nf(o.qty)} ${orderUnit(it)}` : ""}
+              <span className="block text-xs text-slate-500">{o.order_no ? `${o.order_no} · ` : ""}{tx("bestellt am {0}", dmyIso(o.ordered_on))} ({tx("vor {0} Tagen", age(o))}){supName(ctx, o.supplier_id, o.supplier) ? ` · ${supName(ctx, o.supplier_id, o.supplier)}` : ""}{o.price != null ? ` · ${eur(o.price)}` : ""}{late ? ` · ${tx("überfällig")}` : ""}</span></span>
+            {ctx.canManage && <button type="button" className="text-xs underline" onClick={() => setDlg({ it, o })}>{tx("Ändern")}</button>}
+          </li>); })}</ul> : <p className="px-3 py-2.5 text-sm text-slate-500">{tx("Keine offenen Bestellungen.")}</p>}
+      </Section>
+
+      <Section id="in" title={tx("Wareneingang")} dots={[[noLs.length, "#64748B", "#fff"]]} open={!!open.in} onToggle={() => tog("in")} extra={openO.length ? <span className="text-xs text-slate-500">{tx("{0} Lieferungen erwartet", openO.length)}</span> : null}>
+        {openO.length ? <div className="overflow-x-auto"><table className="w-full text-sm" data-receive-table>
+          <thead className="bg-slate-50 text-left text-xs text-slate-500"><tr><th className="px-3 py-1.5">{tx("Bestell-Nr.")}</th><th className="pr-3">{tx("Lieferant")}</th><th className="pr-3">{tx("Artikel")}</th><th className="pr-3 text-right">{tx("Bestellt")}</th><th className="pr-3 text-right">{tx("Erhalten")}</th><th className="pr-3 text-right">{tx("Offen")}</th><th></th></tr></thead>
+          <tbody>{openO.map((o) => { const it = itemOf(o.item_id); if (!it) return null; const rest = o.qty != null ? Math.max(0, r2(Number(o.qty) - Number(o.received_qty || 0))) : null; return (
+            <tr key={o.id} className="border-t border-slate-100">
+              <td className="px-3 py-2">{o.order_no || "–"}</td><td className="pr-3">{supName(ctx, o.supplier_id, o.supplier) || "–"}</td><td className="pr-3">{it.name}</td>
+              <td className="pr-3 text-right">{nf(o.qty)}</td><td className="pr-3 text-right">{nf(o.received_qty || 0)}</td><td className={`pr-3 text-right ${o.received_qty ? "font-semibold text-amber-700" : ""}`}>{rest == null ? "–" : nf(rest)}</td>
+              <td className="pr-3 text-right">{ctx.canManage && <button type="button" className="rounded-lg bg-teal-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-teal-800" onClick={() => setRecv(o)} data-receive-open>{tx("Empfangen")}</button>}</td>
+            </tr>); })}</tbody></table></div> : <p className="px-3 py-2.5 text-sm text-slate-500">{tx("Keine Lieferung erwartet.")}</p>}
+        {noLs.length > 0 && (
+          <div className="border-t border-slate-100 px-3 py-2" data-no-ls>
+            <div className="mb-1 text-xs font-medium text-slate-500">{tx("Lieferschein fehlt (letzte 60 Tage)")}</div>
+            <ul>{noLs.map((m) => { const it = itemOf(m.item_id); return (
+              <li key={m.id} className="flex flex-wrap items-center gap-2 py-1 text-sm"><Dot c="#64748B" />
+                <span className="flex-1">{dmyIso(isoDay(m.at))} · {it ? `${it.name} · ${fmtQty(it, m.qty)}` : "?"}{supName(ctx, m.supplier_id, m.supplier) ? ` · ${supName(ctx, m.supplier_id, m.supplier)}` : ""}</span>
+                {ctx.canManage && <button type="button" className="text-xs underline" onClick={() => addLs(m)} data-add-ls>{tx("Lieferschein nachtragen")}</button>}</li>); })}</ul>
+          </div>)}
+      </Section>
+
+      {pick && (
+        <Modal title={tx("Artikel bestellen")} onClose={() => setPick(false)}>
+          <div className="space-y-3">
+            <p className="text-sm text-slate-600">{tx("Jeden Artikel bestellen – auch wenn die Mindestmenge noch nicht erreicht ist.")}</p>
+            <select className={inp} value={pickId} onChange={(e) => setPickId(e.target.value)} data-order-pick>
+              <option value="">{tx("– Artikel wählen –")}</option>
+              {d.items.filter((x) => x.active && !orderOf(x.id)).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+            </select>
+            <div className="flex justify-end gap-2"><button type="button" className={btnLight} onClick={() => setPick(false)}>{tx("Abbrechen")}</button>
+              <button type="button" className={btnPrimary} disabled={!pickId} onClick={() => { setPick(false); setDlg({ it: itemOf(pickId) }); setPickId(""); }}>{tx("Weiter")}</button></div>
+          </div>
+        </Modal>)}
+      {dlg && <OrderDialog ctx={ctx} it={dlg.it} o={dlg.o} onClose={() => { setDlg(null); setRev((x) => x + 1); }} />}
+      {listDlg && <OrderListDialog ctx={ctx} items={toOrder.map((a) => a.item)} unitId={unitF} onClose={() => setListDlg(false)} />}
+      {rfqNew && <RfqDialog ctx={ctx} onClose={() => setRfqNew(false)} onSaved={(ref, sent, fails) => { setRfqNew(false); setOpen((p) => ({ ...p, rfq: true })); setMsg(fails.length ? { kind: "warn", text: tx("{0} angelegt. Nicht gesendet: {1}", ref, fails.join("; ")) } : { kind: "ok", text: sent ? tx("{0} angelegt und per E-Mail gesendet.", ref) : tx("{0} angelegt.", ref) }); setRev((x) => x + 1); }} />}
+      {offDlg && <OfferDialog ctx={ctx} off={offDlg.off} rfq={offDlg.rfq} onClose={() => setOffDlg(null)} onDone={() => { setOffDlg(null); setRev((x) => x + 1); }} />}
+      {recv && <ReceiveDialog ctx={ctx} o={recv} onClose={() => setRecv(null)} onComplaint={() => { setRek({ supplier_id: recv.supplier_id, item_id: recv.item_id }); }}
+        onDone={(res) => { setRecv(null); setMsg({ kind: "ok", text: res && res.closed ? tx("Eingebucht – Bestellung abgeschlossen.") : tx("Eingebucht – Rest bleibt offen.") }); reload(); }} />}
+      {rek && <ComplaintDialog ctx={ctx} init={rek} onClose={() => setRek(null)} onSaved={(ref, sent) => { setRek(null); setMsg({ kind: "ok", text: sent ? tx("{0} gespeichert und per E-Mail gesendet.", ref) : tx("{0} gespeichert.", ref) }); }} />}
+    </div>
+  );
+}
+
+// Artikel → Lieferanten (mehrere, einer bevorzugt)
+function ItemSuppliersEdit({ ctx, rows, setRows, ro }) {
+  const act = ctx.activeSups();
+  const setRow = (i, k, v) => setRows(rows.map((r, j) => (j === i ? { ...r, [k]: v } : k === "preferred" && v ? { ...r, preferred: false } : r)));
+  return (
+    <div className="sm:col-span-3" data-item-suppliers>
+      <div className="mb-1 text-xs font-medium text-slate-600">{tx("Lieferanten")} <span className="font-normal text-slate-400">{tx("– ★ = bevorzugt, wird bei Bestellung und Wareneingang vorgeschlagen")}</span></div>
+      {!act.length && !rows.length && <p className="text-xs text-slate-500">{tx("Noch keine Lieferanten angelegt (Menü „Lieferanten“).")}</p>}
+      {rows.map((r, i) => (
+        <div key={i} className="mb-1.5 flex flex-wrap items-center gap-2">
+          <button type="button" disabled={ro} className={`text-lg leading-none ${r.preferred ? "text-amber-500" : "text-slate-300"}`} aria-label={tx("bevorzugt")} aria-pressed={!!r.preferred} onClick={() => setRow(i, "preferred", !r.preferred)}>{r.preferred ? "★" : "☆"}</button>
+          <select className={`${inpBase} w-48`} disabled={ro} value={r.supplier_id} onChange={(e) => setRow(i, "supplier_id", e.target.value)}>
+            <option value="">{tx("– Lieferant –")}</option>
+            {(ctx.d.suppliers || []).filter((x) => !x.archived_at || x.id === r.supplier_id).map((x) => <option key={x.id} value={x.id}>{x.name}{x.archived_at ? ` (${tx("archiviert")})` : ""}</option>)}
+          </select>
+          <input className={`${inpBase} w-36`} disabled={ro} placeholder={tx("Art.-Nr. beim Lieferanten")} maxLength={80} value={r.order_no || ""} onChange={(e) => setRow(i, "order_no", e.target.value)} />
+          <span className="text-xs text-slate-500" data-last-price>{r.price != null ? tx("zuletzt {0} je Bestelleinheit", eur(r.price)) : tx("noch kein Preis – kommt aus Angebot oder Bestellung")}</span>
+          {!ro && <button type="button" className="text-slate-400 hover:text-rose-600" aria-label={tx("Entfernen")} onClick={() => setRows(rows.filter((_, j) => j !== i))}><X size={15} /></button>}
+        </div>))}
+      {!ro && act.length > 0 && <button type="button" className={btnLight} onClick={() => setRows([...rows, { supplier_id: "", order_no: "", price: null, preferred: !rows.length }])}><Plus size={14} />{tx("Lieferant zuordnen")}</button>}
+    </div>
   );
 }
 
@@ -817,7 +1569,8 @@ function BookView({ ctx, preset }) {
   const set = (k, v) => setF((p) => ({ ...p, [k]: v }));
   const pickItem = (id) => {
     const x = d.items.find((i) => i.id === id);
-    setF((p) => ({ ...p, itemId: id, stockId: "", unit: x && x.unit_mode === "content" ? "content" : "pack", to: p.kind === "in" ? (x ? mainId(x) : null) : p.to, lot: "", expiry: "" }));
+    const ps = x ? ctx.prefSup(x.id) : null; // Skript 87: bevorzugter Lieferant vorschlagen
+    setF((p) => ({ ...p, itemId: id, stockId: "", unit: x && x.unit_mode === "content" ? "content" : "pack", to: p.kind === "in" ? (x ? mainId(x) : null) : p.to, lot: "", expiry: "", supplier: ps ? ps.name : p.supplier }));
     setMsg(null);
   };
   const setKind = (k) => setF((p) => ({ ...p, kind: k, stockId: "", to: k === "in" && it ? mainId(it) : k === "move" ? null : p.to }));
@@ -953,7 +1706,8 @@ function BookView({ ctx, preset }) {
 
       {it && f.kind === "in" && (
         <div className="grid gap-3 sm:grid-cols-2">
-          <label className="block"><span className={lbl}>{tx("Lieferant")}</span><input className={inp} value={f.supplier} onChange={(e) => set("supplier", e.target.value)} maxLength={120} /></label>
+          <label className="block"><span className={lbl}>{tx("Lieferant")}</span><input className={inp} value={f.supplier} onChange={(e) => set("supplier", e.target.value)} maxLength={120} list="inv-sup-list" data-book-sup />
+            <datalist id="inv-sup-list">{ctx.activeSups().map((x) => <option key={x.id} value={x.name} />)}</datalist></label>
           <label className="block"><span className={lbl}>{tx("Lieferschein-Nr.")}</span><input className={inp} value={f.delivery} onChange={(e) => set("delivery", e.target.value)} maxLength={80} /></label>
         </div>
       )}
@@ -1009,6 +1763,7 @@ export function ItemDialog({ ctx, item, onClose, preset, onSaved, onCopy }) {
   const [newCode, setNewCode] = useState("");
   const [uSel, setUSel] = useState(() => (item || copyOf) ? (d.itemUnits || []).filter((x) => x.item_id === (item || copyOf).id).map((x) => x.unit_id) : []);
   const [places, setPlaces] = useState(() => (item || copyOf) ? d.places.filter((p) => p.item_id === (item || copyOf).id).map((p) => ({ ...p, item_id: undefined })) : []);
+  const [sups, setSups] = useState(() => (item || copyOf) ? (d.itemSups || []).filter((x) => x.item_id === (item || copyOf).id).map((x) => ({ supplier_id: x.supplier_id, order_no: x.order_no || "", price: x.price, preferred: !!x.preferred })) : []);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(null);
   const [purge, setPurge] = useState(null);
@@ -1062,6 +1817,18 @@ export function ItemDialog({ ctx, item, onClose, preset, onSaved, onCopy }) {
     if (keep.length) {
       const x = await sb.from("inv_item_places").upsert(keep.map((p) => ({ item_id: id, location_id: p.location_id, org_id: org.orgId, is_main: !!p.is_main, min_qty: Math.max(0, r2((num(p.minIn != null ? p.minIn : p.min_qty / mul) || 0) * mul)), target_qty: Math.max(0, r2((num(p.tgtIn != null ? p.tgtIn : p.target_qty / mul) || 0) * mul)) })), { onConflict: "item_id,location_id" });
       if (x.error) { setBusy(false); await load(); return setMsg({ kind: "err", text: errText(x.error) }); }
+    }
+    // Lieferanten (Skript 87): einfach neu schreiben
+    if (ctx.canManage) {
+      const want = sups.filter((x) => x.supplier_id).filter((x, i, a) => a.findIndex((y) => y.supplier_id === x.supplier_id) === i);
+      if (want.length && !want.some((x) => x.preferred)) want[0] = { ...want[0], preferred: true };
+      const had = (d.itemSups || []).filter((x) => x.item_id === id);
+      const changed = JSON.stringify(had.map((x) => [x.supplier_id, x.order_no || "", x.price == null ? null : Number(x.price), !!x.preferred]).sort()) !== JSON.stringify(want.map((x) => [x.supplier_id, (x.order_no || "").trim(), x.price === "" || x.price == null ? null : num(x.price), !!x.preferred]).sort());
+      if (changed) {
+        const del = await sb.from("inv_item_suppliers").delete().eq("item_id", id);
+        const ins = !del.error && want.length ? await sb.from("inv_item_suppliers").insert(want.map((x) => ({ item_id: id, supplier_id: x.supplier_id, org_id: org.orgId, order_no: (x.order_no || "").trim() || null, price: x.price === "" || x.price == null || !Number.isFinite(num(x.price)) ? null : num(x.price), preferred: !!x.preferred }))) : del;
+        if (ins.error) { setBusy(false); await load(); return setMsg({ kind: "err", text: errText(ins.error) }); }
+      }
     }
     setBusy(false);
     await load(); if (onSaved) onSaved(r.data); onClose();
@@ -1190,6 +1957,7 @@ export function ItemDialog({ ctx, item, onClose, preset, onSaved, onCopy }) {
               {toggle("cold", "Kühl lagern (2–8 °C)")}
             </div>
           </div>
+          {(ctx.canManage || sups.length > 0) && <ItemSuppliersEdit ctx={ctx} rows={sups} setRows={setSups} ro={ro || !ctx.canManage} />}
           <label className="block"><span className={lbl}>{tx("Notiz")}</span><textarea rows={2} className={inp} value={f.notes || ""} onChange={(e) => set("notes", e.target.value)} maxLength={1000} /></label>
           {item && <label className="flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={!!f.active} onChange={(e) => set("active", e.target.checked)} />{tx("aktiv")}</label>}
         </fieldset>
@@ -1510,6 +2278,8 @@ function MovesView({ ctx }) {
   const [err, setErr] = useState(null);
   const [fix, setFix] = useState(null);
   const [voidM, setVoidM] = useState(null);
+  const [rekM, setRekM] = useState(null);
+  const [rekMsg, setRekMsg] = useState(null);
   const [rev, setRev] = useState(0);
   const afterChange = async () => { setFix(null); setVoidM(null); await ctx.load(); setRev((x) => x + 1); };
   const unitItems = useMemo(() => (unitF ? d.items.filter((it) => ctx.inUnit(it.id, unitF)).map((it) => it.id) : null), [unitF, d]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1552,6 +2322,8 @@ function MovesView({ ctx }) {
     <div className="space-y-3">
       {fix && <MoveFixDialog ctx={ctx} m={fix} onClose={() => setFix(null)} onDone={afterChange} />}
       {voidM && <MoveVoidDialog ctx={ctx} m={voidM} onClose={() => setVoidM(null)} onDone={afterChange} />}
+      {rekM && <ComplaintDialog ctx={ctx} init={{ supplier_id: rekM.supplier_id || ((ctx.activeSups().find((x) => rekM.supplier && x.name.toLowerCase() === rekM.supplier.toLowerCase())) || {}).id || (ctx.prefSup(rekM.item_id) || {}).id || "", item_id: rekM.item_id, move: rekM }} onClose={() => setRekM(null)} onSaved={(ref, sent) => { setRekM(null); setRekMsg({ kind: "ok", text: sent ? tx("{0} gespeichert und per E-Mail gesendet.", ref) : tx("{0} gespeichert.", ref) }); }} />}
+      <Msg msg={rekMsg} />
       <div className="flex flex-wrap items-center gap-2">
         <select className={`${inpBase} w-64`} value={itemId} onChange={(e) => setItemId(e.target.value)} aria-label={tx("Artikel")}>
           <option value="">{tx("Alle Artikel")}</option>
@@ -1599,6 +2371,8 @@ function MovesView({ ctx }) {
                 <span className="block text-xs text-slate-500">{m.from_location_id ? tree.path(m.from_location_id) : ""}{m.from_location_id && m.to_location_id ? " → " : ""}{m.to_location_id ? tree.path(m.to_location_id) : ""}{m.supplier ? ` · ${m.supplier}` : ""}{m.delivery_note ? ` · ${tx("LS")} ${m.delivery_note}` : ""}{m.note ? ` · ${m.note}` : ""}</span></span>
               {m.voided_at && <span className="w-full text-xs text-rose-700" data-move-voided>{tx("Storniert {0}", fmtAt(m.voided_at))}{m.void_reason ? ` – „${m.void_reason}“` : ""}</span>}
               {!m.voided_at && m.edited_at && <span className="w-full text-xs text-amber-700" data-move-edited>{tx("Korrigiert {0}", fmtAt(m.edited_at))}{m.edit_reason ? ` – „${m.edit_reason}“` : ""}</span>}
+              {ctx.canManage && !m.voided_at && m.kind === "in" && (ctx.d.suppliers || []).length > 0 && (
+                <button type="button" className="ml-auto shrink-0 text-xs text-slate-600 underline" onClick={() => setRekM(m)} data-move-rek>{tx("Reklamation")}</button>)}
               {ctx.isLead && !m.voided_at && (
                 <span className="ml-auto flex shrink-0 gap-1">
                   <button type="button" className={`${btnLight} px-2`} onClick={() => setFix(m)} aria-label={tx("Korrigieren")} title={tx("Korrigieren")} data-move-fix-open><PencilLine size={14} /></button>
