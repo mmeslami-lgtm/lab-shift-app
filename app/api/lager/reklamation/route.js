@@ -55,7 +55,7 @@ export async function POST(request) {
     try { await sendMail({ to: replyTo, subject: `Kopie: ${subject}`, text: `Diese ${kindWord} wurde an ${sup.data.name} <${sup.data.email.trim()}> gesendet.\n\n${text}`, fromName }); } catch (e) { /* Kopie ist nicht kritisch */ }
   }
   if (isFu) {
-    if (poIds.length) { const ps = await supabaseAdmin.from("inv_pos").select("id, followup_count").in("id", poIds).eq("org_id", c.data.org_id).eq("supplier_id", id);
+    if (poIds.length) { const ps = await supabaseAdmin.from("inv_pos").select("id, followup_count").in("id", poIds).eq("org_id", c.data.org_id); // ältere Köpfe haben den Lieferanten nur an der Position
       for (const p of ps.data || []) await supabaseAdmin.from("inv_pos").update({ followup_at: new Date().toISOString(), followup_count: (p.followup_count || 0) + 1 }).eq("id", p.id); }
     return json({ ok: true });
   }
