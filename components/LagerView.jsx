@@ -463,6 +463,7 @@ export default function LagerView() {
             </div>
           </div>
         </div>)}
+      {loaded && <DocDetailHost ctx={ctx} />}
       <nav className="lv-only-phone lv-tabbar" aria-label={tx("Hauptmenü")}>
         {[[ScanLine, "Scannen", "scan"], [Boxes, "Bestand", "stock"], [ShoppingCart, "Bestellungen", "orders", toOrderN], [ArrowLeftRight, "Buchen", "book"]].map(([Icon, label, key, badge]) => (
           <button key={key} type="button" className="relative" aria-current={tab === key && !more ? "page" : undefined} onClick={() => { setTab(key); setMore(false); window.scrollTo(0, 0); }}><Icon size={20} aria-hidden="true" /><span>{tx(label)}</span>
@@ -2181,13 +2182,56 @@ function DocCamera({ onShot, onClose, onFallback }) {
 async function signedUrl(sb, path) {
   try { const r = await sb.storage.from(LS_BUCKET).createSignedUrl(path, 900); return r.error ? null : r.data && r.data.signedUrl; } catch (e) { return null; }
 }
-async function openDoc(sb, docId) {
-  const r = await sb.from("inv_delivery_docs").select("files").eq("id", docId).maybeSingle();
-  const f = r.data && r.data.files && r.data.files[0]; if (!f) return;
-  const u = await signedUrl(sb, f); if (u) window.open(u, "_blank", "noopener");
+// Lieferschein ansehen: öffnet überall dieselbe Ansicht (DocDetailHost in LagerView / LagerScanPage)
+function openDoc(sb, docId) { if (typeof window !== "undefined" && docId) window.dispatchEvent(new CustomEvent("dg-open-doc", { detail: docId })); }
+export function DocDetailHost({ ctx }) {
+  const [id, setId] = useState(null);
+  useEffect(() => { const h = (e) => setId(e.detail); window.addEventListener("dg-open-doc", h); return () => window.removeEventListener("dg-open-doc", h); }, []);
+  return id ? <DocDetail ctx={ctx} docId={id} onClose={() => setId(null)} /> : null;
+}
+function DocDetail({ ctx, docId, onClose }) {
+  const { sb, d } = ctx;
+  const [doc, setDoc] = useState(null);
+  const [moves, setMoves] = useState([]);
+  const [urls, setUrls] = useState([]);
+  const [add, setAdd] = useState(false);
+  const [rev, setRev] = useState(0);
+  useEffect(() => { let alive = true;
+    sb.from("inv_delivery_docs").select("*").eq("id", docId).maybeSingle().then(async (r) => { if (!alive) return; const x = r.data || null; setDoc(x);
+      const u = x ? await Promise.all((x.files || []).map((f) => signedUrl(sb, f))) : []; if (alive) setUrls(u); });
+    sb.from("inv_moves").select("id, at, item_id, qty, lot, expiry, voided_at").eq("doc_id", docId).then((r) => { if (alive) setMoves(r.error ? [] : r.data || []); });
+    return () => { alive = false; }; }, [docId, sb, rev]);
+  const sup = doc && ctx.supById(doc.supplier_id);
+  const po = doc && doc.po_id && (d.pos || []).find((p) => p.id === doc.po_id);
+  return (
+    <Modal title={doc ? `${tx("Lieferschein")} ${doc.ls_no || tx("ohne Nr.")}` : tx("Lieferschein")} onClose={onClose} wide>
+      {!doc ? <p className="text-sm text-slate-500">{tx("Lädt …")}</p> : (
+        <div className="space-y-3" data-doc-detail>
+          <div className="text-sm text-slate-600">{[sup ? sup.name : doc.supplier_name, doc.ls_date ? dmyIso(doc.ls_date) : dmyIso(isoDay(doc.created_at)), po ? `${tx("Bestellung")} ${po.po_no}` : null, doc.confirmed_by_name ? tx("bestätigt von {0}", doc.confirmed_by_name) : tx("noch nicht bestätigt")].filter(Boolean).join(" · ")}</div>
+          {moves.length > 0 && <table className="w-full text-sm"><thead className="text-left text-xs text-slate-500"><tr><th className="py-1">{tx("Artikel")}</th><th className="text-right">{tx("Menge")}</th><th className="pl-3">Lot</th><th className="pl-3">{tx("Verwendbar bis")}</th></tr></thead>
+            <tbody>{moves.map((m) => { const it = d.items.find((x) => x.id === m.item_id); return <tr key={m.id} className={`border-t border-slate-100 ${m.voided_at ? "text-slate-400 line-through" : ""}`}><td className="py-1">{it ? it.name : "?"}</td><td className="text-right">{it ? fmtQty(it, m.qty) : m.qty}</td><td className="pl-3">{m.lot || ""}</td><td className="pl-3">{m.expiry ? dmyIso(m.expiry) : ""}</td></tr>; })}</tbody></table>}
+          {(doc.files || []).length ? (
+            <div className="space-y-2">{(doc.files || []).map((f, i) => { const u = urls[i]; return (
+              <div key={f} className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
+                {!u ? <div className="grid h-40 place-items-center text-sm text-slate-500">{tx("Lädt …")}</div>
+                  : f.endsWith(".pdf") ? <iframe title={tx("Lieferschein")} src={u} className="h-[60vh] w-full" /> : <img src={u} alt={tx("Seite {0}", i + 1)} className="max-h-[70vh] w-full object-contain" />}
+                {u && <div className="border-t border-slate-200 bg-white px-3 py-1.5 text-right"><a href={u} target="_blank" rel="noopener noreferrer" className="text-xs underline">{tx("In neuem Fenster öffnen / herunterladen")}</a></div>}
+              </div>); })}</div>
+          ) : (
+            <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-3 py-4 text-center text-sm text-slate-600" data-doc-noscan>
+              {tx("Kein Scan vorhanden – dieser Lieferschein wurde manuell eingetragen.")}
+            </div>)}
+          <div className="flex flex-wrap justify-end gap-2">
+            {ctx.canManage && <button type="button" className={btnLight} onClick={() => setAdd(true)} data-doc-addscan><Camera size={15} />{(doc.files || []).length ? tx("Seite hinzufügen") : tx("Scan hinzufügen")}</button>}
+            <button type="button" className={btnPrimary} onClick={onClose}>{tx("Schließen")}</button>
+          </div>
+        </div>)}
+      {add && doc && <ScanDocDialog ctx={ctx} attachDoc={doc} onClose={() => setAdd(false)} onRead={() => { setAdd(false); setRev((x) => x + 1); }} />}
+    </Modal>
+  );
 }
 
-function ScanDocDialog({ ctx, onClose, onRead }) {
+function ScanDocDialog({ ctx, attachDoc, onClose, onRead }) {
   const { org, sb } = ctx;
   const [pages, setPages] = useState([]); // { kind, blob, url, name }
   const [crop, setCrop] = useState(null);
@@ -2206,19 +2250,21 @@ function ScanDocDialog({ ctx, onClose, onRead }) {
   }
   async function go(read) {
     setMsg(null);
-    if (!pages.length && read) return setMsg({ kind: "err", text: tx("Bitte zuerst den Lieferschein scannen oder eine Datei wählen.") });
+    if (!pages.length && (read || attachDoc)) return setMsg({ kind: "err", text: tx("Bitte zuerst den Lieferschein scannen oder eine Datei wählen.") });
     setBusy(tx("Wird hochgeladen …"));
-    const ins = await sb.from("inv_delivery_docs").insert({ org_id: org.orgId }).select("*").single();
-    if (ins.error) { setBusy(""); return setMsg({ kind: "err", text: errText(ins.error) }); }
-    const doc = ins.data; const files = [];
+    let doc = attachDoc ? { ...attachDoc } : null;
+    if (!doc) { const ins = await sb.from("inv_delivery_docs").insert({ org_id: org.orgId }).select("*").single();
+      if (ins.error) { setBusy(""); return setMsg({ kind: "err", text: errText(ins.error) }); } doc = ins.data; }
+    const files = attachDoc ? [...(attachDoc.files || [])] : []; const off = files.length;
     for (let i = 0; i < pages.length; i++) {
-      const p = pages[i]; const path = `${org.orgId}/${doc.id}/${String(i + 1).padStart(2, "0")}.${p.kind === "pdf" ? "pdf" : "jpg"}`;
+      const p = pages[i]; const path = `${org.orgId}/${doc.id}/${String(off + i + 1).padStart(2, "0")}${attachDoc ? `-${Date.now().toString(36)}` : ""}.${p.kind === "pdf" ? "pdf" : "jpg"}`;
       const up = await sb.storage.from(LS_BUCKET).upload(path, p.blob, { contentType: p.kind === "pdf" ? "application/pdf" : "image/jpeg", upsert: false });
       if (up.error) { setBusy(""); return setMsg({ kind: "err", text: errText(up.error) }); }
       files.push(path);
     }
-    if (files.length) await sb.from("inv_delivery_docs").update({ files }).eq("id", doc.id);
+    if (files.length) { const u = await sb.from("inv_delivery_docs").update({ files }).eq("id", doc.id); if (u.error) { setBusy(""); return setMsg({ kind: "err", text: errText(u.error) }); } }
     doc.files = files;
+    if (attachDoc) { setBusy(""); onRead(doc, null); return; }
     let ai = null;
     if (read) {
       setBusy(tx("Der Lieferschein wird gelesen …"));
@@ -2252,8 +2298,8 @@ function ScanDocDialog({ ctx, onClose, onRead }) {
         <Msg msg={msg} />
         <div className="flex flex-wrap justify-end gap-2">
           <button type="button" className={btnLight} onClick={onClose}>{tx("Abbrechen")}</button>
-          <button type="button" className={btnLight} disabled={!!busy} onClick={() => go(false)} data-scan-manual>{pages.length ? tx("Nur ablegen, manuell eintragen") : tx("Ohne Scan manuell eintragen")}</button>
-          <button type="button" className={btnPrimary} disabled={!!busy} onClick={() => go(true)} data-scan-read>{busy || tx("Lesen lassen")}</button>
+          {!attachDoc && <button type="button" className={btnLight} disabled={!!busy} onClick={() => go(false)} data-scan-manual>{pages.length ? tx("Nur ablegen, manuell eintragen") : tx("Ohne Scan manuell eintragen")}</button>}
+          {attachDoc ? <button type="button" className={btnPrimary} disabled={!!busy} onClick={() => go(false)} data-scan-attach>{busy || tx("Scan speichern")}</button> : <button type="button" className={btnPrimary} disabled={!!busy} onClick={() => go(true)} data-scan-read>{busy || tx("Lesen lassen")}</button>}
         </div>
       </div>
       {camOn && <DocCamera onClose={() => setCamOn(false)} onShot={(b) => add([new File([b], "scan.jpg", { type: "image/jpeg" })])} onFallback={() => { setCamOn(false); if (camRef.current) camRef.current.click(); }} />}
@@ -2516,7 +2562,7 @@ export function DocsView({ ctx }) {
                 <span className={`text-slate-500 transition-transform ${open[k] || s ? "rotate-90" : ""}`}>›</span>📁 {k}<span className="ml-auto text-xs text-slate-500">{xs.length}</span></button>
               {(open[k] || s) && <ul className="pb-1">{xs.map((x) => (
                 <li key={x.id} className="flex flex-wrap items-center gap-2 py-1.5 pl-9 pr-3 text-sm">
-                  <button type="button" className="text-left underline decoration-slate-300 hover:decoration-slate-700" onClick={() => openDoc(sb, x.id)} data-docs-open>📄 {fileName(x)}{(x.files || []).length > 1 ? ` (${x.files.length} ${tx("Seiten")})` : ""}</button>
+                  <button type="button" className="text-left underline decoration-slate-300 hover:decoration-slate-700" onClick={() => openDoc(sb, x.id)} data-docs-open>{(x.files || []).length ? "📄" : "✎"} {fileName(x)}{(x.files || []).length > 1 ? ` (${x.files.length} ${tx("Seiten")})` : ""}{!(x.files || []).length ? <span className="ml-1 text-xs text-amber-700">({tx("ohne Scan")})</span> : null}</button>
                   <span className="ml-auto text-xs text-slate-500">{(() => { const p = x.po_id && (ctx.d.pos || []).find((y) => y.id === x.po_id); const n = p ? p.po_no : x.order_id && ordNo(x.order_id); return n ? `→ ${n} · ` : ""; })()}{x.confirmed_by_name || ""}</span></li>))}</ul>}
             </div>))}
         </section>)}
