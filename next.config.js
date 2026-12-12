@@ -7,10 +7,10 @@ const CSP = [
   // 'wasm-unsafe-eval': nur WebAssembly erlauben (Barcode-Leser ZXing-C++, Datei von der eigenen Seite /zxing/), kein eval()
   "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
+  "img-src 'self' data: blob: https://*.supabase.co", // gescannte Lieferscheine (signierte Links aus dem privaten Speicher)
   "font-src 'self' data:",
   "connect-src 'self' https://*.supabase.co wss://*.supabase.co",
-  "frame-src 'self' blob: data:",
+  "frame-src 'self' blob: data: https://*.supabase.co",
   "worker-src 'self'",
   "manifest-src 'self'",
   "object-src 'none'",

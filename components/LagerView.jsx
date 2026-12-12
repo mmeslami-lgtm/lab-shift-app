@@ -14,7 +14,7 @@ import { qrSvg } from "../lib/qr";
 import { parseScan } from "../lib/gs1";
 import CameraScan from "./CameraScan";
 import { loadLetterhead, footerParts } from "../lib/letterhead";
-import { Package, Boxes, MapPin, ArrowLeftRight, History, Settings, LogOut, Plus, X, Printer, Snowflake, Search, AlertTriangle, ScanLine, Camera, BarChart3, PencilLine, Trash2, CalendarClock, ShoppingCart, Truck, FileText } from "lucide-react";
+import { Package, Boxes, MapPin, ArrowLeftRight, History, Settings, LogOut, Plus, X, Printer, Snowflake, Search, AlertTriangle, ScanLine, Camera, BarChart3, PencilLine, Trash2, CalendarClock, ShoppingCart, Truck, FileText, MoreHorizontal } from "lucide-react";
 import LagerScan from "./LagerScan";
 
 const ROLE_LABEL = { owner: "Inhaber", supervisor: "Leitung", office: "Büro", planner: "Schichtplaner", employee: "Mitarbeitende" };
@@ -374,6 +374,10 @@ export default function LagerView() {
   const expLevel = expAlerts.length ? expAlerts[0].kind : null;
   const toOrderN = new Set(alerts.filter((a) => a.kind === "low" && a.main && !ctx.orderOf(a.item.id)).map((a) => a.item.id)).size;
 
+  const [more, setMore] = useState(false);
+  const allTabs = [[ScanLine, "Scannen", "scan"], [Boxes, "Bestand", "stock"], [CalendarClock, "Verfallsdatum", "expiry", expAlerts.length], [AlertTriangle, "Warnhinweise", "alerts", alerts.filter((a) => a.kind === "low").length],
+    [ShoppingCart, "Bestellungen", "orders", toOrderN], ...(canManage && ctx.pur ? [[Truck, "Lieferanten", "suppliers"]] : []), ...(canManage && (ctx.pur || ctx.docsAi) ? [[FileText, "Belege", "docs"]] : []),
+    [ArrowLeftRight, "Buchen", "book"], [Package, "Artikel", "items"], [MapPin, "Orte", "locs"], [History, "Verlauf", "moves"], ...(canManage ? [[BarChart3, "Statistik", "stats"], [Settings, "Einstellungen", "settings"]] : [])];
   const item = (Icon, label, key, badge) => (
     <button type="button" className={`dg-item${badge && tab !== key ? " dg-item-alert" : ""}`} aria-current={tab === key ? "page" : undefined} onClick={() => setTab(key)} title={badge ? tx("{0} Hinweise", badge) : undefined}>
       <Icon size={18} strokeWidth={1.9} aria-hidden="true" /><span className="dg-item-label">{tx(label)}</span>{badge ? <span className="dg-badge">{badge}</span> : null}
@@ -444,10 +448,28 @@ export default function LagerView() {
         {!loadErr && loaded && tab === "stats" && canManage && <StatsView ctx={ctx} alerts={alerts} />}
         {!loadErr && loaded && tab === "settings" && canManage && <SettingsView ctx={ctx} />}
       </PlannerShell>
+      {/* Handy (12.12.2026): unten die wichtigsten Punkte, „Mehr“ öffnet alle Menüpunkte (auch Bestellungen, Lieferanten, Belege …) */}
+      {more && (
+        <div className="lv-only-phone fixed inset-0 z-[46] flex-col justify-end bg-slate-900/40" onClick={() => setMore(false)} data-lv-more>
+          <div className="rounded-t-2xl bg-white px-3 pb-[calc(76px+env(safe-area-inset-bottom))] pt-3" onClick={(e) => e.stopPropagation()}>
+            <div className="mb-2 px-1 text-sm font-semibold text-slate-700">{tx("Alle Bereiche")}</div>
+            <div className="grid grid-cols-3 gap-2">
+              {allTabs.map(([Icon, label, key, badge]) => (
+                <button key={key} type="button" aria-current={tab === key ? "page" : undefined} onClick={() => { setTab(key); setMore(false); window.scrollTo(0, 0); }}
+                  className={`relative flex min-h-[68px] flex-col items-center justify-center gap-1 rounded-xl border px-1 text-xs ${tab === key ? "border-[#243B6B] bg-[#243B6B] text-white" : "border-slate-200 bg-slate-50 text-slate-700"}`}>
+                  <Icon size={20} aria-hidden="true" /><span className="text-center leading-tight">{tx(label)}</span>
+                  {badge ? <span className="absolute right-1.5 top-1.5 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">{badge}</span> : null}
+                </button>))}
+            </div>
+          </div>
+        </div>)}
       <nav className="lv-only-phone lv-tabbar" aria-label={tx("Hauptmenü")}>
-        {[[ScanLine, "Scannen", "scan"], [Boxes, "Bestand", "stock"], [ArrowLeftRight, "Buchen", "book"], [Package, "Artikel", "items"], [MapPin, "Orte", "locs"], ...(canManage ? [[Settings, "Einstellungen", "settings"]] : [[History, "Verlauf", "moves"]])].map(([Icon, label, key]) => (
-          <button key={key} type="button" aria-current={tab === key ? "page" : undefined} onClick={() => { setTab(key); window.scrollTo(0, 0); }}><Icon size={20} aria-hidden="true" /><span>{tx(label)}</span></button>
+        {[[ScanLine, "Scannen", "scan"], [Boxes, "Bestand", "stock"], [ShoppingCart, "Bestellungen", "orders", toOrderN], [ArrowLeftRight, "Buchen", "book"]].map(([Icon, label, key, badge]) => (
+          <button key={key} type="button" className="relative" aria-current={tab === key && !more ? "page" : undefined} onClick={() => { setTab(key); setMore(false); window.scrollTo(0, 0); }}><Icon size={20} aria-hidden="true" /><span>{tx(label)}</span>
+            {badge ? <span className="absolute right-[22%] top-1.5 grid h-[16px] min-w-[16px] place-items-center rounded-full bg-rose-600 px-1 text-[10px] font-bold text-white">{badge}</span> : null}</button>
         ))}
+        <button type="button" aria-expanded={more} aria-current={more || !["scan", "stock", "orders", "book"].includes(tab) ? "page" : undefined} onClick={() => setMore(!more)} data-lv-more-btn>
+          <MoreHorizontal size={20} aria-hidden="true" /><span>{tx("Mehr")}</span></button>
       </nav>
     </div>
   );
@@ -1996,9 +2018,28 @@ function DocCamera({ onShot, onClose, onFallback }) {
   useEffect(() => {
     let alive = true;
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { setErr("nocam"); return undefined; }
-    navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 2560 }, height: { ideal: 1920 } }, audio: false })
-      .then((s) => { if (!alive) { s.getTracks().forEach((t) => t.stop()); return; } stream.current = s; if (vid.current) { vid.current.srcObject = s; vid.current.play().catch(() => {}); } })
-      .catch((e) => setErr(e && e.name === "NotAllowedError" ? "denied" : "nocam"));
+    // wie beim Barcode-Scanner: erst hohe Auflösung, dann einfacher, dann irgendeine Kamera; belegte Kamera kurz danach noch einmal
+    const tries = [
+      { video: { facingMode: "environment", width: { ideal: 2560 }, height: { ideal: 1920 } }, audio: false },
+      { video: { facingMode: "environment" }, audio: false },
+      { video: true, audio: false },
+    ];
+    (async () => {
+      let last = null;
+      for (let round = 0; round < 2 && alive; round++) {
+        for (const c of tries) {
+          try {
+            const st = await navigator.mediaDevices.getUserMedia(c);
+            if (!alive) { st.getTracks().forEach((t) => t.stop()); return; }
+            stream.current = st;
+            if (vid.current) { vid.current.srcObject = st; try { await vid.current.play(); } catch (e) { /* iOS: startet beim Antippen */ } }
+            return;
+          } catch (e) { last = e; if (e && (e.name === "NotAllowedError" || e.name === "SecurityError")) { if (alive) setErr("denied"); return; } }
+        }
+        if (last && (last.name === "NotReadableError" || last.name === "AbortError")) await new Promise((r) => setTimeout(r, 900)); else break;
+      }
+      if (alive) setErr(last && last.name === "NotReadableError" ? "busy" : `nocam:${(last && last.name) || ""}`);
+    })();
     return () => { alive = false; if (stream.current) stream.current.getTracks().forEach((t) => t.stop()); };
   }, []);
   function shoot() {
@@ -2011,12 +2052,12 @@ function DocCamera({ onShot, onClose, onFallback }) {
       <div className="space-y-3" data-doc-camera>
         {err ? (
           <div className="space-y-2 rounded-xl bg-amber-50 px-3 py-3 text-sm text-amber-900">
-            <p>{err === "denied" ? tx("Der Zugriff auf die Kamera wurde nicht erlaubt. Bitte im Browser die Kamera für diese Seite erlauben.") : tx("Keine Kamera gefunden.")}</p>
+            <p>{err === "denied" ? tx("Der Zugriff auf die Kamera wurde nicht erlaubt. Bitte im Browser die Kamera für diese Seite erlauben.") : err === "busy" ? tx("Die Kamera wird gerade von einer anderen App benutzt. Bitte die andere App schließen und erneut versuchen.") : tx("Keine Kamera gefunden.")}{String(err).startsWith("nocam:") && err.length > 6 ? <span className="block text-xs opacity-70">({err.slice(6)})</span> : null}</p>
             <button type="button" className={btnLight} onClick={onFallback}>{tx("Foto oder Datei wählen")}</button>
           </div>
         ) : (
           <div className="relative overflow-hidden rounded-xl bg-black">
-            <video ref={vid} playsInline muted className="block max-h-[65vh] w-full object-contain" />
+            <video ref={vid} playsInline muted autoPlay className="block max-h-[65vh] w-full object-contain" onClick={() => vid.current && vid.current.play().catch(() => {})} />
             <div className="pointer-events-none absolute inset-[6%] rounded-lg border-2 border-dashed border-white/70" />
             {flash && <div className="absolute inset-0 bg-white/70" />}
           </div>)}
