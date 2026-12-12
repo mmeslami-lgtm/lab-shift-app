@@ -655,6 +655,9 @@ function ExpiryView({ ctx, alerts: all, onBook }) {
 function AlertsView({ ctx, alerts: allAlerts, goStock }) {
   const { orderOf } = ctx;
   const [ordDlg, setOrdDlg] = useState(null);
+  const [fuSel, setFuSel] = useState([]); // angehakte Bestellungen (inv_orders.id) für eine Nachfrage
+  const [fuDlg, setFuDlg] = useState(false);
+  const [fuMsg, setFuMsg] = useState(null);
   const [only, setOnly] = useState("all");
   const [unitF, setUnitF] = useState("");
   const [listDlg, setListDlg] = useState(false);
@@ -674,12 +677,21 @@ function AlertsView({ ctx, alerts: allAlerts, goStock }) {
         <button type="button" className={btnPrimary} data-order-list-btn disabled={!alerts.filter(isTo).length} onClick={() => setListDlg(true)}>🧾 {tx("Bestellliste ({0})", alerts.filter(isTo).length)}</button>
       </div>
       {!alerts.length && <div className={`${card} text-sm text-emerald-800`}>✓ {tx("Keine Hinweise – alles in Ordnung.")}</div>}
+      {ctx.canManage && ctx.pur && alerts.some(isOrd) && (() => { const ordL = [...new Map(alerts.filter(isOrd).map((a) => { const o = orderOf(a.item.id); return [o.id, o]; })).values()];
+        const lateL = ordL.filter((o) => -daysTo(o.ordered_on) >= ctx.overdueDays); return (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm" data-fu-bar>
+          <span className="text-amber-900">{tx("Bestellte Artikel anhaken, um beim Lieferanten nachzufragen.")}</span>
+          {lateL.length > 0 && <button type="button" className="text-xs underline" onClick={() => setFuSel(lateL.map((o) => o.id))} data-fu-late>{tx("Alle überfälligen anhaken ({0})", lateL.length)}</button>}
+          {fuSel.length > 0 && <button type="button" className="text-xs underline" onClick={() => setFuSel([])}>{tx("Auswahl aufheben")}</button>}
+          <button type="button" className={`${btnPrimary} ml-auto`} disabled={!fuSel.length} onClick={() => setFuDlg(true)} data-fu-open>✉ {tx("Nachfragen ({0})", fuSel.length)}</button>
+        </div>); })()}
+      <Msg msg={fuMsg} />
       <ul className={shown.length ? "overflow-hidden rounded-xl border border-slate-200 bg-white text-slate-800" : ""} aria-label={tx("Warnhinweise")}>
         {shown.map((a, i) => {
           const o = a.kind === "low" && a.main ? orderOf(a.item.id) : null;
           return (
             <li key={i} data-alert={a.kind} data-ordered={o ? "1" : undefined} className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-slate-100 px-3 py-2 text-sm last:border-0">
-              <Dot c={DOT_C[o ? "ord" : a.kind]} />
+              {o && ctx.canManage && ctx.pur ? <input type="checkbox" className="h-4 w-4" checked={fuSel.includes(o.id)} onChange={(e) => setFuSel(e.target.checked ? [...fuSel, o.id] : fuSel.filter((x) => x !== o.id))} aria-label={a.item.name} data-fu-check /> : <Dot c={DOT_C[o ? "ord" : a.kind]} />}
               <span className="min-w-0 flex-1"><span className="font-medium">{a.item.name}</span>{ctx.unitsOf(a.item.id).map((u) => <span key={u.id} className="ml-1.5"><UnitChip u={u} /></span>)} · {a.text}{a.where ? <span className="text-xs text-slate-500"> · {a.where}</span> : null}
                 {o && <OrderLine ctx={ctx} o={o} it={a.item} />}</span>
               {a.kind === "low" && a.main && (o
@@ -692,6 +704,7 @@ function AlertsView({ ctx, alerts: allAlerts, goStock }) {
         })}
       </ul>
       {ordDlg && <OrderDialog ctx={ctx} it={ordDlg.it} o={ordDlg.o} onClose={() => setOrdDlg(null)} />}
+      {fuDlg && <FollowUpDialog ctx={ctx} lines={(ctx.d.orders || []).filter((o) => fuSel.includes(o.id))} onClose={() => setFuDlg(false)} onDone={(n) => { setFuDlg(false); setFuSel([]); setFuMsg({ kind: "ok", text: tx("{0} Nachfrage(n) gesendet.", n) }); ctx.load(); }} />}
       {listDlg && <OrderListDialog ctx={ctx} items={[...new Map(alerts.filter(isTo).map((a) => [a.item.id, a.item])).values()]} unitId={unitF} onClose={() => setListDlg(false)} />}
     </div>
   );
@@ -790,7 +803,9 @@ function OrderListDialog({ ctx, items, unitId, onClose }) {
 const orderUnit = (it) => tx(it.unit_mode === "content" ? it.content_name : it.pack_name);
 function OrderLine({ ctx, o, it }) {
   const ago = -daysTo(o.ordered_on);
-  const late = ago >= ctx.overdueDays;
+  const po = o.po_id && (ctx.d.pos || []).find((p) => p.id === o.po_id);
+  const fuAgo = po && po.followup_at ? -daysTo(isoDay(po.followup_at)) : null;
+  const late = ago >= ctx.overdueDays && !(fuAgo != null && fuAgo < ctx.overdueDays); // nach einer Nachfrage erst wieder nach overdueDays erinnern
   return (
     <span className="block text-xs" data-order-line>
       🛒 {tx("Bestellt am {0}", dmyIso(o.ordered_on))}
@@ -799,6 +814,7 @@ function OrderLine({ ctx, o, it }) {
       {o.created_by_name ? ` · ${tx("von {0}", o.created_by_name)}` : ""}
       {o.note ? <span className="italic"> · {o.note}</span> : null}
       {late && <b className="ml-1 text-orange-700" data-order-late>⏰ {tx("seit {0} Tagen bestellt – bitte nachfragen", ago)}</b>}
+      {po && po.followup_at && <span className="ml-1 text-slate-600" data-order-fu>✉ {tx("nachgefragt am {0}", dmyIso(isoDay(po.followup_at)))}{po.followup_count > 1 ? ` (${po.followup_count}×)` : ""}</span>}
     </span>
   );
 }
@@ -1358,6 +1374,78 @@ function MultiOrderDialog({ ctx, items, sugQty, onClose, onDone }) {
   );
 }
 
+// Nachfrage bei überfälligen Bestellungen (12.12.2026, SQL 93): angehakte Positionen → je Lieferant EINE E-Mail
+function followupMail({ sup, groups, items, orgName, userName }) {
+  const en = sup && sup.lang === "en";
+  const itemOf = (id) => items.find((x) => x.id === id);
+  const nos = groups.map((g) => g.po_no).filter(Boolean);
+  const lines = [];
+  for (const g of groups) {
+    lines.push(en ? `- Order ${g.po_no || ""} of ${dateL(g.ordered_on, true)}:` : `- Bestellung ${g.po_no || ""} vom ${dateL(g.ordered_on, false)}:`);
+    for (const l of g.lines) { const it = itemOf(l.item_id); const rest = l.qty != null ? Math.max(0, Number(l.qty) - Number(l.received_qty || 0)) : null;
+      lines.push(`   · ${it ? it.name : "?"}${rest != null ? ` – ${en ? "open" : "offen"} ${String(r2(rest)).replace(".", en ? "." : ",")} ${unitL(it, en)}` : ""}`); }
+  }
+  const subject = (en ? `Follow-up: order${nos.length > 1 ? "s" : ""} ${nos.join(", ")}` : `Nachfrage zu Bestellung${nos.length > 1 ? "en" : ""} ${nos.join(", ")}`) + (sup && sup.customer_no ? (en ? ` · Customer no. ${sup.customer_no}` : ` · Kunden-Nr. ${sup.customer_no}`) : "");
+  const text = [
+    en ? (sup && sup.contact ? `Dear ${sup.contact},` : "Dear Sir or Madam,") : (sup && sup.contact ? `Guten Tag ${sup.contact},` : "Sehr geehrte Damen und Herren,"), "",
+    en ? "we have not yet received (all of) the following orders:" : "zu folgenden Bestellungen haben wir die Ware noch nicht (vollständig) erhalten:", "",
+    ...lines, "",
+    en ? "Please let us know the delivery date or deliver the open items as soon as possible." : "Bitte teilen Sie uns den Liefertermin mit bzw. liefern Sie die offene Ware schnellstmöglich.",
+    "", en ? "Kind regards" : "Mit freundlichen Grüßen", userName || "", orgName || "",
+  ].join("\n");
+  return { subject, text };
+}
+
+function FollowUpDialog({ ctx, lines, onClose, onDone }) {
+  const { org, d } = ctx;
+  const userName = (org.session && org.session.user && ((org.session.user.user_metadata || {}).full_name || org.session.user.email)) || "";
+  const bySup = new Map(); const noSup = [];
+  for (const l of lines) { if (!l.supplier_id) { noSup.push(l); continue; } if (!bySup.has(l.supplier_id)) bySup.set(l.supplier_id, []); bySup.get(l.supplier_id).push(l); }
+  const build = (sid, ls) => { const pm = new Map(); for (const l of ls) { const k = l.po_id || l.id; if (!pm.has(k)) pm.set(k, { po_id: l.po_id, po_no: l.order_no, ordered_on: l.ordered_on, lines: [] }); pm.get(k).lines.push(l); }
+    const groups = [...pm.values()]; return { sid, groups, ...followupMail({ sup: ctx.supById(sid), groups, items: d.items, orgName: org.orgName, userName }) }; };
+  const [mails, setMails] = useState(() => [...bySup.entries()].map(([sid, ls]) => ({ ...build(sid, ls), on: !!(ctx.supById(sid) || {}).email })));
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  const setM = (sid, p) => setMails((ms) => ms.map((m) => (m.sid === sid ? { ...m, ...p } : m)));
+  async function send() {
+    setMsg(null); const todo = mails.filter((m) => m.on);
+    if (!todo.length) return setMsg({ kind: "err", text: tx("Bitte mindestens einen Lieferanten ankreuzen.") });
+    setBusy(true); const fails = [];
+    for (const m of todo) { const sp = ctx.supById(m.sid);
+      const e = await mailApi(org, { type: "followup", id: m.sid, pos: m.groups.map((g) => g.po_id).filter(Boolean), subject: m.subject, text: m.text });
+      if (e) fails.push(`${sp ? sp.name : "?"}: ${e}`); }
+    setBusy(false);
+    if (fails.length) return setMsg({ kind: "err", text: tx("Nicht gesendet: {0}", fails.join("; ")) });
+    onDone(todo.length);
+  }
+  return (
+    <Modal title={tx("Beim Lieferanten nachfragen")} onClose={onClose} wide>
+      <div className="space-y-3" data-followup>
+        <p className="text-sm text-slate-600">{tx("Je Lieferant eine E-Mail mit allen angehakten Bestellungen. Text vor dem Senden änderbar. Antworten gehen an Ihre E-Mail-Adresse.")}</p>
+        {noSup.length > 0 && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">{tx("{0} Position(en) ohne Lieferant – dafür kann keine E-Mail gesendet werden.", noSup.length)}</p>}
+        {mails.map((m) => { const sp = ctx.supById(m.sid); return (
+          <div key={m.sid} className="rounded-xl border border-slate-200" data-followup-group>
+            <label className="flex flex-wrap items-center gap-2 border-b border-slate-100 bg-slate-50 px-3 py-2 text-sm">
+              <input type="checkbox" className="h-4 w-4" checked={m.on} disabled={!(sp && sp.email)} onChange={(e) => setM(m.sid, { on: e.target.checked })} />
+              <span className="font-semibold">{sp ? sp.name : "?"}</span>
+              <span className="text-xs text-slate-500">{sp && sp.email ? sp.email : tx("keine E-Mail")}</span>
+              <span className="ml-auto text-xs text-slate-500">{m.groups.map((g) => g.po_no).join(", ")}</span>
+            </label>
+            {m.on && <div className="space-y-2 p-3">
+              <input className={inp} value={m.subject} onChange={(e) => setM(m.sid, { subject: e.target.value })} />
+              <textarea className={`${inp} min-h-[12rem] font-mono text-[12.5px]`} value={m.text} onChange={(e) => setM(m.sid, { text: e.target.value })} />
+            </div>}
+          </div>); })}
+        <Msg msg={msg} />
+        <div className="flex justify-end gap-2">
+          <button type="button" className={btnLight} onClick={onClose}>{tx("Abbrechen")}</button>
+          <button type="button" className={btnPrimary} disabled={busy || !mails.some((m) => m.on)} onClick={send} data-followup-send>{busy ? tx("Sendet …") : tx("Nachfrage senden ({0})", mails.filter((m) => m.on).length)}</button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 // Neue Bestellung / Bestellung bearbeiten
 function PODialog({ ctx, po, init, suggest, onClose, onSaved }) {
   const { org, sb, d } = ctx;
@@ -1789,6 +1877,8 @@ export function OrdersView({ ctx, alerts }) {
   const [sel, setSel] = useState([]); // angehakte Artikel in „Zu bestellen“
   const [multi, setMulti] = useState(false);
   const [saved, setSaved] = useState(null); // gerade gespeicherte Bestellungen → „jetzt senden?“
+  const [fuSel, setFuSel] = useState([]); // angehakte Bestellungen (po_id oder Zeilen-id) für eine Nachfrage
+  const [fuDlg, setFuDlg] = useState(false);
   const [reviewDoc, setReviewDoc] = useState(null);
   const [rek, setRek] = useState(null);
   const [msg, setMsg] = useState(null);
@@ -1918,14 +2008,21 @@ export function OrdersView({ ctx, alerts }) {
           return (
           <li key={o0.po_id || o0.id} className="border-b border-slate-100 px-3 py-2 last:border-0" data-po-card>
             <div className="flex flex-wrap items-center gap-2 text-sm">
-              <Dot c={DOT_C.ord} /><button type="button" className="font-semibold hover:underline" onClick={() => { if (ctx.pur && po) setPoView(po); else { const it = itemOf(o0.item_id); if (it && ctx.canManage) setDlg({ it, o: o0 }); } }} data-po-open>{o0.order_no || "–"}</button>
+              {ctx.canManage && ctx.pur && (!po || po.sent_at || !po.by_user) ? <input type="checkbox" className="h-4 w-4" checked={fuSel.includes(o0.po_id || o0.id)} onChange={(e) => { const k = o0.po_id || o0.id; setFuSel(e.target.checked ? [...fuSel, k] : fuSel.filter((x) => x !== k)); }} aria-label={o0.order_no || ""} data-fu-check /> : <Dot c={DOT_C.ord} />}<button type="button" className="font-semibold hover:underline" onClick={() => { if (ctx.pur && po) setPoView(po); else { const it = itemOf(o0.item_id); if (it && ctx.canManage) setDlg({ it, o: o0 }); } }} data-po-open>{o0.order_no || "–"}</button>
               <span className="text-slate-600">{supName(ctx, o0.supplier_id, o0.supplier) || tx("ohne Lieferant")}</span><PoBadge state={state} />
               {po && (po.sent_at ? <span className="text-xs text-slate-500">✉ {tx("gesendet")}</span> : ctx.pur && po.by_user && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">{tx("noch nicht gesendet")}</span>)}
               <span className="ml-auto text-xs text-slate-500">{tx("bestellt am {0}", dmyIso(o0.ordered_on))} ({tx("vor {0} Tagen", age(o0))})</span>
               {late && <span className="text-xs font-semibold text-amber-700">{tx("überfällig")}</span>}
+              {po && po.followup_at && <span className="text-xs text-slate-500">✉ {tx("nachgefragt am {0}", dmyIso(isoDay(po.followup_at)))}{po.followup_count > 1 ? ` (${po.followup_count}×)` : ""}</span>}
             </div>
             <ul className="mt-1 pl-5 text-sm text-slate-700">{ls.map((o) => { const it = itemOf(o.item_id); return it ? <li key={o.id}>{it.name}{o.qty != null ? ` · ${nf(o.qty)} ${orderUnit(it)}` : ""}{Number(o.received_qty || 0) > 0 ? <span className="text-xs text-amber-700"> · {tx("erhalten {0}", nf(o.received_qty))}</span> : null}</li> : null; })}</ul>
           </li>); })}</ul> : <p className="px-3 py-2.5 text-sm text-slate-500">{tx("Keine offenen Bestellungen.")}</p>}
+        {ctx.canManage && ctx.pur && openO.length > 0 && (() => { const keys = [...new Set(openO.map((o) => o.po_id || o.id))]; const lateK = [...new Set(openO.filter((o) => age(o) > (ctx.overdueDays || 7)).map((o) => o.po_id || o.id))]; return (
+          <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 bg-slate-50 px-3 py-2" data-fu-bar>
+            <span className="text-xs text-slate-500">{tx("Gesendete Bestellungen anhaken, um beim Lieferanten nachzufragen.")}</span>
+            {lateK.length > 0 && <button type="button" className="text-xs underline" onClick={() => setFuSel(lateK.filter((k) => keys.includes(k)))} data-fu-late>{tx("Alle überfälligen anhaken ({0})", lateK.length)}</button>}
+            <button type="button" className={`${btnPrimary} ml-auto`} disabled={!fuSel.length} onClick={() => setFuDlg(true)} data-fu-open>✉ {tx("Nachfragen ({0})", fuSel.length)}</button>
+          </div>); })()}
       </Section>
 
       {ctx.pur && <Section id="in" title={tx("Wareneingang")} dots={[[recent.filter((m) => !m.delivery_note).length, "#64748B", "#fff"]]} open={!!open.in} onToggle={() => tog("in")} extra={openO.length ? <span className="text-xs text-slate-500">{tx("{0} Lieferungen erwartet", openO.length)}</span> : null}>
@@ -1969,6 +2066,7 @@ export function OrdersView({ ctx, alerts }) {
       {listDlg && <OrderListDialog ctx={ctx} items={toOrder.map((a) => a.item)} unitId={unitF} onClose={() => setListDlg(false)} />}
       {rfqNew && <RfqDialog ctx={ctx} onClose={() => setRfqNew(false)} onSaved={(ref, sent, fails) => { setRfqNew(false); setOpen((p) => ({ ...p, rfq: true })); setMsg(fails.length ? { kind: "warn", text: tx("{0} angelegt. Nicht gesendet: {1}", ref, fails.join("; ")) } : { kind: "ok", text: sent ? tx("{0} angelegt und per E-Mail gesendet.", ref) : tx("{0} angelegt.", ref) }); setRev((x) => x + 1); }} />}
       {offDlg && <OfferDialog ctx={ctx} off={offDlg.off} rfq={offDlg.rfq} onClose={() => setOffDlg(null)} onDone={() => { setOffDlg(null); setRev((x) => x + 1); }} />}
+      {fuDlg && <FollowUpDialog ctx={ctx} lines={openO.filter((o) => fuSel.includes(o.po_id || o.id))} onClose={() => setFuDlg(false)} onDone={(n) => { setFuDlg(false); setFuSel([]); setMsg({ kind: "ok", text: tx("{0} Nachfrage(n) gesendet.", n) }); reload(); }} />}
       {multi && <MultiOrderDialog ctx={ctx} items={toOrder.filter((a) => sel.includes(a.item.id)).map((a) => a.item)} sugQty={(it) => { const goal = Number(it.target_qty) > 0 ? Number(it.target_qty) : Number(it.min_qty); const per = it.unit_mode === "both" ? Math.max(1, it.pack_size) : 1; return Math.max(1, Math.ceil((goal - atMain(it)) / per)); }}
         onClose={() => setMulti(false)} onDone={(pos) => { setMulti(false); setSel([]); setOpen((p) => ({ ...p, ord: true })); reload().then(() => setSaved(pos)); }} />}
       {saved && (
