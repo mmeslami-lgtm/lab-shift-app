@@ -1287,7 +1287,7 @@ async function printPO(ctx, po, lines) {
 }
 
 // Neue Bestellung / Bestellung bearbeiten
-function PODialog({ ctx, po, init, onClose, onSaved }) {
+function PODialog({ ctx, po, init, suggest, onClose, onSaved }) {
   const { org, sb, d } = ctx;
   const [head, setHead] = useState({ supplier_id: (po && po.supplier_id) || (init && init.supplier_id) || "", wanted_by: (po && po.wanted_by) || "", note: (po && po.note) || "" });
   const [lines, setLines] = useState(() => (init && init.lines ? init.lines : []).map((l, k) => ({ k, id: null, item_id: l.item_id, qty: l.qty != null ? String(l.qty).replace(".", ",") : "", price: "" })));
@@ -1301,7 +1301,10 @@ function PODialog({ ctx, po, init, onClose, onSaved }) {
   const itemOf = (id) => d.items.find((x) => x.id === id);
   const setLine = (k, p) => setLines((ls) => ls.map((l) => (l.k === k ? { ...l, ...p } : l)));
   const openPOs = !po && head.supplier_id ? (d.pos || []).filter((x) => x.supplier_id === head.supplier_id && x.status === "open" && !x.sent_at) : [];
-  const [addTo, setAddTo] = useState("");
+  // noch nicht gesendete Bestellung beim selben Lieferanten: neue Artikel standardmäßig dort anhängen (eine Bestellung pro Lieferant)
+  const unsentOf = (sid) => (!po && sid ? (d.pos || []).filter((x) => x.supplier_id === sid && x.status === "open" && !x.sent_at) : []);
+  const [addTo, setAddTo] = useState(() => { const u = unsentOf((init && init.supplier_id) || ""); return u.length ? u[0].id : ""; });
+  const more = (suggest || []).filter((x) => head.supplier_id && x.supplier_id === head.supplier_id && !lines.some((l) => l.item_id === x.item_id));
   async function save() {
     setMsg(null);
     if (!head.supplier_id) return setMsg({ kind: "err", text: tx("Bitte einen Lieferanten wählen.") });
@@ -1342,10 +1345,10 @@ function PODialog({ ctx, po, init, onClose, onSaved }) {
       <div className="space-y-3" data-po-form>
         <div className="grid gap-3 sm:grid-cols-3">
           <label className="block sm:col-span-2"><span className={lbl}>{tx("Lieferant")} *</span>
-            <select className={inp} value={head.supplier_id} onChange={(e) => { setHead({ ...head, supplier_id: e.target.value }); setAddTo(""); }} data-po-sup>
+            <select className={inp} value={head.supplier_id} onChange={(e) => { setHead({ ...head, supplier_id: e.target.value }); const u = unsentOf(e.target.value); setAddTo(u.length ? u[0].id : ""); }} data-po-sup>
               <option value="">{tx("– bitte wählen –")}</option>{ctx.activeSups().map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
           <label className="block"><span className={lbl}>{tx("Gewünschter Liefertermin")}</span><input type="date" className={inp} value={head.wanted_by || ""} min={today()} onChange={(e) => setHead({ ...head, wanted_by: e.target.value })} /></label>
-          {openPOs.length > 0 && <label className="block sm:col-span-3"><span className={lbl}>{tx("Zu einer noch nicht gesendeten Bestellung hinzufügen?")}</span>
+          {openPOs.length > 0 && <label className="block sm:col-span-3"><span className={lbl}>{tx("Es gibt schon eine noch nicht gesendete Bestellung bei diesem Lieferanten – dort hinzufügen?")}</span>
             <select className={inp} value={addTo} onChange={(e) => setAddTo(e.target.value)} data-po-addto><option value="">{tx("Nein – neue Bestellung")}</option>{openPOs.map((x) => <option key={x.id} value={x.id}>{x.po_no} · {dmyIso(x.ordered_on)}</option>)}</select></label>}
         </div>
         <div className="overflow-x-auto rounded-xl border border-slate-200">
@@ -1364,6 +1367,14 @@ function PODialog({ ctx, po, init, onClose, onSaved }) {
               </tr>); })}</tbody>
           </table>
         </div>
+        {more.length > 0 && (
+          <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2" data-po-suggest>
+            <div className="mb-1.5 text-xs font-medium text-rose-800">{tx("Auch von diesem Lieferanten zu bestellen – mit in diese Bestellung:")}</div>
+            <div className="flex flex-wrap gap-1.5">
+              {more.map((x) => { const it = itemOf(x.item_id); return it ? <button key={x.item_id} type="button" className="rounded-full border border-rose-300 bg-white px-2.5 py-1 text-xs text-rose-800 hover:bg-rose-100" onClick={() => setLines((ls) => [...ls, { k: Date.now() + Math.random(), id: null, item_id: x.item_id, qty: String(x.qty), price: "" }])} data-po-suggest-add>+ {it.name} ({x.qty} {orderUnit(it)})</button> : null; })}
+              {more.length > 1 && <button type="button" className="rounded-full bg-rose-700 px-2.5 py-1 text-xs font-semibold text-white" onClick={() => setLines((ls) => [...ls, ...more.map((x, i) => ({ k: Date.now() + i, id: null, item_id: x.item_id, qty: String(x.qty), price: "" }))])} data-po-suggest-all>{tx("Alle hinzufügen")}</button>}
+            </div>
+          </div>)}
         <button type="button" className={btnLight} onClick={() => setLines([...lines, { k: Date.now(), id: null, item_id: "", qty: "", price: "" }])} data-po-add><Plus size={14} />{tx("Position")}</button>
         <label className="block"><span className={lbl}>{tx("Hinweis an den Lieferanten – optional")}</span><input className={inp} maxLength={1000} value={head.note} onChange={(e) => setHead({ ...head, note: e.target.value })} /></label>
         <Msg msg={msg} />
@@ -1825,7 +1836,7 @@ export function OrdersView({ ctx, alerts }) {
             <div className="flex flex-wrap items-center gap-2 text-sm">
               <Dot c={DOT_C.ord} /><button type="button" className="font-semibold hover:underline" onClick={() => { if (ctx.pur && po) setPoView(po); else { const it = itemOf(o0.item_id); if (it && ctx.canManage) setDlg({ it, o: o0 }); } }} data-po-open>{o0.order_no || "–"}</button>
               <span className="text-slate-600">{supName(ctx, o0.supplier_id, o0.supplier) || tx("ohne Lieferant")}</span><PoBadge state={state} />
-              {po && po.sent_at && <span className="text-xs text-slate-500">✉ {tx("gesendet")}</span>}
+              {po && (po.sent_at ? <span className="text-xs text-slate-500">✉ {tx("gesendet")}</span> : ctx.pur && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">{tx("noch nicht gesendet")}</span>)}
               <span className="ml-auto text-xs text-slate-500">{tx("bestellt am {0}", dmyIso(o0.ordered_on))} ({tx("vor {0} Tagen", age(o0))})</span>
               {late && <span className="text-xs font-semibold text-amber-700">{tx("überfällig")}</span>}
             </div>
@@ -1874,7 +1885,7 @@ export function OrdersView({ ctx, alerts }) {
       {listDlg && <OrderListDialog ctx={ctx} items={toOrder.map((a) => a.item)} unitId={unitF} onClose={() => setListDlg(false)} />}
       {rfqNew && <RfqDialog ctx={ctx} onClose={() => setRfqNew(false)} onSaved={(ref, sent, fails) => { setRfqNew(false); setOpen((p) => ({ ...p, rfq: true })); setMsg(fails.length ? { kind: "warn", text: tx("{0} angelegt. Nicht gesendet: {1}", ref, fails.join("; ")) } : { kind: "ok", text: sent ? tx("{0} angelegt und per E-Mail gesendet.", ref) : tx("{0} angelegt.", ref) }); setRev((x) => x + 1); }} />}
       {offDlg && <OfferDialog ctx={ctx} off={offDlg.off} rfq={offDlg.rfq} onClose={() => setOffDlg(null)} onDone={() => { setOffDlg(null); setRev((x) => x + 1); }} />}
-      {poDlg && <PODialog ctx={ctx} po={poDlg.po} init={poDlg.init} onClose={() => setPoDlg(null)} onSaved={(po) => { setPoDlg(null); setOpen((p) => ({ ...p, ord: true })); setMsg({ kind: "ok", text: tx("Bestellung {0} gespeichert.", po.po_no) }); reload().then(() => setPoView(po)); }} />}
+      {poDlg && <PODialog ctx={ctx} po={poDlg.po} init={poDlg.init} suggest={toOrder.map((a) => { const it = a.item; const sp = ctx.prefSup(it.id); const goal = Number(it.target_qty) > 0 ? Number(it.target_qty) : Number(it.min_qty); const per = it.unit_mode === "both" ? Math.max(1, it.pack_size) : 1; return { item_id: it.id, supplier_id: sp ? sp.id : null, qty: Math.max(1, Math.ceil((goal - atMain(it)) / per)) }; })} onClose={() => setPoDlg(null)} onSaved={(po) => { setPoDlg(null); setOpen((p) => ({ ...p, ord: true })); setMsg({ kind: "ok", text: tx("Bestellung {0} gespeichert.", po.po_no) }); reload().then(() => setPoView(po)); }} />}
       {poView && <PODetail ctx={ctx} po={(d.pos || []).find((x) => x.id === poView.id) || poView} onClose={() => setPoView(null)} onChanged={() => reload()} onEdit={(po) => { setPoView(null); setPoDlg({ po }); }} />}
       {lsDlg && (
         <Modal title={tx("Lieferschein nachtragen")} onClose={() => setLsDlg(null)}>
