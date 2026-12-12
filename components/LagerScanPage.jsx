@@ -6,7 +6,7 @@ import React, { useContext, useMemo, useState } from "react";
 import { OrgContext } from "../lib/orgContext";
 import { tx } from "../lib/i18n";
 import { useLang } from "../lib/useLang";
-import { useInvData, useTree, makeCtx, OrdersView, DocsView, buildAlerts, isExp } from "./LagerView";
+import { useInvData, useTree, makeCtx, OrdersView, DocsView, buildAlerts, isExp, DocDetailHost } from "./LagerView";
 import LagerScan from "./LagerScan";
 import { LogOut } from "lucide-react";
 
@@ -40,6 +40,7 @@ export default function LagerScanPage() {
         {!loadErr && loaded && (view === "scan" || !ctx.canManage) && <LagerScan ctx={ctx} />}
         {!loadErr && loaded && ctx.canManage && view === "orders" && <OrdersView ctx={ctx} alerts={alerts} />}
         {!loadErr && loaded && ctx.canManage && view === "docs" && (ctx.pur || ctx.docsAi) && <DocsView ctx={ctx} />}
+        {!loadErr && loaded && ctx.canManage && <DocDetailHost ctx={ctx} />}
       </div>
     </div>
   );
