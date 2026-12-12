@@ -783,3 +783,4 @@
   - `pack()` مشترک برای `driverNeed` (حداقل راننده با همین قاعده و زمان رانندگی بین سرویس‌ها) و `autoAssign`.
   - هشدار «Fahrer:in arbeitet selbst» برای رانندهٔ کارگری که در همان سرویس است دیگر نمی‌آید.
 - **(۱۲.۱۲، بعد) Lager Verlauf:** ستون «Eingang/Ausgang» (EN «Goods in/out») برداشته شد؛ به‌جایش مقدار با علامت و رنگ (`data-move-qty`): «+ 20 Carton» سبز، «− 5 Flasche» قرمز، Umlagern آبی بدون علامت (مسیر A → B زیرش)، Korrektur با برچسب کوچک. پنجرهٔ حذف دو دکمهٔ «Cancel» داشت → حالا «Nein, behalten / Ja, stornieren» (EN «No, keep it / Yes, void it»)؛ EN «Void» به‌جای «Cancel» برای stornieren.
+- **(۱۲.۱۲، بعد)** بالای فهرست Verlauf سطر عنوان (`data-moves-head`): «Zeitpunkt · Bestandsänderung · Artikel / Lot / Ort» (EN «Time · Change · Item / lot / place»)، چون کاربر نمی‌دانست هر خط یک اتفاق جداست.
