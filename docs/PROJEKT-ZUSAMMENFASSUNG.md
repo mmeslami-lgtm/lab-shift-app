@@ -787,3 +787,41 @@
 - **(۱۲.۱۲) Lager: منوی جدا برای تاریخ انقضا («Verfallsdatum»، EN «Expiry»)** – `ExpiryView` (`data-expiry-view`)، گروه‌ها: Abgelaufen (قرمز)، «in höchstens 1 Woche» (زرد، `EXP_WEEK=7`)، «in höchstens 3 Wochen» (بنفش، `EXP_SOON=21`)؛ هر خط تاریخ، «noch N Tage / seit N Tagen»، Lot، مقدار، جا؛ برای منقضی دکمهٔ «Ausbuchen». دکمهٔ منو رنگ دردناک‌ترین مورد را می‌گیرد (`EXP_TONE`، `data-nav-expiry`). در «Bestand» یک نوار رنگی «Verfallsdatum: 1 abgelaufen · …» (`data-open-expiry`، برای موبایل هم). «Warnhinweise» حالا فقط Mindestmenge و Kühlung (فیلتر «Verfall» از آن برداشته شد). تنظیم «Warnung vor Verfall (Tage vorher)» از Einstellungen برداشته شد (مرزها ثابت: ۷ و ۲۱ روز). رنگ چیپ «verw. bis» در Bestand هم همین سه رنگ.
 - **(۱۲.۱۲، بعد)** طبق طرح کاربر: دکمهٔ «Verfallsdatum» رنگ معمولی منو را دارد و روی آن دایره‌های رنگی با عدد (`ExpDots`, `data-exp-dot`): قرمز = منقضی، زرد (#F59E0B) = ≤۷ روز، بنفش (#9333EA) = ≤۲۱ روز؛ دایرهٔ گروه خالی نشان داده نمی‌شود. نوار «Bestand» هم سفید با همین دایره‌ها.
 - **(۱۲.۱۲، بعد)** دکمهٔ «Warnhinweise» هم مثل «Verfallsdatum»: رنگ معمولی + دایره‌های عدد (`WarnDots`, `data-warn-dot`): قرمز = زیر Mindestmenge و هنوز سفارش نشده، زرد = سفارش داده شده (bestellt)، آبی = Kühlung. نوار قرمز «Hinweise (n)» در Bestand هم سفید با همین دایره‌ها (`data-open-alerts`).
+- **(۱۲.۱۲، بعد)** صفحه‌های «Verfallsdatum» و «Warnhinweise»: ردیف‌ها سفید با متن مشکی معمولی در یک کارت؛ رنگ فقط یک دایرهٔ کوچک اول ردیف (`Dot`, `DOT_C`). عنوان گروه‌ها خاکستری کوچک. دکمه‌ها («Ausbuchen»، «Zu bestellen»، «Bestellt»، «Bestellliste») رنگ قبلی خود را نگه داشتند (خواست کاربر).
+
+## ۱۲.۱۲.۲۰۲۶ – Lager: Lieferanten، Bestellungen، Reklamation
+- **SQL 87 (`docs/sql/87-lager-lieferanten.sql`، migration `87_lager_lieferanten`، اجرا شد، اول rollback تست):**
+  - `inv_suppliers` (name، customer_no = Kundennummer ما نزد آن‌ها، supplier_no = Lieferanten-Nr. ما، email، phone، contact، lang de/en، notes، **archived_at** به‌جای حذف؛ نام فقط بین فعال‌ها یکتا).
+  - `inv_item_suppliers` (item ↔ supplier، order_no، price، preferred یکی برای هر کالا).
+  - `inv_orders` + supplier_id، price، received_at، received_qty، received_move. `inv_orders_close_on_in` این‌ها را هنگام Wareneingang پر می‌کند.
+  - `inv_moves.supplier_id` (تریگر `inv_moves_supplier` از روی اسم).
+  - `inv_complaints` (ref_no خودکار `RK-YYYY-NNNN`، kind، remedy، affected، due_on، description، mail_subject/text، sent_at/to، status open/better/not_better با checked_at و checked_by_name خودکار).
+  - RLS: خواندن is_inv_member، نوشتن is_inv_manager. trial_guard روی جدول‌های تازه.
+- **UI (`LagerView.jsx`):**
+  - منوی **«Bestellungen»** (`OrdersView`, `data-orders-view`): Zu bestellen / Bestellt، «+ Artikel bestellen» (هر کالا، حتی بالای حداقل)، «Bestellliste». دایره‌های قرمز/زرد روی دکمهٔ منو.
+  - منوی **«Lieferanten»** (فقط canManage، `SuppliersView` / `SupplierPage`): Aktiv/Archiv، جست‌وجو، «+ Lieferant» (`SupplierDialog`)، صفحهٔ هر تأمین‌کننده: Bearbeiten، Archivieren/Wieder aktivieren، KPI (سفارش‌ها ۱۲ ماه، Ø Lieferzeit، پرسنتاژ به‌موقع ≤ overdueDays، مبلغ خرید)، Reklamationen با «✓ Besser geworden / ✗ Nicht besser / wieder öffnen»، Verlauf سفارش‌ها + تحویل‌های بدون سفارش، CSV.
+  - `OrderDialog`: انتخاب تأمین‌کننده (★ اول) + «Preis gesamt». `OrderListDialog`: پیشنهاد تأمین‌کنندهٔ ★.
+  - `ItemDialog` → `ItemSuppliersEdit` (`data-item-suppliers`): چند تأمین‌کننده، Art.-Nr.، قیمت، ★.
+  - Buchen → Eingang: «Lieferant» با فهرست پیشنهادی و پر شدن خودکار از ★.
+  - Verlauf: روی ورود کالا دکمهٔ «Reklamation» → `ComplaintDialog` (کشویی‌ها: Art der Abweichung، Gewünschte Lösung؛ پیش‌نمایش ایمیل رسمی DE/EN قابل ویرایش از `complaintMail()`؛ «Nur speichern» / «Speichern und per E-Mail senden»).
+- **API `app/api/lager/reklamation/route.js`:** فقط owner/supervisor/office؛ گیرنده همیشه ایمیل تأمین‌کننده از دیتابیس؛ Reply-To و کپی به فرستنده؛ `sent_at/sent_to` ذخیره می‌شود. پیوست عکس هنوز نیست.
+- زبانهٔ «Anforderungen» (درخواست کارمندها) فعلاً ساخته نشد.
+
+## ۱۲.۱۲.۲۰۲۶ – Lager: Preisanfrage، Wareneingang، فرم کامل Lieferant
+- **SQL 88 (`docs/sql/88-lager-anfrage-wareneingang.sql`، migration `88_lager_anfrage_wareneingang`، اجرا شد، اول rollback تست):**
+  - `inv_suppliers` + vat_id، website، street، zip_city، country، contact_role، contact_email، contact_phone.
+  - `inv_orders` + **order_no** خودکار `B-YYYY-NNNN` (تریگر `inv_orders_number`، سفارش‌های قدیمی هم شماره گرفتند)، delivery_note، rfq_id.
+  - `inv_moves.order_id` (از `inv.order_id` در `inv_receive`). `inv_orders_close_on_in` فقط برای ورودهای بدون order_id.
+  - `inv_receive(p_order, p_qty /*واحد سفارش*/, p_to, p_lot, p_expiry, p_delivery /*اختیاری*/, p_close, p_note)`: تحویل جزئی، received_qty جمع می‌شود، با رسیدن به مقدار یا p_close بسته می‌شود.
+  - **Lieferschein اختیاری** (خواست کاربر: کالا نباید بیرون بماند) + `inv_set_delivery_note(p_move, p_delivery)` برای «Lieferschein nachtragen».
+  - `inv_rfqs` (ref `AN-YYYY-NNNN`، status open/ordered/closed) و `inv_rfq_offers` (asked/offered/declined/won/lost، price، lead_days، valid_until، mail_*، sent_at). RLS عضو خواندن، manager نوشتن؛ trial_guard.
+- **UI (`LagerView.jsx`):**
+  - `SupplierDialog` بخش‌ها: Firma (نام، Kundennummer، Lieferanten-Nr.، USt-IdNr./TRN، Webseite) · Adresse · Kontakt der Firma · Ansprechpartner:in (نام، Funktion، ایمیل و تلفن مستقیم، زبان). `SupplierPage` آدرس و تماس را نشان می‌دهد.
+  - `OrderDialog`: اگر کالا چند Lieferant دارد انتخاب **اجباری** (پیش‌فرض خالی)؛ با یکی خودکار. فیلد «Bestell-Nr.» (خالی = خودکار).
+  - `OrdersView` آکاردئونی (`Section`, `data-order-section`): Zu bestellen (قرمز) · Preisanfragen (بنفش) · Bestellt (زرد) · Wareneingang (خاکستری = Lieferschein fehlt). دکمه‌ها: «+ Preisanfrage»، «+ Artikel bestellen»، «Bestellliste».
+  - `RfqDialog`: کالا، مقدار، چند Lieferant (تیک)، Antwort bis، Hinweis، پیش‌نمایش ایمیل (`rfqMail` DE/EN)؛ «Nur anlegen» / «Anlegen und per E-Mail senden».
+  - `OfferDialog`: Preis gesamt، Lieferzeit (Tage)، Gültig bis، Notiz یا «Kein Angebot / Absage». جدول مقایسه با برچسب «günstigster» / «schnellster»؛ «Beauftragen» → سفارش (rfq_id)، بقیه lost، Anfrage ordered؛ «Anfrage schließen».
+  - Wareneingang: جدول Bestell-Nr. · Lieferant · Artikel · Bestellt · Erhalten · Offen · «Empfangen» → `ReceiveDialog` (مقدار پیش‌فرض = باقی‌مانده، Lieferschein اختیاری، Lot/Verfall، Lagerort، «Rest kommt nicht mehr»، دکمهٔ Reklamation). فهرست «Lieferschein fehlt (letzte 60 Tage)» با «Lieferschein nachtragen».
+  - قیمت در `ItemSuppliersEdit` دیگر دستی وارد نمی‌شود؛ «zuletzt X € je Bestelleinheit» از سفارش/Angebot (`notePrice`) پر می‌شود.
+- **API `app/api/lager/reklamation/route.js`:** حالا `type: "rfq"` هم دارد (id = inv_rfq_offers.id؛ همان قواعد: فقط manager، گیرنده از DB، Reply-To + کپی).
+- بعدی (موافقت شده): **Berechtigungen** – حق‌های Lager برای هر کارمند، محدود به Untereinheiten.
