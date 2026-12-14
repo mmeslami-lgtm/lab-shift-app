@@ -11,8 +11,40 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { tx, dmy } from "../lib/i18n";
 import { parseScan, sameGtin, showRaw } from "../lib/gs1";
 import CameraScan from "./CameraScan";
-import { fmtQty, errText, ItemDialog, LocSelect, UnitChips } from "./LagerView";
+import { fmtQty, errText, ItemDialog, LocSelect, UnitChips, DocCamera, shrinkImage } from "./LagerView";
 import { ScanLine, Camera, X, Minus, Plus, Snowflake, Printer, Check } from "lucide-react";
+
+// 14.12.2026: Lot / Verfall vom Etikett lesen (KI) – für Packungen, deren Strichcode nur die Artikelnummer enthält (EAN-13/EAN-8).
+// Mehrere Fotos möglich (z. B. Lot neben dem Strichcode, Datum auf dem Deckel): jedes Foto füllt nur leere Felder.
+export function LabelRead({ ctx, onResult }) {
+  const [cam, setCam] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState(null);
+  const fileRef = useRef(null);
+  async function read(blob) {
+    setBusy(true); setNote(null);
+    try {
+      const small = await shrinkImage(blob, 1400, 0.8);
+      const data = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(small); });
+      const res = await fetch("/api/lager/etikett", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${ctx.org.session && ctx.org.session.access_token}` }, body: JSON.stringify({ orgId: ctx.org.orgId, image: data }) });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok || !j.ok) setNote({ err: true, t: j.error || tx("Etikett konnte nicht gelesen werden – bitte manuell eintragen.") });
+      else if (!j.lot && !j.expiry) setNote({ err: true, t: tx("Auf diesem Foto weder Lot noch Datum gefunden – anderes Foto (z. B. Deckel) oder manuell eintragen.") });
+      else { onResult(j); setNote({ err: !j.sure, t: j.sure ? tx("Vom Etikett gelesen – bitte kurz prüfen.") : tx("Unsicher gelesen – bitte genau prüfen.") }); }
+    } catch (e) { setNote({ err: true, t: tx("Etikett konnte nicht gelesen werden – bitte manuell eintragen.") }); }
+    setBusy(false);
+  }
+  return (
+    <span className="inline-flex flex-col">
+      <button type="button" className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-teal-600 bg-white px-2.5 py-1 text-xs font-semibold text-teal-800 hover:bg-teal-50 disabled:opacity-50" disabled={busy} onClick={() => setCam(true)} data-label-read>
+        <Camera size={14} />{busy ? tx("Wird gelesen …") : tx("Etikett lesen")}</button>
+      {note && <span className={`mt-0.5 text-[11px] ${note.err ? "text-amber-700" : "text-emerald-700"}`}>{note.t}</span>}
+      <input ref={fileRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => { const f = e.target.files && e.target.files[0]; e.target.value = ""; if (f) read(f); }} />
+      {cam && <DocCamera single title={tx("Etikett lesen")} hint={tx("Die Stelle mit Lot und Datum (Etikett, Deckel, Boden) groß und scharf ins Bild nehmen, dann „Aufnehmen“.")}
+        onClose={() => setCam(false)} onShot={(b) => read(b)} onFallback={() => { setCam(false); if (fileRef.current) fileRef.current.click(); }} />}
+    </span>
+  );
+}
 
 const inpBase = "border border-slate-300 rounded-lg px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500 bg-white";
 const inp = `w-full ${inpBase}`;
@@ -96,6 +128,8 @@ function useInvQueue(sb, orgId, load) {
 // =====================================================================================
 export default function LagerScan({ ctx }) {
   const { org, sb, d, tree, load, canManage, mainId, mainPlaces } = ctx;
+  // gleiche Lot schon im Bestand → Verfallsdatum von dort (kein Foto nötig)
+  const lotExpiry = (itemId, lot) => { if (!lot) return ""; const st = d.stock.find((x) => x.item_id === itemId && String(x.lot || "").toUpperCase() === String(lot).toUpperCase() && x.expiry); return st ? st.expiry : ""; };
   const [mode, setMode] = useState("out");
   // Handy/Tablet (29.11.2026): Feld bleibt für Handscanner aktiv, aber ohne Bildschirm-Tastatur; ⌨ schaltet sie ein
   const touch = typeof window !== "undefined" && window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
@@ -456,8 +490,10 @@ export default function LagerScan({ ctx }) {
               <div className="mt-2 flex flex-wrap items-end gap-2">
                 {stepper(l.qty, (v) => setLines(lines.map((x) => (x === l ? { ...x, qty: v } : x))))}
                 {unitSel(l.item, l.unit, (v) => setLines(lines.map((x) => (x === l ? { ...x, unit: v } : x)))) || <span className="pb-3 text-slate-600">{unitName(l.item)}</span>}
-                {l.item.track_lot && <label className="block"><span className={lbl}>Lot *</span><input className={`${inpBase} w-32`} value={l.lot} onChange={(e) => setLines(lines.map((x) => (x === l ? { ...x, lot: e.target.value.toUpperCase() } : x)))} /></label>}
+                {l.item.track_lot && <label className="block"><span className={lbl}>Lot *</span><input className={`${inpBase} w-32`} value={l.lot} onChange={(e) => { const lot = e.target.value.toUpperCase(); setLines(lines.map((x) => (x === l ? { ...x, lot, expiry: x.expiry || lotExpiry(l.item.id, lot) } : x))); }} /></label>}
                 {l.item.track_expiry && <label className="block"><span className={lbl}>{tx("Verwendbar bis")} *</span><input type="date" className={inpBase} value={l.expiry} onChange={(e) => setLines(lines.map((x) => (x === l ? { ...x, expiry: e.target.value } : x)))} /></label>}
+                {ctx.docsAi && ((l.item.track_lot && !l.lot) || (l.item.track_expiry && !l.expiry)) && (
+                  <LabelRead ctx={ctx} onResult={(r) => setLines((ls) => ls.map((x) => { if (x.key !== l.key) return x; const lot = x.lot || (r.lot ? String(r.lot).toUpperCase() : ""); return { ...x, lot, expiry: x.expiry || r.expiry || lotExpiry(l.item.id, lot) || "" }; }))} />)}
               </div>
               {l.item.unit_mode === "both" && <p className="mt-1 text-xs text-slate-500">= {fmtQty(l.item, r2(l.qty * factor(l.item, l.unit)))}</p>}
             </div>

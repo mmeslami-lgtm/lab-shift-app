@@ -900,3 +900,8 @@
 - `lib/gs1.js`: پشتیبانی از **HIBC** (Health Industry Bar Code، روی بسیاری از محصولات آزمایشگاهی/پزشکی به‌صورت Code 128/39): `parseHibc` + `parseHibcSecondary` + `hibcDate`. اولیه `+LIC PCN U C` → `code`؛ ثانویه `$$` با فرمت تاریخ 2 (MMTTJJ)، 3 (JJMMTT)، 4، 5 (JJTTT)، 6، 7 (بدون تاریخ)، MMJJ، `$` فقط Lot، `$$+`/`$+` سریال، قالب قدیمی JJTTT+Lot؛ ترکیبی `…/$$…`؛ Code 39 با `*`. ثانویهٔ تنها → `partial` (مثل بارکد دوم GS1). تست‌ها با نمونه‌های مشخصات HIBC درست بودند.
 - GS1-128 (Code 128 با AI 10/17) و بارکد دوم فقط با Lot/Verfall از قبل پشتیبانی می‌شد.
 - باز: اگر روی برچسب Lot/Verfall **فقط به‌صورت متن** باشد (EAN-13 فقط GTIN دارد) → پیشنهاد: «Etikett fotografieren» و خواندن با KI.
+- **«📷 Etikett lesen» (۱۴.۱۲) — SQL 94** (`docs/sql/94-lager-etikett-lesen.sql`، migration `94_lager_etikett_lesen`، اجرا شد): `inv_label_usage` + `inv_label_count(org, limit)`.
+  - API `app/api/lager/etikett/route.js`: POST {orgId, image dataURL ≤ ~1.5MB}؛ هر عضو شرکت؛ محصول `inventory` + `inv_docs_ai`؛ سقف روزانه `LABEL_DAILY_LIMIT` (۳۰۰)؛ مدل ارزان `LABEL_MODEL` (پیش‌فرض `claude-haiku-5-5`)، tool اجباری {lot, expiry, sure}؛ «L »/«LOT:»/«Ch.-B.» از Lot حذف؛ تاریخ YYYY-MM-DD.
+  - `LagerScan.jsx`: `LabelRead` (export) — دوربین داخل برنامه (`DocCamera` با `single`, `title`, `hint`؛ export از LagerView، و `shrinkImage(blob, max, q)`) یا input دوربین؛ عکس ۱۴۰۰px JPEG؛ فقط خانه‌های خالی پر می‌شوند (چند عکس: Lot از برچسب، تاریخ از در). دکمه فقط وقتی Lot یا Verfall خالی است و `ctx.docsAi`. `lotExpiry`: Lot موجود در Bestand → تاریخ خودکار.
+  - همین دکمه در `ReceiveDialog` (Wareneingang) و `BookView` (Buchen → Eingang).
+  - هزینه: حدود ۰٫۱–۰٫۲ سنت برای هر عکس (Haiku، حدود ۱۰۰۰ توکن ورودی).

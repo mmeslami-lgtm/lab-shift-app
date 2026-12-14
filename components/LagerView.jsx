@@ -15,7 +15,7 @@ import { parseScan } from "../lib/gs1";
 import CameraScan from "./CameraScan";
 import { loadLetterhead, footerParts } from "../lib/letterhead";
 import { Package, Boxes, MapPin, ArrowLeftRight, History, Settings, LogOut, Plus, X, Printer, Snowflake, Search, AlertTriangle, ScanLine, Camera, BarChart3, PencilLine, Trash2, CalendarClock, ShoppingCart, Truck, FileText, MoreHorizontal } from "lucide-react";
-import LagerScan from "./LagerScan";
+import LagerScan, { LabelRead } from "./LagerScan";
 
 const ROLE_LABEL = { owner: "Inhaber", supervisor: "Leitung", office: "Büro", planner: "Schichtplaner", employee: "Mitarbeitende" };
 const LOC_KINDS = [["site", "Standort"], ["building", "Gebäude"], ["floor", "Etage"], ["room", "Raum"], ["cabinet", "Schrank"], ["shelf", "Regal / Fach"], ["fridge", "Kühlschrank"], ["freezer", "Tiefkühler"], ["other", "Sonstiges"]];
@@ -1808,6 +1808,7 @@ function ReceiveDialog({ ctx, o, scanned, onClose, onDone, onComplaint }) {
           <label className="block"><span className={lbl}>{tx("Lieferschein-Nr. (optional)")}</span><input className={inp} maxLength={120} value={f.ls} onChange={(e) => setF({ ...f, ls: e.target.value })} data-receive-ls /></label>
           {(!it || it.track_lot) && <label className="block"><span className={lbl}>Lot{it && it.track_lot ? " *" : ""}</span><input className={inp} value={f.lot} onChange={(e) => setF({ ...f, lot: e.target.value })} /></label>}
           {(!it || it.track_expiry) && <label className="block"><span className={lbl}>{tx("Verwendbar bis")}{it && it.track_expiry ? " *" : ""}</span><input type="date" className={inp} value={f.exp} onChange={(e) => setF({ ...f, exp: e.target.value })} /></label>}
+          {ctx.docsAi && it && (it.track_lot || it.track_expiry) && (!f.lot || !f.exp) && <div className="sm:col-span-2"><LabelRead ctx={ctx} onResult={(r) => setF((p) => ({ ...p, lot: p.lot || r.lot || "", exp: p.exp || r.expiry || "" }))} /></div>}
           <label className="block sm:col-span-2"><span className={lbl}>{tx("Lagerort")}</span><LocSelect tree={tree} value={f.to} onChange={(v) => setF({ ...f, to: v })} /></label>
         </div>
         {o.qty != null ? <label className="flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={f.close} onChange={(e) => setF({ ...f, close: e.target.checked })} />{tx("Rest kommt nicht mehr – Bestellung abschließen")}</label>
@@ -2143,13 +2144,13 @@ const LS_BUCKET = "lieferscheine";
 const MAX_SIDE = 2200;
 async function loadImg(src) { return await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = src; }); }
 // Bild verkleinern (max. 2200 px) und als JPEG – Handyfotos sind sonst zu groß
-async function shrinkImage(blob) {
+export async function shrinkImage(blob, max = MAX_SIDE, q = 0.86) {
   const url = URL.createObjectURL(blob);
   try {
-    const im = await loadImg(url); const k = Math.min(1, MAX_SIDE / Math.max(im.naturalWidth, im.naturalHeight));
+    const im = await loadImg(url); const k = Math.min(1, max / Math.max(im.naturalWidth, im.naturalHeight));
     const c = document.createElement("canvas"); c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k);
     c.getContext("2d").drawImage(im, 0, 0, c.width, c.height);
-    return await new Promise((res) => c.toBlob((b) => res(b || blob), "image/jpeg", 0.86));
+    return await new Promise((res) => c.toBlob((b) => res(b || blob), "image/jpeg", q));
   } finally { URL.revokeObjectURL(url); }
 }
 // Perspektive entzerren: 4 Ecken (oben links, oben rechts, unten rechts, unten links) → Rechteck
@@ -2230,7 +2231,7 @@ function CropEditor({ page, onDone, onCancel }) {
 }
 
 // Kamera direkt im Programm (Handy und Computer): Live-Bild, „Aufnehmen“ – mehrere Seiten hintereinander
-function DocCamera({ onShot, onClose, onFallback }) {
+export function DocCamera({ onShot, onClose, onFallback, title, hint, single }) {
   const vid = useRef(null); const stream = useRef(null);
   const [err, setErr] = useState(null); const [n, setN] = useState(0); const [flash, setFlash] = useState(false);
   useEffect(() => {
@@ -2263,10 +2264,10 @@ function DocCamera({ onShot, onClose, onFallback }) {
   function shoot() {
     const v = vid.current; if (!v || !v.videoWidth) return;
     const c = document.createElement("canvas"); c.width = v.videoWidth; c.height = v.videoHeight; c.getContext("2d").drawImage(v, 0, 0);
-    c.toBlob((b) => { if (b) { onShot(b); setN((x) => x + 1); setFlash(true); setTimeout(() => setFlash(false), 180); } }, "image/jpeg", 0.9);
+    c.toBlob((b) => { if (b) { onShot(b); setN((x) => x + 1); setFlash(true); setTimeout(() => setFlash(false), 180); if (single) onClose(); } }, "image/jpeg", 0.9);
   }
   return (
-    <Modal title={tx("Lieferschein scannen")} onClose={onClose}>
+    <Modal title={title || tx("Lieferschein scannen")} onClose={onClose}>
       <div className="space-y-3" data-doc-camera>
         {err ? (
           <div className="space-y-2 rounded-xl bg-amber-50 px-3 py-3 text-sm text-amber-900">
@@ -2279,7 +2280,7 @@ function DocCamera({ onShot, onClose, onFallback }) {
             <div className="pointer-events-none absolute inset-[6%] rounded-lg border-2 border-dashed border-white/70" />
             {flash && <div className="absolute inset-0 bg-white/70" />}
           </div>)}
-        <p className="text-xs text-slate-500">{tx("Lieferschein flach hinlegen, ganz ins Bild nehmen, gutes Licht. Danach „Aufnehmen“ – für jede Seite einmal.")}</p>
+        <p className="text-xs text-slate-500">{hint || tx("Lieferschein flach hinlegen, ganz ins Bild nehmen, gutes Licht. Danach „Aufnehmen“ – für jede Seite einmal.")}</p>
         <div className="flex items-center justify-end gap-2">
           {n > 0 && <span className="mr-auto text-sm text-emerald-700">✓ {tx("{0} Seite(n) aufgenommen", n)}</span>}
           <button type="button" className={btnLight} onClick={onClose}>{n ? tx("Fertig") : tx("Abbrechen")}</button>
@@ -2819,6 +2820,7 @@ function BookView({ ctx, preset }) {
         <div className="grid gap-3 sm:grid-cols-2">
           {it.track_lot && <label className="block"><span className={lbl}>{tx("Lot / Charge")} *</span><input className={inp} value={f.lot} onChange={(e) => set("lot", e.target.value)} maxLength={60} /></label>}
           {it.track_expiry && <label className="block"><span className={lbl}>{tx("Verwendbar bis")} *</span><input type="date" className={inp} value={f.expiry} onChange={(e) => set("expiry", e.target.value)} /></label>}
+          {ctx.docsAi && (!f.lot || !f.expiry) && <div className="sm:col-span-2"><LabelRead ctx={ctx} onResult={(r) => setF((p) => ({ ...p, lot: p.lot || r.lot || "", expiry: p.expiry || r.expiry || "" }))} /></div>}
           {lotState && <p className={`rounded-lg border px-3 py-2 text-sm sm:col-span-2 ${lotTone[lotState.kind]}`}>{lotState.kind === "new" ? "🟢" : lotState.kind === "same" ? "🔵" : "🟠"} {lotState.text}</p>}
         </div>
       )}
