@@ -241,7 +241,7 @@ export default function OrgBar({ onLoadStaff, staffList, toDb, onIdsChanged, yea
       let d = source === "version" ? { data: [], error: null } : await sb.from("shift_definitions").select(defCols + ", location_id").eq("org_id", org.orgId).eq("active", true);
       if (d.error && /location_id/.test(d.error.message || "")) d = await sb.from("shift_definitions").select(defCols).eq("org_id", org.orgId).eq("active", true); // script 32 not run
       if (d.error) throw d.error;
-      const st = await sb.from("staff").select("id, name, email, weekly_hours, employment_type, night_exempt, weekend_exempt, is_team_lead, no_office, personnel_no, active").eq("org_id", org.orgId).order("name");
+      const st = await sb.from("staff").select("id, name, email, weekly_hours, employment_type, night_exempt, weekend_exempt, is_team_lead, no_office, personnel_no, work_days, active").eq("org_id", org.orgId).order("name");
       if (st.error) throw st.error;
       // what the employees currently see, to mark every manual change in the editor
       // (an archived version is compared with what is published right now, so going back shows every difference)
@@ -273,7 +273,7 @@ export default function OrgBar({ onLoadStaff, staffList, toDb, onIdsChanged, yea
     autoStaffRef.current = true;
     (async () => {
       const { data, error } = await org.supabase.from("staff")
-        .select("id, name, email, weekly_hours, employment_type, night_exempt, weekend_exempt, is_team_lead, no_office, personnel_no")
+        .select("id, name, email, weekly_hours, employment_type, night_exempt, weekend_exempt, is_team_lead, no_office, personnel_no, work_days")
         .eq("org_id", org.orgId).eq("active", true).order("name");
       if (error || !data || !data.length) return;
       const same = data.map((x) => x.id).sort().join(",") === (staffList || []).map((s) => String(s.id)).sort().join(",");
@@ -292,7 +292,7 @@ export default function OrgBar({ onLoadStaff, staffList, toDb, onIdsChanged, yea
     setBusy("load"); setMsg("");
     const { data, error } = await sb
       .from("staff")
-      .select("id, name, email, weekly_hours, employment_type, night_exempt, weekend_exempt, is_team_lead, no_office, personnel_no")
+      .select("id, name, email, weekly_hours, employment_type, night_exempt, weekend_exempt, is_team_lead, no_office, personnel_no, work_days")
       .eq("org_id", org.orgId)
       .eq("active", true)
       .order("name");

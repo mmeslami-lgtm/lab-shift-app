@@ -2,7 +2,8 @@
 
 import React, { useState, useMemo, useRef, useEffect } from "react";
 import { OrgContext } from "../lib/orgContext";
-import { holidaysOf } from "../lib/timesheet";
+import { holidaysOf, workDaysOf } from "../lib/timesheet";
+import WorkDaysPicker from "./WorkDaysPicker";
 import { overtimeMode, payoutMinutesByMonth, planCarryHours } from "../lib/overtime";
 import OrgBar from "./OrgBar";
 import PlannerShell from "./PlannerShell";
@@ -17,6 +18,8 @@ import { computeChanges } from "../lib/planDiff";
 import { planSig, cloneDays, useUnsavedWarning, LEAVE_MSG, markMailto } from "../lib/draftGuard";
 import { tailFor, tailKey, tailRun, loadMonthTail } from "../lib/monthTail";
 import { makeAvailability } from "../lib/availability";
+import { makeArbzg, longShifts, shortText as arbzgShort } from "../lib/arbzg";
+import ArbzgDialog, { ArbzgList, ArbzgShiftHint } from "./ArbzgDialog";
 import { openPrintView } from "../lib/printPlan";
 import { Calendar, Users, AlertTriangle, RefreshCw, Plus, Trash2, Copy, Check, ClipboardList, Info, Printer } from "lucide-react";
 import { storage } from "../lib/storage";
@@ -70,14 +73,15 @@ const sollCtx = { contract: false, year: 0, monthIdx: 0 };
 function contractMonthTarget(s, total, leaveMap) {
   const credit = leaveMap && leaveMap.__credit && leaveMap.__credit[s.id];
   const hol = holidaysOf(sollCtx.year);
+  const days = workDaysOf(s.workDays); // 20.12.2026: Arbeitstage der Person (Standard Mo–Fr)
   let n = 0;
   for (let d = 1; d <= total; d++) {
     const dt = new Date(sollCtx.year, sollCtx.monthIdx, d, 12), wd = dt.getDay();
     const iso = `${sollCtx.year}-${String(sollCtx.monthIdx + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
     const leave = leaveMap && leaveMap[s.id] && leaveMap[s.id].has(d) && !(credit && credit.has(d)); // Fortbildung counts as work
-    if (wd >= 1 && wd <= 5 && !hol[iso] && !leave) n++;
+    if (days.includes(wd) && !hol[iso] && !leave) n++;
   }
-  return ((s.weeklyHours || 38.5) / 5) * n;
+  return ((s.weeklyHours || 38.5) / days.length) * n;
 }
 // Cycled through for any shift column (built-in or custom) so everything gets a distinct,
 // readable color without needing per-key hardcoding.
@@ -111,7 +115,8 @@ function extraShiftRuns(def, day) {
   return true;
 }
 
-function generateSchedule(staffList, year, monthIdx, holidaySet, shiftHours, shiftLabels, dayShiftDefs, perShiftCount, leaveMap, carryOver, wishes, fillUp) {
+function generateSchedule(staffList, year, monthIdx, holidaySet, shiftHours, shiftLabels, dayShiftDefs, perShiftCount, leaveMap, carryOver, wishes, fillUp, opts) {
+  opts = opts || {};
   carryOver = carryOver || {};
   wishes = wishes || [];
   dayShiftDefs = dayShiftDefs || [];
@@ -448,7 +453,7 @@ function generateSchedule(staffList, year, monthIdx, holidaySet, shiftHours, shi
   const noOfficeSet = new Set(staffList.filter((s) => s.noOffice).map((s) => s.id));
   function pickQuotaPerson(qd, day, todayAssigned) {
     const officeShift = qd.key === "B" || /büro/i.test(qd.label || "");
-    const eligible = ids.filter((id) => !(officeShift && noOfficeSet.has(id)) && !todayAssigned.has(id) && !forcedRest[id].has(day.day - 1) && !isOnLeave(id, day.day) && hours[id] + shiftHours[qd.key] <= hardCapFor(id));
+    const eligible = ids.filter((id) => !(officeShift && noOfficeSet.has(id)) && !todayAssigned.has(id) && !forcedRest[id].has(day.day - 1) && !isOnLeave(id, day.day) && !restBad(id, day.day - 1, qd.key) && hours[id] + shiftHours[qd.key] <= hardCapFor(id));
     if (eligible.length === 0) return null;
     const preferred = qd.preferLead ? eligible.filter((id) => leadMTLASet.has(id)) : [];
     const pool = preferred.length > 0 ? preferred : eligible;
@@ -456,6 +461,10 @@ function generateSchedule(staffList, year, monthIdx, holidaySet, shiftHours, shi
     return pool[0];
   }
 
+  // ArbZG (20 Dec 2026): the automatic plan never breaks 11 h rest / 10 h a day (by the shift times, lib/arbzg.js)
+  const arb = opts.times ? makeArbzg({ days, tail, times: opts.times }) : null;
+  const restBad = (id, d, st) => !!(arb && arb.at(id, d, st));
+  if (opts.times) longShifts(opts.times, opts.skipKeys).forEach((k) => warnings.push(`„${labelOf(k)}“ ist länger als 10 Std. Arbeitszeit – nach unserer Auslegung des ArbZG (§ 3) sind höchstens 10 Std. am Tag zulässig (siehe Schichtzeiten)`));
   let weekendPairPick = {};
   // Monatswechsel: last month ended on a Saturday and this month starts on Sunday -> Sunday like that Saturday
   if (tail.length && days[0].weekday === 0 && tail[tail.length - 1].weekday === 6) {
@@ -504,6 +513,7 @@ function generateSchedule(staffList, year, monthIdx, holidaySet, shiftHours, shi
             if (forcedRest[id].has(d)) return false;
             if (isOnLeave(id, day.day)) return false;
             if (shiftType === "F" && prevDayS.has(id)) return false;
+            if (restBad(id, d, shiftType)) return false;
             if (hours[id] + shiftHours[shiftType] > targetOf[id]) return false;
             return true;
           });
@@ -512,11 +522,11 @@ function generateSchedule(staffList, year, monthIdx, holidaySet, shiftHours, shi
           // guarantee minimum coverage. A shift running short-staffed is the correct outcome, not
           // pulling someone out of their post-night rest.
           if (pool.length === 0 && k < minRequired) {
-            pool = ids.filter((id) => !todayAssigned.has(id) && !forcedRest[id].has(d) && !isOnLeave(id, day.day) && hours[id] + shiftHours[shiftType] <= targetOf[id]);
+            pool = ids.filter((id) => !todayAssigned.has(id) && !forcedRest[id].has(d) && !isOnLeave(id, day.day) && !restBad(id, d, shiftType) && hours[id] + shiftHours[shiftType] <= targetOf[id]);
             if (pool.length > 0) relaxedNote = "Die Regel „nach Spätdienst kein Frühdienst am nächsten Tag\u201c wurde ignoriert";
           }
           if (pool.length === 0 && k < minRequired) {
-            const overTargetPool = ids.filter((id) => !todayAssigned.has(id) && !forcedRest[id].has(d) && !isOnLeave(id, day.day) && hours[id] + shiftHours[shiftType] <= hardCapFor(id));
+            const overTargetPool = ids.filter((id) => !todayAssigned.has(id) && !forcedRest[id].has(d) && !isOnLeave(id, day.day) && !restBad(id, d, shiftType) && hours[id] + shiftHours[shiftType] <= hardCapFor(id));
             const fullTimeFirst = overTargetPool.filter((id) => fullTimeSet.has(id));
             pool = fullTimeFirst.length > 0 ? fullTimeFirst : overTargetPool;
             if (pool.length > 0) relaxedNote = "Das persönliche Stundenziel wurde überschritten (nur bei Vollzeit-Personal), da niemand anders verfügbar war";
@@ -547,7 +557,7 @@ function generateSchedule(staffList, year, monthIdx, holidaySet, shiftHours, shi
       if (day.weekday === 0 && filled < desired && weekendPairPick[shiftType]) {
         const carryId = weekendPairPick[shiftType];
         const carryOk = !todayAssigned.has(carryId) && !forcedRest[carryId].has(d) && !isOnLeave(carryId, day.day) &&
-          !(shiftType === "F" && prevDayS.has(carryId)) && hours[carryId] + shiftHours[shiftType] <= hardCapFor(carryId);
+          !(shiftType === "F" && prevDayS.has(carryId)) && !restBad(carryId, d, shiftType) && hours[carryId] + shiftHours[shiftType] <= hardCapFor(carryId);
         if (carryOk) {
           day.shifts[shiftType].push(carryId);
           todayAssigned.add(carryId);
@@ -1485,6 +1495,10 @@ function LabShiftSchedulerInner() {
 
   // ---- connection to the shared database (only active when the page runs behind the login gate) ----
   const orgCtx = React.useContext(OrgContext);
+  // ArbZG check (20 Dec 2026): the time of every shift
+  // only for companies in Germany (UAE: other law, not checked)
+  const arbzgOn = !orgCtx || orgCtx.country !== "AE";
+  const shiftTimes = useMemo(() => (arbzgOn ? Object.fromEntries(Object.keys(shiftMeta).map((k) => [k, shiftMeta[k].time])) : null), [shiftMeta, arbzgOn]);
   dbBalanceRef.current = !!orgCtx;
   sollCtx.contract = !!(orgCtx && (orgCtx.features || []).includes("soll_vertrag")); sollCtx.year = year; sollCtx.monthIdx = monthIdx;
   // With a company login the saldo comes from the database (staff_month_balance, script 12), like in the
@@ -1646,13 +1660,14 @@ function LabShiftSchedulerInner() {
     if (unsaved && !window.confirm(LEAVE_MSG)) return false;
     setStaffList(rows.map((r) => ({
       id: r.id, name: r.name, weeklyHours: Number(r.weekly_hours) || 38.5, employmentType: r.employment_type || "full",
-      nightExempt: !!r.night_exempt, weekendExempt: !!r.weekend_exempt, isLeadMTLA: !!r.is_team_lead, noOffice: !!r.no_office, email: r.email || "", personnelNo: r.personnel_no || "",
+      nightExempt: !!r.night_exempt, weekendExempt: !!r.weekend_exempt, isLeadMTLA: !!r.is_team_lead, noOffice: !!r.no_office, email: r.email || "", personnelNo: r.personnel_no || "", workDays: Array.isArray(r.work_days) && r.work_days.length ? r.work_days : null,
     })));
     setLeaveEntries([]); setSickEntries([]); setWishEntries([]); setSchedule(null); setEditMode(false);
   };
   const staffToDb = (s) => ({
     email: s.email ? String(s.email).trim() : null, personnel_no: s.personnelNo && String(s.personnelNo).trim() ? String(s.personnelNo).trim() : null, weekly_hours: Number(s.weeklyHours) || 0, employment_type: s.employmentType || "full",
     night_exempt: !!s.nightExempt, weekend_exempt: !!s.weekendExempt, is_team_lead: !!s.isLeadMTLA, no_office: !!s.noOffice,
+    work_days: s.workDays && s.workDays.length ? workDaysOf(s.workDays) : null,
   });
   // after saving, local ids ("s3") are replaced by the database ids everywhere they are used
   const applyStaffIds = (idMap) => {
@@ -1687,7 +1702,7 @@ function LabShiftSchedulerInner() {
     }
     const people = staffRows.map((r) => ({
       id: r.id, name: r.name, weeklyHours: Number(r.weekly_hours) || 38.5, employmentType: r.employment_type || "full",
-      nightExempt: !!r.night_exempt, weekendExempt: !!r.weekend_exempt, isLeadMTLA: !!r.is_team_lead, noOffice: !!r.no_office, email: r.email || "", personnelNo: r.personnel_no || "",
+      nightExempt: !!r.night_exempt, weekendExempt: !!r.weekend_exempt, isLeadMTLA: !!r.is_team_lead, noOffice: !!r.no_office, email: r.email || "", personnelNo: r.personnel_no || "", workDays: Array.isArray(r.work_days) && r.work_days.length ? r.work_days : null,
     }));
     setStaffList(people);
     setLeaveEntries([]); setSickEntries([]); setWishEntries([]); setFreiWishByStaff({});
@@ -1771,8 +1786,13 @@ function LabShiftSchedulerInner() {
   // Nachtdienst, höchstens 6 Tage in Folge, Wochenende befreit; je Karte: kein Frühdienst nach Spätdienst, Nachtblock ≤ 4.
   const avail = useMemo(() => makeAvailability({
     days: schedule ? schedule.days : [], tail: tailFor(year, monthIdx), staffList, offKind,
-    restKeys: ["N"], homeKeys: [], lateKeys: ["S"], earlyKey: "F", labelOf: (k) => shiftLabels[k] || k,
-  }), [schedule, staffList, offKind, shiftLabels, year, monthIdx]); // eslint-disable-line react-hooks/exhaustive-deps
+    restKeys: ["N"], homeKeys: [], lateKeys: ["S"], earlyKey: "F", labelOf: (k) => shiftLabels[k] || k, times: shiftTimes,
+  }), [schedule, staffList, offKind, shiftLabels, year, monthIdx, shiftTimes]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Arbeitszeitgesetz (20 Dec 2026, lib/arbzg.js): 11 h rest, at most 10 h a day – by the shift times
+  const arbzg = useMemo(() => makeArbzg({ days: schedule ? schedule.days : [], tail: tailFor(year, monthIdx), times: shiftTimes || {} }),
+    [schedule, shiftTimes, year, monthIdx]); // eslint-disable-line react-hooks/exhaustive-deps
+  const arbzgList = arbzg.list;
+  const [arbzgAsk, setArbzgAsk] = useState(null); // { r, go } – warning bubble before a manual entry
   const byNeed = (a, b) => (((schedule && schedule.hours[a.id]) || 0) - ((schedule && schedule.targetOf[a.id]) || 0)) - (((schedule && schedule.hours[b.id]) || 0) - ((schedule && schedule.targetOf[b.id]) || 0));
   const weekFree = (di) => staffList.filter((s) => !avail.dayWhy(s.id, di)).sort(byNeed);
   const cellOptions = (di, st, val, emptyLabel) => {
@@ -1822,7 +1842,12 @@ function LabShiftSchedulerInner() {
   }, [conflicts, schedule]);
   function openSick(g) { setSickInit(g || absentGroups[0] || null); setSickCoverOpen(true); }
   function closeSick() { setSickCoverOpen(false); setSickInit(null); }
-  const conflictMap = useMemo(() => { const m = {}; conflicts.forEach((c) => { m[conflictKey(c.day, c.st, c.staffId)] = c.kind; }); return m; }, [conflicts]);
+  const conflictMap = useMemo(() => {
+    const m = {};
+    arbzgList.forEach((c) => { m[conflictKey(c.day, c.st, c.staffId)] = `${arbzgShort(c)} (ArbZG)`; });
+    conflicts.forEach((c) => { m[conflictKey(c.day, c.st, c.staffId)] = c.kind; });
+    return m;
+  }, [conflicts, arbzgList]);
 
   // Staff × day matrix (one row per person, one column per day) — an alternate view of the same schedule.
   const [viewMode, setViewMode] = useState("byWeek"); // "byWeek" (29.11.2026, Standard) | "byDay" | "byStaff"
@@ -2037,7 +2062,7 @@ function LabShiftSchedulerInner() {
       // that fits ALL rules best (lib/planScore.js). Every variant is built by the same rules.
       let result = null, stats = null, bestScore = Infinity;
       for (let v = 0; v < VARIANTS; v++) {
-        const r = generateSchedule(staffList, year, monthIdx, holidaySet, shiftHours, shiftLabels, dayShiftDefs, perShiftCount, leaveMap, carryOver, wishes);
+        const r = generateSchedule(staffList, year, monthIdx, holidaySet, shiftHours, shiftLabels, dayShiftDefs, perShiftCount, leaveMap, carryOver, wishes, false, { times: shiftTimes });
         // Recompute + validate from the final `days` (same pass used after manual edits)
         const st = computeStatsAndWarnings(r.days, staffList, leaveMap, shiftHours, dayOrderedKeys, tailFor(year, monthIdx));
         const sc = scorePlan({ days: r.days, hours: st.hours, targetOf: st.targetOf, warnings: [...r.warnings, ...st.warnings], notes: r.notes }, staffList, ["N"], ["F", "M", "S"]);
@@ -2157,7 +2182,13 @@ function LabShiftSchedulerInner() {
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  // manual entry: a warning bubble first when it breaks the ArbZG (11 h rest / 10 h a day) – "Trotzdem eintragen" stays possible
   function updateSlot(dayIndex, shiftType, slotIndex, newId) {
+    const r = newId && schedule && !(schedule.days[dayIndex].shifts[shiftType] || []).includes(newId) ? arbzg.at(newId, dayIndex, shiftType) : null;
+    if (r) { setArbzgAsk({ r, who: staffMap[newId] || "", go: () => applySlot(dayIndex, shiftType, slotIndex, newId) }); return; }
+    applySlot(dayIndex, shiftType, slotIndex, newId);
+  }
+  function applySlot(dayIndex, shiftType, slotIndex, newId) {
     pushUndo(`Tag ${dayIndex + 1}, ${shiftLabels[shiftType] || shiftType}`);
     setSchedule((prev) => {
       if (!prev) return prev;
@@ -2554,6 +2585,7 @@ function LabShiftSchedulerInner() {
             >
               <Plus size={15} /> Schicht hinzufügen
             </button>
+            {arbzgOn && <ArbzgShiftHint items={[...["F", "S", "N"].map((k) => ({ label: specialShifts[k].label, time: specialShifts[k].time })), ...dayShiftDefs.map((d) => ({ label: d.label, time: d.time }))]} />}
           </div></Fold>
 
           {/* Staff list */}
@@ -2638,6 +2670,7 @@ function LabShiftSchedulerInner() {
                       <input type="checkbox" checked={!!s.isLeadMTLA} onChange={(e) => updateStaffField(s.id, "isLeadMTLA", e.target.checked)} />
                       Leitende MTLA (übernimmt meist Büro)
                     </label>
+                    {sollCtx.contract && <WorkDaysPicker value={s.workDays} weeklyHours={s.weeklyHours} name={s.name} onChange={(v) => updateStaffField(s.id, "workDays", v)} />}
                   </div>
                   <button onClick={() => removeStaff(s.id)} className="justify-self-end sm:justify-self-auto text-slate-400 hover:text-rose-600 p-1.5 rounded-lg hover:bg-rose-50" aria-label="Entfernen">
                     <Trash2 size={15} />
@@ -2923,6 +2956,10 @@ function LabShiftSchedulerInner() {
               </div>
             )}
 
+            <ArbzgList list={arbzgList} nameOf={(id) => staffMap[id] || "?"} labelOf={(k) => (shiftMeta[k] && shiftMeta[k].label) || k} dayTxt={(day) => { const d = schedule.days[day - 1]; return d ? `${WEEKDAY_DE[d.weekday]} ${String(day).padStart(2, "0")}.${String(monthIdx + 1).padStart(2, "0")}.` : String(day); }} />
+            <ArbzgDialog ask={arbzgAsk} onClose={() => setArbzgAsk(null)} labelOf={(k) => (shiftMeta[k] && shiftMeta[k].label) || k}
+              dayTxt={(i) => { const d = schedule.days[i]; return d ? `${WEEKDAY_DE[d.weekday].slice(0, 2)} ${d.day}.` : "Vormonat"; }} />
+
             {/* Warnings */}
             <div className={`rounded-2xl border p-4 ${schedule.warnings.length ? "bg-amber-50 border-amber-200" : "bg-emerald-50 border-emerald-200"}`}>
               <div className={`flex items-center gap-2 text-sm font-medium ${schedule.warnings.length ? "text-amber-800" : "text-emerald-800"}`}>
@@ -3012,7 +3049,7 @@ function LabShiftSchedulerInner() {
                   )}
                 </div>
               </div>
-              {orgCtx && <PublishPanel conflicts={conflicts.length} schedule={schedule} staffList={staffList} year={year} monthIdx={monthIdx} shiftList={shiftListForDb} holidays={holidays} changeCount={changeCount} editMode={editMode} unsaved={unsaved} onSaved={(d) => setSavedDays(cloneDays(d))} />}
+              {orgCtx && <PublishPanel conflicts={conflicts.length} arbzg={arbzgList.length} schedule={schedule} staffList={staffList} year={year} monthIdx={monthIdx} shiftList={shiftListForDb} holidays={holidays} changeCount={changeCount} editMode={editMode} unsaved={unsaved} onSaved={(d) => setSavedDays(cloneDays(d))} />}
               {(archiveState === "error" || saveState === "error") && (
                 <div className="mx-4 mt-3 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
                   {archiveState === "error" && (

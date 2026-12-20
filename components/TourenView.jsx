@@ -5,6 +5,7 @@
 // Kein fester Schichtplan: Zeit, Adresse und Personenzahl sind bei jedem Auftrag anders und werden von Hand eingetragen.
 // Adresse: aus den gespeicherten Adressen des Kunden wählen oder neu eintragen (Kartenlink → Koordinaten).
 // Noch nicht hier (D3b): Personen zuteilen, „My jobs“, Anfragen. Kein Preis (Entscheidung Nutzer).
+import WorkDaysPicker from "./WorkDaysPicker";
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { OrgContext } from "../lib/orgContext";
@@ -16,7 +17,9 @@ import { useLang } from "../lib/useLang";
 import { coordsFromText, isShortMapsLink, mapsHref, normPhone } from "../lib/maps";
 import { buildTrips, fahrplan, driverNeed, autoAssign, driverClash, lateJobs } from "../lib/tourenTrips";
 import { loadLetterhead, footerParts } from "../lib/letterhead";
-import { suggestStaff, teamSkillGap } from "../lib/tourenSuggest";
+import { suggestStaff, teamSkillGap, lawNeighbors } from "../lib/tourenSuggest";
+import { tourenShort, tourenText } from "../lib/arbzg";
+import ArbzgDialog from "./ArbzgDialog";
 
 // Branchenvorlage (D3b): bei „Pflege & Betreuung“ heißen Kunden „Klienten“ und Aufträge „Einsätze“ (EN: clients / visits).
 // Gilt nur in dieser Datei; die gespeicherten Daten ändern sich nicht.
@@ -1071,6 +1074,17 @@ function SeriesSection({ org, data, customer, onChanged }) {
 // Zählt: abwesend, schon eingeteilt (gleiche Zeit), Kunde „bitte nicht“, nötige Fähigkeiten (fürs Team) und
 // Plätze anderer Aufträge zur selben Zeit, die noch ohne Personal sind (die brauchen ja auch jemanden).
 const AV_DAYS = 21;
+// Arbeitszeitgesetz (20.12.2026, nur Firmen in Deutschland): Einsätze am Vortag / Folgetag je Person für 11 Std. Ruhezeit
+const lawOn = (org) => !!org && org.country !== "AE";
+async function loadLaw(sb, org, day) {
+  if (!lawOn(org) || !day) return null;
+  const { prev, next } = lawNeighbors([], [], day);
+  const j = await sb.from("jobs").select("id, work_date, start_time, duration_min, status").eq("org_id", org.orgId).in("work_date", [prev, next]);
+  if (j.error) return { prevEnd: {}, nextStart: {} };
+  const ids = (j.data || []).map((x) => x.id);
+  const l = ids.length ? await sb.from("job_staff").select("job_id, staff_id").in("job_id", ids) : { data: [] };
+  return lawNeighbors(j.data || [], l.error ? [] : l.data || [], day);
+}
 // Arbeitszeit der Firma (Einstellungen → Arbeitszeiten, SQL 66); ohne Angabe 07:00–20:00, alle Tage
 const workOf = (st) => { const a = toMin(hhmm((st && st.work_from) || "07:00")), b = toMin(hhmm((st && st.work_to) || "20:00")); const days = st && Array.isArray(st.work_days) && st.work_days.length ? st.work_days.map(Number) : [0, 1, 2, 3, 4, 5, 6]; return b > a ? { from: a, to: b, days } : { from: 420, to: 1200, days }; };
 const clockOf = (m) => `${pad(Math.floor(m / 60))}:${pad(m % 60)}`;
@@ -1078,9 +1092,9 @@ const orgToday = () => { try { if (ORG_TZ) return new Intl.DateTimeFormat("en-CA
 function availAt(day, startMin, dur, needed, required, custId, jobId, prefs) {
   const { ctx, jobs } = day;
   const job = { id: jobId || "__new", start_time: clockOf(startMin), duration_min: dur, staff_needed: needed, customer_id: custId, lat: null, lng: null };
-  const rows = suggestStaff({ job, dayJobs: jobs, assign: ctx.assign || [], staff: ctx.staff || [], settings: ctx.settings, history: [], prefs, requiredSkills: [] });
-  const free = rows.filter((r) => !r.blocked).map((r) => r.staff);
-  const blocked = rows.filter((r) => r.blocked);
+  const rows = suggestStaff({ job, dayJobs: jobs, assign: ctx.assign || [], staff: ctx.staff || [], settings: ctx.settings, history: [], prefs, requiredSkills: [], law: day.law || null });
+  const free = rows.filter((r) => !r.blocked && !r.arbzg).map((r) => r.staff);
+  const blocked = rows.filter((r) => r.blocked || r.arbzg);
   // andere Aufträge zur selben Zeit, die noch Personal brauchen
   const end = startMin + dur;
   const absentIds = new Set((ctx.staff || []).filter((p) => p.absent).map((p) => p.id));
@@ -1133,7 +1147,7 @@ function AvailabilityBox({ org, data, jobId, custId, date, start, duration, need
       sb.from("jobs").select("id, start_time, duration_min, staff_needed, status, customer_id").eq("org_id", org.orgId).eq("work_date", d),
     ]);
     if (c.error || j.error) throw c.error || j.error;
-    const v = { ctx: c.data || {}, jobs: j.data || [] };
+    const v = { ctx: c.data || {}, jobs: j.data || [], law: await loadLaw(sb, org, d) };
     cache.current[d] = v; return v;
   }, [sb, org.orgId]);
   const required = useMemo(() => [...new Set(data.serviceSkills.filter((x) => (svc || []).includes(x.service_type_id)).map((x) => x.skill_id))], [data.serviceSkills, svc]);
@@ -1193,6 +1207,7 @@ function AvailabilityBox({ org, data, jobId, custId, date, start, duration, need
 
   const why = (r) => {
     const b = r.blocked;
+    if (!b && r.arbzg) return tourenShort(r.arbzg);
     if (b.kind === "absent") return tx("abwesend");
     if (b.kind === "excluded") return tx("Kunde: bitte nicht");
     if (b.kind === "busy") return tx("{0}–{1} bei {2}", b.from, b.to, custOf(b.job.customer_id));
@@ -1259,24 +1274,32 @@ function AssignPanel({ org, job, data, onClose, onChanged, onTeamAll }) {
   const [dayJobs, setDayJobs] = useState([]);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState(null);
+  const [law, setLaw] = useState(null); // ArbZG: Vortag / Folgetag (nur Deutschland)
+  const [lawAsk, setLawAsk] = useState(null);
   const load = useCallback(async () => {
-    const [c, j] = await Promise.all([
+    const [c, j, lw] = await Promise.all([
       sb.rpc("touren_day_context", { p_org: org.orgId, p_day: job.work_date }),
       sb.from("jobs").select("*").eq("org_id", org.orgId).eq("work_date", job.work_date).order("start_time"),
+      loadLaw(sb, org, job.work_date).catch(() => null),
     ]);
     if (c.error || j.error) { setMsg({ kind: "err", text: errText(c.error || j.error) }); setCtx({ staff: [], assign: [], history: [], settings: DEFAULT_SETTINGS }); return; }
-    setCtx(c.data); setDayJobs(j.data || []);
-  }, [sb, org.orgId, job.work_date]);
+    setCtx(c.data); setDayJobs(j.data || []); setLaw(lw);
+  }, [sb, org, job.work_date]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { load(); }, [load]);
 
   const cur = dayJobs.find((x) => x.id === job.id) || job;
   const required = svcSkills(cur, data);
   const skillName = (id) => (data.skills.find((k) => k.id === id) || {}).name || "?";
   const custOf = (id) => custName(data.customers.find((c) => c.id === id));
-  const rows = ctx ? suggestStaff({ job: cur, dayJobs, assign: ctx.assign || [], staff: ctx.staff || [], settings: ctx.settings, history: ctx.history || [], prefs: data.prefs, requiredSkills: required }) : [];
+  const rows = ctx ? suggestStaff({ job: cur, dayJobs, assign: ctx.assign || [], staff: ctx.staff || [], settings: ctx.settings, history: ctx.history || [], prefs: data.prefs, requiredSkills: required, law }) : [];
   const have = rows.filter((r) => r.here && !(r.blocked && r.blocked.kind === "absent")).length;
-  const firstFree = rows.find((r) => !r.here && !r.blocked);
+  const firstFree = rows.find((r) => !r.here && !r.blocked && !r.arbzg);
 
+  // ArbZG: zuteilen trotz Hinweis nur nach der Blase („Trotzdem eintragen“)
+  function tryAdd(r) {
+    if (r.arbzg) { setLawAsk({ text: tourenText(r.arbzg), who: r.staff.name, go: () => add(r) }); return; }
+    add(r);
+  }
   async function add(r) {
     setBusy(true); setMsg(null);
     const res = await sb.from("job_staff").insert({ job_id: cur.id, staff_id: r.staff.id, org_id: org.orgId });
@@ -1309,14 +1332,14 @@ function AssignPanel({ org, job, data, onClose, onChanged, onTeamAll }) {
       {!ctx ? <p className="text-sm text-slate-500">{tx("Lädt …")}</p> : rows.length === 0 ? <p className="text-sm text-slate-500">{tx("Noch keine Mitarbeitenden. Inhaber oder Leitung legt sie unter „Mitarbeitende“ an.")}</p> : (
         <ul className="space-y-1.5">
           {rows.map((r) => (
-            <li key={r.staff.id} className={`rounded-xl border px-3 py-2 ${r.here ? "border-emerald-300 bg-emerald-50/60" : r.blocked ? "border-slate-200 bg-slate-50 opacity-70" : "border-slate-200 bg-white"}`}>
+            <li key={r.staff.id} className={`rounded-xl border px-3 py-2 ${r.here ? "border-emerald-300 bg-emerald-50/60" : r.blocked ? "border-slate-200 bg-slate-50 opacity-70" : r.arbzg ? "border-amber-200 bg-amber-50/60" : "border-slate-200 bg-white"}`}>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="min-w-0">
                   <div className="font-medium text-slate-800">{r.staff.name}
                     {r === firstFree && have < cur.staff_needed ? <span className="ml-2 rounded-full bg-teal-600 px-2 py-0.5 text-[10px] font-semibold text-white">{tx("Vorschlag")}</span> : null}
                     {r.preferred ? <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] text-amber-800">{tx("vom Kunden bevorzugt")}</span> : null}
                   </div>
-                  {r.blocked ? (
+                  {!r.blocked && r.arbzg ? <div className="text-xs font-medium text-amber-800" data-arbzg-row>⚠ {tourenShort(r.arbzg)}</div> : r.blocked ? (
                     <div className="text-xs text-slate-600">{r.blocked.kind === "absent" ? tx("abwesend") : r.blocked.kind === "excluded" ? tx("Kunde: bitte nicht") : r.blocked.kind === "busy" ? tx("schon eingeteilt {0}–{1} ({2})", r.blocked.from, r.blocked.to, custOf(r.blocked.job.customer_id))
                       : r.blocked.kind === "late" ? tx("schafft es nicht rechtzeitig: arbeitet bis {0} bei {1} (ca. {2} Min. Fahrt)", r.blocked.until, custOf(r.blocked.job.customer_id), r.blocked.need)
                       : tx("schafft danach den Einsatz um {0} bei {1} nicht (ca. {2} Min. Fahrt)", r.blocked.at, custOf(r.blocked.job.customer_id), r.blocked.need)}</div>
@@ -1333,6 +1356,7 @@ function AssignPanel({ org, job, data, onClose, onChanged, onTeamAll }) {
                   ))}
                 </div>
                 {r.here ? <button type="button" className={btnLight} onClick={() => remove(r)} disabled={busy}>{tx("Entfernen")}</button>
+                  : r.arbzg && !r.blocked ? <button type="button" className={btnLight} onClick={() => tryAdd(r)} disabled={busy} data-arbzg-add>{tx("Zuteilen")}</button>
                   : !r.blocked ? <button type="button" className={btnPrimary} onClick={() => add(r)} disabled={busy}>{tx("Zuteilen")}</button> : null}
               </div>
             </li>
@@ -1340,6 +1364,7 @@ function AssignPanel({ org, job, data, onClose, onChanged, onTeamAll }) {
         </ul>
       )}
       <Msg msg={msg} />
+      <ArbzgDialog ask={lawAsk} onClose={() => setLawAsk(null)} />
       <p className="mt-3 text-[11px] text-slate-500">{tx("Reihenfolge: vom Kunden bevorzugt → in der Nähe (erster Einsatz ab Startpunkt, sonst ab dem Einsatz davor), solange die Person nicht schon deutlich mehr gearbeitet hat → wer im Verhältnis zu den Vertragsstunden weniger gearbeitet hat. Sie entscheiden.")}</p>
       {job.__team && <p className="mt-3 rounded-lg bg-sky-50 px-3 py-2 text-xs text-sky-900">🔁 {tx("Dieses Personal gilt dann für alle Termine dieser Reihe.")}</p>}
       <div className="tv-actions mt-4 flex flex-wrap items-center justify-end gap-2">
@@ -1514,20 +1539,21 @@ function BulkReplaceDialog({ org, data, person, items, onClose, onDone, onReplac
       const ctxs = await Promise.all(days.map((d) => Promise.all([
         sb.rpc("touren_day_context", { p_org: org.orgId, p_day: d }),
         sb.from("jobs").select("*").eq("org_id", org.orgId).eq("work_date", d).order("start_time"),
+        loadLaw(sb, org, d).catch(() => null), // ArbZG (nur Deutschland): Ersatz nur, wer das Gesetz einhält
       ])));
       const agg = {};
-      ctxs.forEach(([c, j], i) => {
+      ctxs.forEach(([c, j, law], i) => {
         if (c.error || j.error) return;
         const dayJobs = j.data || [];
         items.filter((it) => it.work_date === days[i]).forEach((it) => {
           const job = dayJobs.find((x) => x.id === it.job_id); if (!job) return;
           const required = svcSkills(job, data);
-          suggestStaff({ job, dayJobs, assign: c.data.assign || [], staff: c.data.staff || [], settings: c.data.settings, history: c.data.history || [], prefs: data.prefs, requiredSkills: required })
+          suggestStaff({ job, dayJobs, assign: c.data.assign || [], staff: c.data.staff || [], settings: c.data.settings, history: c.data.history || [], prefs: data.prefs, requiredSkills: required, law })
             .forEach((r, rank) => {
               if (r.staff.id === person.staff_id) return;
               const a = agg[r.staff.id] || (agg[r.staff.id] = { staff: r.staff, free: [], rank: 0, warn: {} });
               a.rank += rank;
-              if (!r.blocked && !r.here) { a.free.push(it.job_id); r.warns.forEach((w) => { a.warn[w.kind === "skill" ? "skill" : "tight"] = 1; }); }
+              if (!r.blocked && !r.arbzg && !r.here) { a.free.push(it.job_id); r.warns.forEach((w) => { a.warn[w.kind === "skill" ? "skill" : "tight"] = 1; }); }
             });
         });
       });
@@ -2650,7 +2676,7 @@ function StaffView({ org, data, onChanged, onAbsence }) {
   const [msg, setMsg] = useState(null);
   const load = useCallback(async () => {
     const [r, t, k, dq, aq] = await Promise.all([
-      sb.from("staff").select("id, name, phone, personnel_no, weekly_hours, active, email").eq("org_id", org.orgId).order("name"),
+      sb.from("staff").select("id, name, phone, personnel_no, weekly_hours, work_days, active, email").eq("org_id", org.orgId).order("name"),
       sb.from("staff_touren").select("*").eq("org_id", org.orgId),
       sb.from("staff_skills").select("staff_id, skill_id").eq("org_id", org.orgId),
       sb.from("touren_drivers").select("*").eq("org_id", org.orgId),
@@ -2679,7 +2705,7 @@ function StaffView({ org, data, onChanged, onAbsence }) {
     if (form.driver && form.driver.on && !form.driver.all && (form.driver.areas || []).some((a) => blank(a.address) && (a.lat === null || a.lat === undefined))) return setMsg({ kind: "err", text: tx("Bitte für jedes Gebiet eine Adresse oder einen Kartenlink eintragen – oder das Gebiet entfernen.") });
     if (form.driver && form.driver.on && !form.driver.all && !(form.driver.places || []).length && !form.driver.home && !(form.driver.areas || []).length) return setMsg({ kind: "err", text: tx("Bitte für die Fahrer:in mindestens einen Bereich wählen – oder „Alle Fahrten“.") });
     setBusy(true);
-    const row = { name: form.name.trim(), phone: normPhone(form.phone, org.country), personnel_no: clean(form.personnel_no), weekly_hours: h, active: !!form.active };
+    const row = { name: form.name.trim(), phone: normPhone(form.phone, org.country), personnel_no: clean(form.personnel_no), weekly_hours: h, work_days: form.work_days && form.work_days.length ? form.work_days : null, active: !!form.active };
     const r = form.id ? await sb.from("staff").update(row).eq("id", form.id).select("id").single() : await sb.from("staff").insert({ org_id: org.orgId, ...row }).select("id").single();
     if (!r.error && r.data) {
       // Startpunkt und Fähigkeiten (Touren)
@@ -2742,6 +2768,8 @@ function StaffView({ org, data, onChanged, onAbsence }) {
             <label className="block sm:col-span-2"><span className={lbl}>{tx("Mobil / WhatsApp")}</span><input className={inp} value={form.phone || ""} onChange={(e) => set("phone", e.target.value)} placeholder="+971 50 123 4567" inputMode="tel" /></label>
             <label className="block"><span className={lbl}>{tx("Personalnummer")}</span><input className={inp} value={form.personnel_no || ""} onChange={(e) => set("personnel_no", e.target.value)} /></label>
             <label className="block"><span className={lbl}>{tx("Vertragsstunden pro Woche")}</span><input type="number" min="0" max="84" step="0.5" className={inp} value={form.weekly_hours ?? ""} onChange={(e) => set("weekly_hours", e.target.value)} /></label>
+            {/* 20.12.2026: Arbeitstage für das Soll (SQL 97) */}
+            <div className="text-[11px] sm:col-span-2"><WorkDaysPicker value={form.work_days} weeklyHours={form.weekly_hours} name={form.name} onChange={(v) => set("work_days", v)} /></div>
             {form.id && <label className="flex items-end gap-2 pb-2 text-sm text-slate-700 sm:col-span-2"><input type="checkbox" checked={!!form.active} onChange={(e) => set("active", e.target.checked)} />{tx("Aktiv (inaktive erscheinen nicht mehr in Plänen und Listen)")}</label>}
           </div>
           <p className="mt-2 text-[11px] text-slate-500">{tx("Die Vertragsstunden helfen beim fairen Verteilen: wer im Verhältnis weniger gearbeitet hat, kommt zuerst dran.")}</p>

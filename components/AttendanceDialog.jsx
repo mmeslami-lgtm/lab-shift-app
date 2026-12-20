@@ -156,7 +156,7 @@ export default function AttendanceDialog({ onClose }) {
     const ev = evIds.length ? await org.supabase.from("attendance_events").select("id, badge_code, raw_payload").in("id", evIds) : { data: [] };
     const em = {}; (ev.data || []).forEach((e) => { if (e.badge_code === "mobil") em[e.id] = e.raw_payload || {}; });
     setMobilEv(em);
-    const st = await org.supabase.from("staff").select("id, name, personnel_no, weekly_hours").eq("org_id", org.orgId);
+    const st = await org.supabase.from("staff").select("id, name, personnel_no, weekly_hours, work_days").eq("org_id", org.orgId);
     const dv = await org.supabase.from("devices").select("id, serial, name, active, created_at").eq("org_id", org.orgId).order("created_at");
     const bg = await org.supabase.from("badges").select("id, staff_id, badge_code, revoked_at, issued_at").eq("org_id", org.orgId);
     const og = await org.supabase.from("organizations").select("card_requires_pin, surcharge_settings, overtime_settings").eq("id", org.orgId);
@@ -468,7 +468,7 @@ export default function AttendanceDialog({ onClose }) {
         const days = computeDays({ sessions: (ses || []).filter((x) => x.staff_id === p.id), shifts: (sh || []).filter((x) => x.staff_id === p.id), absences: (ab || []).filter((x) => x.staff_id === p.id), approved: (ap || []).filter((x) => x.staff_id === p.id), holidaysOf });
         const closedRows = (cl || []).filter((r) => r.staff_id === p.id && r.year * 12 + r.month - 1 <= y * 12 + month);
         const overtime = { mode: overtimeMode(ot), code: ot && ot.code, stored: payoutMinutesByMonth(pays, p.id) };
-        return buildSheet({ name: p.personnel_no ? `${p.name} (${p.personnel_no})` : p.name, year: y, month, days, startIso, closedRows, overtime, corrected, mobile, mode: sollMode, weeklyHours: p.weekly_hours, covers: coversOf(p.id), places: placesOf(p.id), vacation: (() => { const v = (vac.data || []).find((x) => x.staff_id === p.id); if (!v) return null; const c = elternzeitCut((ap || []).filter((x) => x.staff_id === p.id), y, v.entitlement); return { ...v, entitlement: Number(v.entitlement || 0) - c.cut, cut: c.cut }; })() , startBalance: startOf[p.id] || 0 });
+        return buildSheet({ name: p.personnel_no ? `${p.name} (${p.personnel_no})` : p.name, year: y, month, days, startIso, closedRows, overtime, corrected, mobile, mode: sollMode, weeklyHours: p.weekly_hours, workDays: p.work_days, covers: coversOf(p.id), places: placesOf(p.id), vacation: (() => { const v = (vac.data || []).find((x) => x.staff_id === p.id); if (!v) return null; const c = elternzeitCut((ap || []).filter((x) => x.staff_id === p.id), y, v.entitlement); return { ...v, entitlement: Number(v.entitlement || 0) - c.cut, cut: c.cut }; })() , startBalance: startOf[p.id] || 0 });
       });
       if (!sheets.length) { setMsg(tx("Keine Personen gefunden.")); setBusy(""); return; }
       const ok = openHtmlPrint(buildTimesheetHtml(sheets, { orgName: org.orgName, year: y, month, mode: sollMode, surcharges: surchargesOn(org) ? zus : null, noSurcharges: !surchargesOn(org), country: org.country }));

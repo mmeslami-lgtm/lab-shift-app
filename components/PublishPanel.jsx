@@ -50,7 +50,7 @@ const ghost = "rounded-xl px-4 py-2 text-sm text-slate-500 hover:bg-slate-50";
 // onSaved(days): called with the saved plan after „Zwischenspeichern“, „Einreichen“ or „Veröffentlichen“
 // multi (Dienstplaner allgemein, „Mehrere Standorte“): the shifts belong to places (shiftList[].locationId). Their
 // definitions are kept by the place cards, so they are not rewritten here; each saved shift carries its location_id.
-export default function PublishPanel({ conflicts = 0, schedule, staffList, year, monthIdx, shiftList, holidays, changeCount, editMode, unsaved, onSaved, multi }) {
+export default function PublishPanel({ conflicts = 0, arbzg = 0, schedule, staffList, year, monthIdx, shiftList, holidays, changeCount, editMode, unsaved, onSaved, multi }) {
   const org = useContext(OrgContext);
   const [phase, setPhase] = useState("idle"); // idle | working | done | error
   const [info, setInfo] = useState("");
@@ -162,6 +162,8 @@ export default function PublishPanel({ conflicts = 0, schedule, staffList, year,
   function startMain() {
     // conflicts in the plan (red box): planned despite Urlaub / krank / Wunsch „Frei“ / befreit / doppelt – ask once before showing it to everyone
     if (conflicts > 0 && !window.confirm(tx("{0} {1} im Plan (rot markiert): eingeteilt trotz Urlaub, Krankheit, Wunsch oder Befreiung.\n\nOK = trotzdem fortfahren\nAbbrechen = zurück und zuerst ändern", conflicts, conflicts === 1 ? tx("Konflikt") : tx("Konflikte")))) return;
+    // Arbeitszeitgesetz (20 Dec 2026): 11 h rest / 10 h a day not kept – ask once before everyone sees the plan
+    if (arbzg > 0 && !window.confirm(tx("{0} Hinweis(e) zum Arbeitszeitgesetz im Plan (z. B. weniger als 11 Std. Ruhezeit oder mehr als 10 Std. am Tag). Nach unserer Auslegung des ArbZG kann ein Verstoß für den Arbeitgeber ein Bußgeld zur Folge haben.\n\nOK = trotzdem veröffentlichen\nAbbrechen = zurück und zuerst ändern", arbzg))) return;
     setReason(""); setDialog({ step: hasPublished ? "choose" : "confirm", action: mainAction }); } // 05.12.2026 (Nutzer): auch ohne „Plan bearbeiten“ fragen – sonst zählt ein Tausch nie als Einspringen
   const status = row ? row.status : null;
   const chip = !status ? { t: tx("Noch nicht gespeichert"), c: "bg-slate-100 text-slate-600" }

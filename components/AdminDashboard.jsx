@@ -13,9 +13,9 @@ const LEGAL_HREF = Object.fromEntries(LEGAL_DOCS.filter((d) => d.href).map((d) =
 
 const INK = "#1B2433", PRIMARY = "#243B6B", PAPER = "#E9EEF8", MUTED = "#6B7588", LINE = "#D9DEE7";
 const GULF = ["AE", "SA", "OM", "BH", "QA", "KW"]; // Gulf Accounting (30.11.2026): erst Land der Firma auf einen Golfstaat stellen
-const PRODUCT_LABEL = { lab_planner: "Dienstplaner Labor", generic_planner: "Dienstplaner allgemein", employee_app: "Mitarbeiter-App", time_tracking: "Zeiterfassung", touren: "Touren", inventory: "Lagerverwaltung", inv_purchasing: "Einkauf (Lieferanten, Bestellungen)", inv_docs_ai: "Lieferschein-Scan (KI)", ai_assistant: "KI-Assistent", gulf_accounting: "Gulf Accounting" };
+const PRODUCT_LABEL = { lab_planner: "Dienstplaner Labor", generic_planner: "Dienstplaner allgemein", employee_app: "Mitarbeiter-App", time_tracking: "Zeiterfassung", touren: "Touren", inventory: "Lagerverwaltung", inv_purchasing: "Einkauf (Lieferanten, Bestellungen)", inv_docs_ai: "KI-Belege (Lieferschein, Spesen-Beleg)", ai_assistant: "KI-Assistent", spesen: "Spesen", gulf_accounting: "Gulf Accounting" };
 // Lager-Bereiche: in der Firmenliste aufklappbar mit Häkchen (KI-Assistent bleibt ein eigener Knopf)
-const INV_GROUP = ["inventory", "inv_purchasing", "inv_docs_ai"];
+const INV_GROUP = ["inventory", "inv_purchasing"]; // 20.12.2026: KI-Belege gilt auch für Spesen → eigener Knopf
 const INV_LABEL = { inventory: "Lagerverwaltung (Scanner, Bestand, Zu bestellen)", inv_purchasing: "Einkauf (Lieferanten, Bestellungen)", inv_docs_ai: "Lieferschein-Scan (KI)" };
 const ROLE_LABEL = { owner: "Inhaber", supervisor: "Leitung", planner: "Schichtplaner", employee: "Mitarbeitende", office: "Büro" };
 const card = { background: "#fff", borderRadius: 18, padding: 16, marginBottom: 12 };
@@ -473,7 +473,7 @@ export default function AdminDashboard({ view = "admin" }) {
                       <input type="checkbox" disabled={busy} checked={!!f.products[k]} onChange={() => act({ action: "set_product", orgId: f.id, product: k, enabled: !f.products[k] }, { key: "p" + f.id + k, okText: `${PRODUCT_LABEL[k]} für „${f.name}“ ${f.products[k] ? "ausgeschaltet" : "eingeschaltet"}.` })} />
                       <span>{busyKey === "p" + f.id + k ? "Moment …" : INV_LABEL[k]}</span>
                     </label>))}
-                  {!f.products.inventory && (f.products.inv_purchasing || f.products.inv_docs_ai) && <div style={{ fontSize: 12, color: "#B45309", marginTop: 4 }}>Ohne „Lagerverwaltung“ sind Einkauf und Lieferschein-Scan nicht erreichbar.</div>}
+                  {!f.products.inventory && f.products.inv_purchasing && <div style={{ fontSize: 12, color: "#B45309", marginTop: 4 }}>Ohne „Lagerverwaltung“ ist der Einkauf nicht erreichbar.</div>}
                 </div>
               </details>); })()}
           </div>

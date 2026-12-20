@@ -1082,6 +1082,7 @@ function PayrollView({ ctx }) {
   const [prof, setProf] = useState(null);
   const [dedSlip, setDedSlip] = useState(null);
   const [loanEdit, setLoanEdit] = useState(null);
+  const [payDlg, setPayDlg] = useState(null); // Auszahlung eintragen / ansehen (20.12.2026: mit „Speichern“, Zurücknehmen nur mit Nachfrage)
   const year = Number(ym.slice(0, 4)), month = Number(ym.slice(5, 7));
   const run = d.payruns.find((r) => r.year === year && r.month === month);
   const slips = run ? d.payslips.filter((s) => s.payrun_id === run.id).sort((a, b) => a.name.localeCompare(b.name)) : [];
@@ -1152,14 +1153,18 @@ function PayrollView({ ctx }) {
           <table className="ga-tbl w-full min-w-[640px] text-sm">
             <thead className="text-left text-xs text-slate-700"><tr><th className="py-1">{tx("Name")}</th><th className="py-1 text-right">{tx("Grundgehalt")}</th><th className="py-1 text-right">{tx("Zulagen")}</th><th className="py-1 text-right">{tx("Gesamt/Monat")}</th><th className="py-1">{tx("Eintritt")}</th><th className="py-1">WPS</th><th /></tr></thead>
             <tbody>
-              {activeStaff.map((s) => { const p = profOf[s.id]; const all = p ? num(p.housing) + num(p.transport) + num(p.other_allow) : 0; const wpsOk = p && /^[0-9]{14}$/.test(p.mol_id || "") && p.iban && /^[0-9]{9}$/.test(p.routing || ""); return (
+              {activeStaff.map((s) => { const p = profOf[s.id]; const all = p ? num(p.housing) + num(p.transport) + num(p.other_allow) : 0;
+                // 20.12.2026: zählt die Zahlart dieses Monats (Gehaltslauf), sonst die übliche; „fehlt“ sagt genau, was fehlt
+                const sl = slips.find((x) => x.staff_id === s.id); const method = (sl && sl.pay_method) || (p && p.pay_method) || "wps";
+                const wpsMiss = p ? [!/^[0-9]{14}$/.test(p.mol_id || "") && tx("MOL-Nr."), !p.iban && "IBAN", !/^[0-9]{9}$/.test(p.routing || "") && tx("Routing-Nr.")].filter(Boolean) : [];
+                const wpsOk = p && !wpsMiss.length; return (
                 <tr key={s.id} className={`border-t border-slate-300 ${p && !p.active ? "opacity-50" : ""}`}>
                   <td className="py-1.5">{s.name}{p && p.job_title ? <span className="text-slate-600"> · {p.job_title}</span> : null}</td>
                   <td className="py-1.5 text-right font-mono">{p ? num(p.basic).toFixed(2) : "—"}</td>
                   <td className="py-1.5 text-right font-mono">{p ? all.toFixed(2) : "—"}</td>
                   <td className="py-1.5 text-right font-mono">{p ? (num(p.basic) + all).toFixed(2) : "—"}</td>
                   <td className="py-1.5">{p && p.join_date ? ymd(p.join_date) : "—"}</td>
-                  <td className="py-1.5">{p ? ((p.pay_method || "wps") !== "wps" ? <span className="text-slate-600">{tx((SALARY_METHODS.find((m) => m[0] === p.pay_method) || [0, ""])[1])}</span> : wpsOk ? <span className="text-emerald-700">✓</span> : <span className="text-amber-700">{tx("fehlt")}</span>) : ""}</td>
+                  <td className="py-1.5" data-wps-col={s.name}>{p ? (method !== "wps" ? <span className="text-slate-600">{tx((SALARY_METHODS.find((m) => m[0] === method) || [0, ""])[1])}{sl && sl.pay_method && sl.pay_method !== (p.pay_method || "wps") ? <span className="text-[10px]"> ({tx("diesen Monat")})</span> : null}</span> : wpsOk ? <span className="text-emerald-700">✓</span> : <span className="text-amber-700" title={tx("Für WPS fehlt: {0}", wpsMiss.join(", "))}>{tx("fehlt: {0}", wpsMiss.join(", "))}</span>) : ""}</td>
                   <td className="py-1.5 text-right"><button type="button" className={btnLight} onClick={() => setProf({ staff_id: s.id, name: s.name, ...(p || { active: true, overtime_eligible: true }) })} data-edit-pay={s.name}>{p ? tx("Ändern") : tx("Gehalt eintragen")}</button></td>
                 </tr>
               ); })}
@@ -1197,10 +1202,10 @@ function PayrollView({ ctx }) {
                     <td className="py-1.5 text-right font-mono text-slate-600">{num(s.gratuity_accrual).toFixed(2)}</td>
                     <td className="py-1.5" data-pay={s.name}>
                       <div className="flex items-center gap-1">
-                        <select className={`${inpBase} px-1.5 py-1 text-xs`} value={s.pay_method || "wps"} onChange={(e) => setPay(s, { pay_method: e.target.value })} aria-label={tx("Zahlart")} data-pay-method={s.name}>{SALARY_METHODS.map(([k, n]) => <option key={k} value={k}>{tx(n)}</option>)}</select>
+                        <select className={`${inpBase} px-1.5 py-1 text-xs`} value={s.pay_method || "wps"} disabled={!!s.paid_on} title={s.paid_on ? tx("Schon bezahlt – zum Ändern erst die Zahlung zurücknehmen.") : undefined} onChange={(e) => setPay(s, { pay_method: e.target.value })} aria-label={tx("Zahlart")} data-pay-method={s.name}>{SALARY_METHODS.map(([k, n]) => <option key={k} value={k}>{tx(n)}</option>)}</select>
                         {s.paid_on
-                          ? <button type="button" className={`${chip} ${TONE.emerald}`} title={tx("Klicken = nicht bezahlt")} onClick={() => setPay(s, { paid_on: null })}>✓ {ymd(s.paid_on)}</button>
-                          : <button type="button" className={`${chip} ${TONE.amber}`} onClick={() => { const ref = s.pay_method === "cheque" ? window.prompt(tx("Scheck-Nummer:"), s.paid_ref || "") : null; setPay(s, { paid_on: isoToday(), ...(ref !== null ? { paid_ref: ref || null } : {}) }); }} data-mark-paid={s.name}>{tx("bezahlt?")}</button>}
+                          ? <button type="button" className={`${chip} ${TONE.emerald}`} title={tx("Auszahlung ansehen")} onClick={() => setPayDlg(s)} data-paid={s.name}>✓ {ymd(s.paid_on)}</button>
+                          : <button type="button" className={`${chip} ${TONE.amber}`} onClick={() => setPayDlg(s)} data-mark-paid={s.name}>{tx("bezahlt?")}</button>}
                       </div>
                       {s.paid_ref && <div className="text-[10px] text-slate-600">{tx("Nr.")} {s.paid_ref}</div>}
                     </td>
@@ -1235,12 +1240,53 @@ function PayrollView({ ctx }) {
       </div>
       {prof && <ProfileDialog ctx={ctx} p={prof} onClose={() => setProf(null)} />}
       {dedSlip && <DeductionsDialog ctx={ctx} slip={dedSlip} final={final} onClose={() => setDedSlip(null)} />}
+      {payDlg && <PayDialog slip={slips.find((x) => x.id === payDlg.id) || payDlg} final={final} isOwner={ctx.org.role === "owner"} onSave={async (patch) => { await setPay(payDlg, patch); setPayDlg(null); }} onClose={() => setPayDlg(null)} />}
       {loanEdit && <LoanDialog ctx={ctx} loan={loanEdit} onClose={() => setLoanEdit(null)} />}
     </div>
   );
 }
 
 // Abzüge eines Gehaltszettels: Zeilen mit Art; Rente wird aus dem Profil berechnet
+// Auszahlung eines Gehaltszettels: Datum + Nummer, erst mit „Speichern“; Zurücknehmen nur mit Nachfrage,
+// nach dem Abschließen des Gehaltslaufs nur durch den Inhaber (20.12.2026)
+function PayDialog({ slip, final, isOwner, onSave, onClose }) {
+  const [on, setOn] = useState(slip.paid_on || isoToday());
+  const [ref, setRef] = useState(slip.paid_ref || "");
+  const [busy, setBusy] = useState(false);
+  const method = slip.pay_method || "wps";
+  const mName = tx((SALARY_METHODS.find((m) => m[0] === method) || [0, method])[1]);
+  const refLabel = method === "cheque" ? tx("Scheck-Nummer") : method === "cash" ? tx("Quittungs-Nr. (optional)") : tx("Referenz (optional)");
+  const paid = !!slip.paid_on;
+  const save = async () => { setBusy(true); await onSave({ paid_on: on || isoToday(), paid_ref: ref.trim() || null }); setBusy(false); };
+  const undo = async () => {
+    if (!window.confirm(tx("Auszahlung an {0} vom {1} wirklich zurücknehmen? Der Gehaltszettel gilt dann wieder als nicht bezahlt.", slip.name, ymd(slip.paid_on)))) return;
+    setBusy(true); await onSave({ paid_on: null, paid_ref: null }); setBusy(false);
+  };
+  const canUndo = !final || isOwner;
+  return (
+    <Modal title={paid ? tx("Auszahlung: {0}", slip.name) : tx("Als bezahlt eintragen: {0}", slip.name)} onClose={onClose}>
+      <div className="space-y-3" data-pay-dialog>
+        <div className="text-sm text-slate-700">{tx("Netto")}: <b className="font-mono">{num(slip.net).toFixed(2)}</b> · {tx("Zahlart")}: {mName}</div>
+        {paid ? (
+          <div className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-900">✓ {tx("Bezahlt am {0}", ymd(slip.paid_on))}{slip.paid_ref ? ` · ${tx("Nr.")} ${slip.paid_ref}` : ""}</div>
+        ) : (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field label={tx("Bezahlt am")}><input type="date" className={inp} value={on} onChange={(e) => setOn(e.target.value)} data-pay-date /></Field>
+            <Field label={refLabel}><input className={inp} value={ref} onChange={(e) => setRef(e.target.value)} maxLength={60} data-pay-ref /></Field>
+          </div>
+        )}
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+          {paid && (canUndo
+            ? <button type="button" className={btnDanger} onClick={undo} disabled={busy} data-pay-undo>{tx("Zahlung zurücknehmen")}</button>
+            : <span className="mr-auto text-xs text-slate-500">{tx("Gehaltslauf abgeschlossen – zurücknehmen kann nur der Inhaber.")}</span>)}
+          <button type="button" className={btnLight} onClick={onClose}>{paid ? tx("Schließen") : tx("Abbrechen")}</button>
+          {!paid && <button type="button" className={btnPrimary} onClick={save} disabled={busy} data-pay-save>{tx("Speichern")}</button>}
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 function DeductionsDialog({ ctx, slip, final, onClose }) {
   const { d, sb, org } = ctx;
   const prof = d.profiles.find((p) => p.staff_id === slip.staff_id) || {};
