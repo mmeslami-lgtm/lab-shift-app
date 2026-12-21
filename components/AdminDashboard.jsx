@@ -13,7 +13,7 @@ const LEGAL_HREF = Object.fromEntries(LEGAL_DOCS.filter((d) => d.href).map((d) =
 
 const INK = "#1B2433", PRIMARY = "#243B6B", PAPER = "#E9EEF8", MUTED = "#6B7588", LINE = "#D9DEE7";
 const GULF = ["AE", "SA", "OM", "BH", "QA", "KW"]; // Gulf Accounting (30.11.2026): erst Land der Firma auf einen Golfstaat stellen
-const PRODUCT_LABEL = { lab_planner: "Dienstplaner Labor", generic_planner: "Dienstplaner allgemein", employee_app: "Mitarbeiter-App", time_tracking: "Zeiterfassung", touren: "Touren", inventory: "Lagerverwaltung", inv_purchasing: "Einkauf (Lieferanten, Bestellungen)", inv_docs_ai: "KI-Belege (Lieferschein, Spesen-Beleg)", ai_assistant: "KI-Assistent", spesen: "Spesen", gulf_accounting: "Gulf Accounting" };
+const PRODUCT_LABEL = { lab_planner: "Dienstplaner Labor", generic_planner: "Dienstplaner allgemein", employee_app: "Mitarbeiter-App", time_tracking: "Zeiterfassung", touren: "Touren", inventory: "Lagerverwaltung", inv_purchasing: "Einkauf (Lieferanten, Bestellungen)", inv_docs_ai: "KI-Belege (Lieferschein, Spesen-Beleg)", ai_assistant: "KI-Assistent", spesen: "Spesen", rechnungen: "Rechnungen (E-Rechnung DE)", gulf_accounting: "Gulf Accounting" };
 // Lager-Bereiche: in der Firmenliste aufklappbar mit Häkchen (KI-Assistent bleibt ein eigener Knopf)
 const INV_GROUP = ["inventory", "inv_purchasing"]; // 20.12.2026: KI-Belege gilt auch für Spesen → eigener Knopf
 const INV_LABEL = { inventory: "Lagerverwaltung (Scanner, Bestand, Zu bestellen)", inv_purchasing: "Einkauf (Lieferanten, Bestellungen)", inv_docs_ai: "Lieferschein-Scan (KI)" };
@@ -457,7 +457,7 @@ export default function AdminDashboard({ view = "admin" }) {
             <button style={ghost} disabled={busy} onClick={() => { if (f.active && !window.confirm(`„${f.name}“ deaktivieren? Niemand aus dieser Firma kann sich dann noch anmelden. Daten bleiben erhalten.`)) return; act({ action: "set_org_active", orgId: f.id, active: !f.active }, { key: "act" + f.id, okText: f.active ? `„${f.name}“ deaktiviert.` : `„${f.name}“ aktiviert.` }); }}>{label("act" + f.id, f.active ? "Deaktivieren" : "Aktivieren")}</button>
           </div>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "10px 0" }}>
-            {Object.keys(PRODUCT_LABEL).filter((k) => !INV_GROUP.includes(k) && (k !== "gulf_accounting" || GULF.includes(((f.land || {}).country || "").toUpperCase()) || f.products[k])).map((k) => ( // Gulf Accounting: nur Golfstaaten
+            {Object.keys(PRODUCT_LABEL).filter((k) => !INV_GROUP.includes(k) && (k !== "gulf_accounting" || GULF.includes(((f.land || {}).country || "").toUpperCase()) || f.products[k]) && (k !== "rechnungen" || !GULF.includes(((f.land || {}).country || "").toUpperCase()) || f.products[k])).map((k) => ( // Gulf Accounting: nur Golfstaaten
               <button key={k} disabled={busy} onClick={() => act({ action: "set_product", orgId: f.id, product: k, enabled: !f.products[k] }, { key: "p" + f.id + k, okText: `${PRODUCT_LABEL[k]} für „${f.name}“ ${f.products[k] ? "ausgeschaltet" : "eingeschaltet"}.` })}
                 style={{ ...ghost, background: f.products[k] ? "#DDF2E8" : "#fff", color: f.products[k] ? "#1F6347" : MUTED, borderColor: f.products[k] ? "#B7E1CB" : LINE }}>
                 {busyKey === "p" + f.id + k ? "Moment …" : (f.products[k] ? "✓ " : "+ ") + PRODUCT_LABEL[k]}

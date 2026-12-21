@@ -7,7 +7,7 @@ export const maxDuration = 30;
 // Spesen: Beleg (Quittung, Rechnung) mit KI lesen (20.12.2026, Skript 95).
 // POST { orgId, image: "data:image/jpeg;base64,…" } oder { orgId, images: [ … ] } (mehrere Seiten EINES Belegs:
 // Vorder-/Rückseite, Formular über mehrere Blätter, langer Kassenbon in Teilen; höchstens 8) · Authorization: Bearer <login token>.
-// Nur Inhaber, Leitung, Büro einer Firma mit „Spesen“ UND „KI-Belege“ (inv_docs_ai). Günstiges Modell; Tageslimit je Firma.
+// Inhaber, Leitung, Büro (seit 21.12.2026 auch freigeschaltete Mitarbeitende, Skript 98) einer Firma mit „Spesen“ UND „KI-Belege“ (inv_docs_ai). Günstiges Modell; Tageslimit je Firma.
 const json = (body, status = 200) => Response.json(body, { status, headers: { "cache-control": "no-store" } });
 const MODEL = process.env.RECEIPT_MODEL || process.env.LABEL_MODEL || "claude-haiku-5-5";
 const DAILY = Number(process.env.RECEIPT_DAILY_LIMIT || 200);
@@ -54,8 +54,17 @@ export async function POST(request) {
   const pics = list.map((img) => img.match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/));
   if (!/^[0-9a-f-]{36}$/i.test(orgId) || !pics.length || pics.length > 8 || pics.some((x) => !x)) return json({ error: "Ungültige Anfrage" }, 400);
   if (pics.reduce((t, x) => t + x[2].length, 0) > 4_000_000) return json({ error: "Bilder zu groß – bitte weniger Seiten auf einmal" }, 400);
-  const mem = await supabaseAdmin.from("memberships").select("role").eq("user_id", u.data.user.id).eq("org_id", orgId).maybeSingle();
-  if (!mem.data || !["owner", "supervisor", "office"].includes(mem.data.role)) return json({ error: "Kein Zugriff" }, 403);
+  const mem = await supabaseAdmin.from("memberships").select("role, staff_id").eq("user_id", u.data.user.id).eq("org_id", orgId).maybeSingle();
+  if (!mem.data) return json({ error: "Kein Zugriff" }, 403);
+  if (!["owner", "supervisor", "office"].includes(mem.data.role)) {
+    // 21.12.2026 (Skript 98): Mitarbeitende, die Belege selbst einreichen dürfen (Funktion „spesen_mitarbeiter“ + in den Spesen-Einstellungen ausgewählt)
+    const [feat, st] = await Promise.all([
+      supabaseAdmin.from("org_features").select("enabled").eq("org_id", orgId).eq("feature", "spesen_mitarbeiter").maybeSingle(),
+      supabaseAdmin.from("expense_settings").select("submitters").eq("org_id", orgId).maybeSingle(),
+    ]);
+    const ok = feat.data && feat.data.enabled && mem.data.staff_id && st.data && Array.isArray(st.data.submitters) && st.data.submitters.includes(mem.data.staff_id);
+    if (!ok) return json({ error: "Kein Zugriff" }, 403);
+  }
   for (const p of ["spesen", "inv_docs_ai"]) {
     const hp = await supabaseAdmin.rpc("has_product", { p_org: orgId, p_product: p });
     if (hp.error || hp.data !== true) return json({ error: "Beleg lesen ist in Ihrem Paket nicht enthalten" }, 403);

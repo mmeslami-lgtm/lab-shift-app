@@ -13,6 +13,7 @@ import { parseScan, sameGtin, showRaw } from "../lib/gs1";
 import CameraScan from "./CameraScan";
 import { fmtQty, errText, ItemDialog, LocSelect, UnitChips, DocCamera, shrinkImage } from "./LagerView";
 import { ScanLine, Camera, X, Minus, Plus, Snowflake, Printer, Check } from "lucide-react";
+import { addPrintBar } from "../lib/printBar";
 
 // 14.12.2026: Lot / Verfall vom Etikett lesen (KI) – für Packungen, deren Strichcode nur die Artikelnummer enthält (EAN-13/EAN-8).
 // Mehrere Fotos möglich (z. B. Lot neben dem Strichcode, Datum auf dem Deckel): jedes Foto füllt nur leere Felder.
@@ -200,7 +201,7 @@ export default function LagerScan({ ctx }) {
     if (r.type === "unknown") { say("err", tx("Unbekannter Code: {0}", r.code)); setNewItem(canManage ? { code: r.code, p: r.p } : null); return; }
     setNewItem(null);
     // Einlagerliste offen: Ort scannen = dort einlagern
-    if (mode === "in" && plan && r.type === "loc") { const g = plan.find((x) => x.loc === r.loc.id && !x.done); if (g) { bookGroup(g); return; } say("err", tx("{0} ist nicht (mehr) auf der Liste.", tree.path(r.loc.id))); return; }
+    if (mode === "in" && plan && r.type === "loc") { const gs = plan.filter((x) => x.loc === r.loc.id && !x.done); if (gs.length) { bookGroup(gs); return; } say("err", tx("{0} ist nicht (mehr) auf der Liste.", tree.path(r.loc.id))); return; }
     if (r.type === "loc") {
       if (mode === "move" && cur) { setToLoc(r.loc.id); say("ok", tx("Ziel: {0}", tree.path(r.loc.id))); return; }
       if (mode === "in") { say("err", tx("Im Wareneingang bitte Artikel scannen – die Orte kommen danach auf der Einlagerliste.")); return; }
@@ -314,11 +315,12 @@ export default function LagerScan({ ctx }) {
     if (d.stock.some((s) => s.item_id === l.item.id && s.lot === l.lot)) return ["same", tx("gleiches Lot wie im Bestand")];
     return ["new", tx("neues Lot")];
   };
-  async function bookGroup(g) {
+  async function bookGroup(gIn) {
+    const gs = Array.isArray(gIn) ? gIn : [gIn]; const g = gs[0];
     if (!g.loc) return say("err", tx("Für diese Artikel ist kein Hauptlagerplatz festgelegt – bitte einen Ort wählen."));
     setBusy(true);
     let queued = 0;
-    for (const e of g.entries) {
+    for (const e of gs.flatMap((x) => x.entries)) {
       if (e.booked) continue;
       const r = await qb.book({ p_org: org.orgId, p_kind: "in", p_item: e.item.id, p_qty: e.base, p_from: null, p_to: g.loc, p_lot: e.lot, p_expiry: e.expiry || null, p_supplier: hdr.supplier || null, p_delivery: hdr.delivery || null, p_note: null, p_delta: null }, `+ ${fmtQty(e.item, e.base)} ${e.item.name}`);
       if (r.error) { setBusy(false); return say("err", `${e.item.name}: ${errText(r.error)}`); }
@@ -326,7 +328,7 @@ export default function LagerScan({ ctx }) {
       e.booked = true;
     }
     setBusy(false);
-    const next = plan.map((x) => (x === g ? { ...x, done: true } : x));
+    const next = plan.map((x) => (gs.includes(x) ? { ...x, done: true } : x));
     setPlan(next);
     if (!queued) await load();
     const off = queued ? " · " + tx("📴 ohne Internet gespeichert – wird automatisch gesendet") : "";
@@ -334,6 +336,10 @@ export default function LagerScan({ ctx }) {
     else say(queued ? "warn" : "ok", tx("Eingelagert ✓ {0}", tree.path(g.loc)) + off);
     focus();
   }
+  // 21.12.2026 (Wunsch Nutzer): Drucken = je Untereinheit ein eigenes Blatt mit allen ihren Artikeln; Bildschirm bleibt nach Ort.
+  // Untereinheit eines Artikels an einem Ort: die, deren Hauptlager dieser Ort ist, sonst die erste des Artikels.
+  const hasUnits = (ctx.units || []).length > 0;
+  const unitAt = (item, locId) => { const us = (ctx.unitsOf ? ctx.unitsOf(item.id) : []).filter((u) => u.active); return us.find((u) => u.main_location_id && u.main_location_id === locId) || us[0] || null; };
   function csvPlan() {
     const q = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
     const head = ["Nr.", tx("Ort"), tx("Artikel"), "Lot", tx("Verwendbar bis"), tx("Menge"), tx("erledigt")];
@@ -344,10 +350,26 @@ export default function LagerScan({ ctx }) {
   function printPlan() {
     const w = window.open("", "_blank"); if (!w) return;
     const esc = (v) => String(v == null ? "" : v).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-    const rows = plan.map((g, i) => `<h2>${i + 1}. ${esc(g.loc ? tree.path(g.loc) : tx("– ohne Hauptlagerplatz –"))}</h2><table>${g.entries.map((e) => `<tr><td class="b">☐</td><td>${esc(e.item.name)}</td><td>${esc(e.lot ? "Lot " + e.lot : "")}</td><td>${esc(e.expiry ? dmyIso(e.expiry) : "")}</td><td class="q">${esc(fmtQty(e.item, e.base))}</td></tr>`).join("")}</table>`).join("");
+    const tbl = (list) => list.map(({ g, i, entries }) => `<h2>${i + 1}. ${esc(g.loc ? tree.path(g.loc) : tx("– ohne Hauptlagerplatz –"))}</h2><table>${entries.map((e) => `<tr><td class="b">☐</td><td>${esc(e.item.name)}</td><td>${esc(e.lot ? "Lot " + e.lot : "")}</td><td>${esc(e.expiry ? dmyIso(e.expiry) : "")}</td><td class="q">${esc(fmtQty(e.item, e.base))}</td></tr>`).join("")}</table>`).join("");
+    const head = `<h1>${esc(tx("Einlagerliste"))}</h1><p>${esc(org.orgName)} · ${esc(dmy(new Date()))}${hdr.supplier ? " · " + esc(hdr.supplier) : ""}${hdr.delivery ? " · " + esc(tx("Lieferschein-Nr.")) + " " + esc(hdr.delivery) : ""}</p>`;
+    let rows;
+    if (hasUnits) {
+      // je Untereinheit ein Blatt (Reihenfolge wie in den Einstellungen, „ohne Untereinheit“ zuletzt); darin die Orte im Laufweg
+      const pages = new Map();
+      plan.forEach((g, i) => g.entries.forEach((e) => {
+        const u = unitAt(e.item, g.loc); const k = u ? u.id : "none";
+        if (!pages.has(k)) pages.set(k, { u, groups: new Map() });
+        const pg = pages.get(k); if (!pg.groups.has(i)) pg.groups.set(i, { g, i, entries: [] });
+        pg.groups.get(i).entries.push(e);
+      }));
+      rows = [...pages.values()].sort((a, b) => (a.u ? a.u.sort ?? 0 : 1e9) - (b.u ? b.u.sort ?? 0 : 1e9)).map((pg, n) => {
+        const list = [...pg.groups.values()]; const cnt = list.reduce((t, x) => t + x.entries.length, 0);
+        return `<section class="pg${n ? " brk" : ""}">${head}<div class="unit">${esc(pg.u ? pg.u.name : tx("ohne Untereinheit"))}<span>${esc(tx("{0} Artikel", cnt))}</span></div>${tbl(list)}</section>`;
+      }).join("");
+    } else rows = tbl(plan.map((g, i) => ({ g, i, entries: g.entries })));
     w.document.open();
-    w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(tx("Einlagerliste"))}</title><style>@page{size:A4;margin:14mm}body{font:10.5pt Arial,sans-serif;color:#0f172a}h1{font-size:15pt;margin:0 0 4px}p{color:#475569;margin:0 0 12px}h2{font-size:11.5pt;margin:14px 0 4px;border-bottom:1.5px solid #0f172a;padding-bottom:2px}table{width:100%;border-collapse:collapse}td{padding:4px 6px;border-bottom:1px solid #e2e8f0}.b{width:16px}.q{text-align:right;font-weight:700;white-space:nowrap}</style></head><body><h1>${esc(tx("Einlagerliste"))}</h1><p>${esc(org.orgName)} · ${esc(dmy(new Date()))}${hdr.supplier ? " · " + esc(hdr.supplier) : ""}${hdr.delivery ? " · " + esc(tx("Lieferschein-Nr.")) + " " + esc(hdr.delivery) : ""}</p>${rows}<script>window.onload=function(){setTimeout(function(){window.print()},200)}</script></body></html>`);
-    w.document.close();
+    w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(tx("Einlagerliste"))}</title><style>@page{size:A4;margin:14mm}body{font:10.5pt Arial,sans-serif;color:#0f172a}h1{font-size:15pt;margin:0 0 4px}p{color:#475569;margin:0 0 12px}.unit{display:flex;justify-content:space-between;align-items:baseline;font-size:16pt;font-weight:700;margin:6px 0 2px;padding:6px 10px;background:#e2e8f0;border-radius:4px}.unit span{font-size:10pt;font-weight:400;color:#475569}.brk{break-before:page;page-break-before:always}h2{font-size:11.5pt;margin:14px 0 4px;border-bottom:1.5px solid #0f172a;padding-bottom:2px}table{width:100%;border-collapse:collapse}td{padding:4px 6px;border-bottom:1px solid #e2e8f0}.b{width:16px}.q{text-align:right;font-weight:700;white-space:nowrap}</style></head><body>${hasUnits ? "" : head}${rows}<script>window.onload=function(){setTimeout(function(){window.print()},200)}</script></body></html>`);
+    w.document.close(); addPrintBar(w);
   }
 
   const curRows = cur && mode !== "info" ? stockOf(cur.item.id, loc) : [];
@@ -513,7 +535,8 @@ export default function LagerScan({ ctx }) {
           </div>
           <p className="text-xs text-slate-500">{tx("Reihenfolge = Laufweg: jeder Ort nur einmal. Am Ort den QR-Code scannen oder „Hier eingelagert“ drücken – dann wird gebucht.")}</p>
           {plan.map((g, i) => (
-            <div key={(g.loc || "none") + i} className={`rounded-xl border p-3 ${g.done ? "border-emerald-200 bg-emerald-50" : "border-slate-200 bg-white"}`}>
+            <React.Fragment key={(g.loc || "none") + i}>
+            <div className={`rounded-xl border p-3 ${g.done ? "border-emerald-200 bg-emerald-50" : "border-slate-200 bg-white"}`}>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="flex h-7 w-7 items-center justify-center rounded-full bg-slate-800 text-sm font-bold text-white">{i + 1}</span>
                 {g.loc ? <b className="text-slate-800">{tree.path(g.loc)}</b> : <span className="min-w-[220px] flex-1"><LocSelect tree={tree} value={null} onChange={(v) => setPlan(plan.map((x) => (x === g ? { ...x, loc: v } : x)))} empty={tx("– ohne Hauptlagerplatz: Ort wählen –")} /></span>}
@@ -529,6 +552,7 @@ export default function LagerScan({ ctx }) {
                     <b>{fmtQty(e.item, e.base)}</b></li>); })}
               </ul>
             </div>
+            </React.Fragment>
           ))}
         </div>
       )}

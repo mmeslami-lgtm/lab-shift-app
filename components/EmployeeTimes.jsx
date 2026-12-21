@@ -48,6 +48,7 @@ export default function EmployeeTimes({ org }) {
   const [ot, setOt] = useState({ mode: "konto", stored: {} }); // Überstunden-Auszahlung (lib/overtime.js)
   const [startMin, setStartMin] = useState(0); // Zeitkonto at the start (staff_start_balance, script 42)
   const [weekly, setWeekly] = useState(0); // own weekly hours (only needed for "Soll = Vertrag")
+  const [workDays, setWorkDays] = useState(null); // 21.12.2026: eigene Arbeitstage (SQL 97), null = Mo–Fr
   const sollMode = (org.features || []).includes("soll_vertrag") ? "vertrag" : "plan";
   const [cmsg, setCmsg] = useState({ text: "", bad: false });
 
@@ -68,8 +69,9 @@ export default function EmployeeTimes({ org }) {
     const otMode = overtimeMode(ogOt.data && ogOt.data[0] ? ogOt.data[0].overtime_settings : null);
     const po = otMode === "gemischt" ? await sb.from("overtime_payouts").select("staff_id, year, month, hours, voided_at").eq("org_id", org.orgId).eq("staff_id", org.staffId) : { data: [] };
     setOt({ mode: otMode, stored: payoutMinutesByMonth(po.data || [], org.staffId) });
-    const me = await sb.from("staff").select("weekly_hours").eq("id", org.staffId);
+    const me = await sb.from("staff").select("weekly_hours, work_days").eq("id", org.staffId);
     setWeekly(me.data && me.data[0] ? Number(me.data[0].weekly_hours) || 0 : 0);
+    setWorkDays(me.data && me.data[0] && Array.isArray(me.data[0].work_days) ? me.data[0].work_days : null);
     try { const sb0 = await sb.from("staff_start_balance").select("minutes").eq("staff_id", org.staffId); setStartMin(!sb0.error && sb0.data && sb0.data[0] ? Number(sb0.data[0].minutes) || 0 : 0); } catch (e) { setStartMin(0); }
     const tp = await sb.from("org_products").select("created_at").eq("org_id", org.orgId).eq("product", "time_tracking");
     setTtStart(tp.data && tp.data[0] && tp.data[0].created_at ? isoOf(new Date(tp.data[0].created_at)) : null);
@@ -101,13 +103,13 @@ export default function EmployeeTimes({ org }) {
       d.missing = d.sessions.some((s) => !s.check_in);
       d.pause = breakFor(d.gross);
       d.worked = Math.max(0, d.gross - d.pause);
-      d.planned = isNeutral(d.absence) ? 0 : sollOf(sollMode, weekly, d.iso, d.shifts.reduce((t, s) => t + plannedOf(s), 0)); // Mutterschutz/Elternzeit: no Soll
+      d.planned = isNeutral(d.absence) ? 0 : sollOf(sollMode, weekly, d.iso, d.shifts.reduce((t, s) => t + plannedOf(s), 0), workDays); // Mutterschutz/Elternzeit: no Soll
       // Abwesenheit: krank / urlaub / fortbildung / sonstiges count as the planned time (no minus)
       const credit = d.absence && ABSENCE[d.absence.kind] && ABSENCE[d.absence.kind].credit;
       d.daily = credit ? Math.max(d.worked, d.planned) - d.planned : d.worked - d.planned;
     });
     return map;
-  }, [sessions, shifts, absences, approved, sollMode, weekly, ttStart, view.y, view.m]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [sessions, shifts, absences, approved, sollMode, weekly, workDays, ttStart, view.y, view.m]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // time account: closed months (plan vs. contract) + every finished day since the first stamp (worked vs. plan)
   // time account counts from the day the company switched Zeiterfassung on (else from the first own stamp)

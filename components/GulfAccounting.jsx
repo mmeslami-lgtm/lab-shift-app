@@ -347,7 +347,7 @@ function DocsView({ ctx }) {
         <button type="button" className={btnLight} onClick={() => newDoc("quote")}><Plus size={15} />{tx("Angebot")}</button>
         <button type="button" className={btnPrimary} onClick={() => newDoc("invoice")} data-new-invoice><Plus size={15} />{tx("Neue Rechnung")}</button>
       </div>
-      <div className={`${card} overflow-x-auto p-0`}>
+      <div className={`${card} overflow-x-auto scroll-x-hint p-0`}>
         <table className="w-full min-w-[640px] text-sm">
           <thead className="bg-slate-100 text-left text-xs text-slate-700"><tr><th className="px-3 py-2">{tx("Nummer")}</th><th className="px-3 py-2">{tx("Datum")}</th><th className="px-3 py-2">{tx("Kunde")}</th><th className="px-3 py-2 text-right">{tx("Netto")}</th><th className="px-3 py-2 text-right">{tx("MwSt")}</th><th className="px-3 py-2 text-right">{tx("Gesamt")}</th><th className="px-3 py-2">{tx("Status")}</th></tr></thead>
           <tbody>
@@ -479,7 +479,7 @@ function DocEditor({ ctx, doc, onClose, onOpen }) {
           <label className="flex items-start gap-2 self-end pb-2 text-sm text-slate-700"><input type="checkbox" className="mt-1" disabled={ro} checked={!!f.reverse_charge} onChange={(e) => set("reverse_charge", e.target.checked)} /><span>{tx("Reverse Charge (Empfänger schuldet MwSt)")}<span className="block text-[11px] text-slate-500">{tx("Dann keine MwSt auf der Rechnung. Nur in Sonderfällen (z. B. Kunde im Ausland) – bei normalen Kunden in den VAE nicht ankreuzen.")}</span></span></label>
         </div>
 
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto scroll-x-hint">
           <table className="w-full min-w-[920px] text-sm" data-lines>
             <thead className="text-left text-xs text-slate-700"><tr><th className="py-1 pr-2">{tx("Beschreibung")}</th><th className="w-20 py-1 pr-2" title={tx("Anzahl Arbeiter (leer = ohne)")}>{tx("Personen")}</th><th className="w-20 py-1 pr-2" title={tx("Stunden je Person")}>{tx("Std./Person")}</th><th className="w-20 py-1 pr-2">{tx("Menge")}</th><th className="w-20 py-1 pr-2">{tx("Einheit")}</th><th className="w-28 py-1 pr-2">{tx("Preis")}</th><th className="w-20 py-1 pr-2">{tx("Rabatt %")}</th><th className="w-36 py-1 pr-2">{tx("MwSt")}</th><th className="w-28 py-1 pr-2 text-right">{tx("Betrag")}</th><th className="w-8" /></tr></thead>
             <tbody>
@@ -922,7 +922,7 @@ function ContactsView({ ctx }) {
         <button type="button" className={btnPrimary} onClick={() => setEdit({ kind: "customer", country: "AE", emirate: ctx.s.emirate })} data-new-contact><Plus size={15} />{tx("Neu")}</button>
       </div>
       <Msg msg={msg} />
-      <div className={`${card} overflow-x-auto p-0`}>
+      <div className={`${card} overflow-x-auto scroll-x-hint p-0`}>
         <table className="w-full min-w-[560px] text-sm">
           <thead className="bg-slate-100 text-left text-xs text-slate-700"><tr><th className="px-3 py-2">{tx("Name")}</th><th className="px-3 py-2">{tx("Art")}</th><th className="px-3 py-2">TRN</th><th className="px-3 py-2">{tx("Emirat / Land")}</th><th className="px-3 py-2">{tx("E-Mail")}</th></tr></thead>
           <tbody>
@@ -1001,7 +1001,7 @@ function ExpensesView({ ctx }) {
         <button type="button" className={btnPrimary} onClick={() => setEdit({ exp_date: isoToday(), category: "other", vat_recoverable: true, method: "bank", net: "", vat: "", total: "" })} data-new-expense><Plus size={15} />{tx("Neue Ausgabe")}</button>
       </div>
       <div className="grid grid-cols-3 gap-3"><Stat label={tx("Netto")} value={money(sum("net"))} /><Stat label={tx("Vorsteuer")} value={money(list.filter((e) => e.vat_recoverable).reduce((a, e) => a + num(e.vat), 0))} /><Stat label={tx("Gesamt")} value={money(sum("total"))} /></div>
-      <div className={`${card} overflow-x-auto p-0`}>
+      <div className={`${card} overflow-x-auto scroll-x-hint p-0`}>
         <table className="w-full min-w-[620px] text-sm">
           <thead className="bg-slate-100 text-left text-xs text-slate-700"><tr><th className="px-3 py-2">{tx("Datum")}</th><th className="px-3 py-2">{tx("Kategorie")}</th><th className="px-3 py-2">{tx("Lieferant / Beschreibung")}</th><th className="px-3 py-2 text-right">{tx("Netto")}</th><th className="px-3 py-2 text-right">{tx("MwSt")}</th><th className="px-3 py-2 text-right">{tx("Gesamt")}</th><th className="px-3 py-2">{tx("Beleg")}</th></tr></thead>
           <tbody>
@@ -1082,6 +1082,8 @@ function PayrollView({ ctx }) {
   const [prof, setProf] = useState(null);
   const [dedSlip, setDedSlip] = useState(null);
   const [loanEdit, setLoanEdit] = useState(null);
+  const spesenOn = (org.products || []).includes("spesen"); // 21.12.2026 (Skript 99): freigegebene Spesen mit dem Gehalt erstatten
+  const [spOpen, setSpOpen] = useState(null); // { n, sum } freigegebene, noch nicht erstattete Spesen bis Monatsende
   const [payDlg, setPayDlg] = useState(null); // Auszahlung eintragen / ansehen (20.12.2026: mit „Speichern“, Zurücknehmen nur mit Nachfrage)
   const year = Number(ym.slice(0, 4)), month = Number(ym.slice(5, 7));
   const run = d.payruns.find((r) => r.year === year && r.month === month);
@@ -1120,6 +1122,7 @@ function PayrollView({ ctx }) {
       const c = calcSlip({ ...row, other_deduction: sum, overtime_eligible: p.overtime_eligible });
       await sb.from("acc_payslips").update({ other_deduction: sum, pension_employee: pe.employee, pension_employer: pe.employer, net: c.net }).eq("id", sl.id);
     }
+    await syncSpesen(r.data.id, true);
     await ctx.load();
   };
   const saveSlip = async (s, patch) => {
@@ -1131,6 +1134,38 @@ function PayrollView({ ctx }) {
     if (r.error) { setMsg({ kind: "err", text: errText(r.error) }); return; }
     await ctx.load();
   };
+  // Freigegebene, noch nicht erstattete Spesen (bis Monatsende) den Gehaltszetteln dieses Laufs zuordnen
+  const syncSpesen = async (runId, quiet) => {
+    if (!spesenOn) return true;
+    const sl = await sb.from("acc_payslips").select("*").eq("payrun_id", runId);
+    if (sl.error) { setMsg({ kind: "err", text: errText(sl.error) }); return false; }
+    const list = sl.data || []; if (!list.length) return true;
+    const ids = list.map((x) => x.id);
+    const un = await sb.from("expenses").update({ reimbursed_slip: null }).in("reimbursed_slip", ids);
+    if (un.error) { setMsg({ kind: "err", text: errText(un.error) }); return false; }
+    const ex = await sb.from("expenses").select("id, staff_id, amount").eq("org_id", org.orgId).eq("status", "approved").is("reimbursed_slip", null).lte("day", monthEnd).in("staff_id", list.map((x) => x.staff_id));
+    if (ex.error) { setMsg({ kind: "err", text: errText(ex.error) }); return false; }
+    for (const slip of list) {
+      const mine = (ex.data || []).filter((e) => e.staff_id === slip.staff_id);
+      if (mine.length) { const u = await sb.from("expenses").update({ reimbursed_slip: slip.id }).in("id", mine.map((e) => e.id)); if (u.error) { setMsg({ kind: "err", text: errText(u.error) }); return false; } }
+      const reimb = r2(mine.reduce((a, e) => a + num(e.amount), 0));
+      if (reimb !== r2(num(slip.reimb))) {
+        const c = calcSlip({ ...slip, reimb, overtime_eligible: (profOf[slip.staff_id] || {}).overtime_eligible });
+        const u2 = await sb.from("acc_payslips").update({ reimb, net: c.net }).eq("id", slip.id);
+        if (u2.error) { setMsg({ kind: "err", text: errText(u2.error) }); return false; }
+      }
+    }
+    if (!quiet) setMsg({ kind: "ok", text: tx("Spesen übernommen ✓") });
+    return true;
+  };
+  // offene (freigegebene, nicht erstattete) Spesen für den Hinweis im Entwurf
+  useEffect(() => {
+    if (!spesenOn || !run || run.status === "final") { setSpOpen(null); return; }
+    let on = true;
+    sb.from("expenses").select("amount, staff_id").eq("org_id", org.orgId).eq("status", "approved").is("reimbursed_slip", null).lte("day", monthEnd)
+      .then((r) => { if (on) setSpOpen(r.error ? null : { n: (r.data || []).length, sum: r2((r.data || []).reduce((a, e) => a + num(e.amount), 0)), noSlip: (r.data || []).filter((e) => !slips.some((s) => s.staff_id === e.staff_id)).length }); });
+    return () => { on = false; };
+  }, [spesenOn, run && run.id, run && run.status, d.payslips, monthEnd]); // eslint-disable-line react-hooks/exhaustive-deps
   const finalize = async () => { if (!window.confirm(tx("Gehaltslauf abschließen? Danach sind die Gehaltszettel gesperrt."))) return; const r = await sb.from("acc_payruns").update({ status: "final" }).eq("id", run.id); if (r.error) { setMsg({ kind: "err", text: errText(r.error) }); return; } await ctx.load(); };
   const remove = async () => { if (!window.confirm(tx("Entwurf des Gehaltslaufs löschen?"))) return; const r = await sb.from("acc_payruns").delete().eq("id", run.id); if (r.error) { setMsg({ kind: "err", text: errText(r.error) }); return; } await ctx.load(); };
   const print = (list) => { if (!openHtml(payslipsHtml({ slips: list.map((s) => ({ ...s, deductions: d.deductions.filter((x) => x.payslip_id === s.id).map((x) => ({ ...x, label: x.kind === "pension" ? "" : x.label })) })), seller: ctx.seller(), lh: ctx.lh, year, month, profiles: profOf }))) setMsg({ kind: "warn", text: tx("Bitte Pop-ups für diese Seite erlauben.") }); };
@@ -1149,7 +1184,7 @@ function PayrollView({ ctx }) {
       <div className={card}>
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><div className="font-medium text-slate-800">{tx("Gehaltsdaten der Mitarbeitenden")}</div><span className="text-xs text-slate-600">{tx("Abfindung (Rückstellung gesamt): {0}", money(liability))}</span></div>
         {!activeStaff.length && <p className="text-sm text-slate-600">{tx("Noch keine Mitarbeitenden. Personen legen Sie im Dienstplan oder unter „Zugänge“ an.")}</p>}
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto scroll-x-hint">
           <table className="ga-tbl w-full min-w-[640px] text-sm">
             <thead className="text-left text-xs text-slate-700"><tr><th className="py-1">{tx("Name")}</th><th className="py-1 text-right">{tx("Grundgehalt")}</th><th className="py-1 text-right">{tx("Zulagen")}</th><th className="py-1 text-right">{tx("Gesamt/Monat")}</th><th className="py-1">{tx("Eintritt")}</th><th className="py-1">WPS</th><th /></tr></thead>
             <tbody>
@@ -1188,16 +1223,20 @@ function PayrollView({ ctx }) {
         </div>
         {!run && <p className="text-sm text-slate-600">{tx("Für {0} gibt es noch keinen Gehaltslauf. „Anlegen“ übernimmt Grundgehalt und Zulagen von {1} Personen.", `${tx(MONTHS[month - 1])} ${year}`, withPay.length)}</p>}
         {run && (
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto scroll-x-hint">
             <table className="ga-tbl w-full min-w-[1040px] text-sm" data-slips>
-              <thead className="text-left text-xs text-slate-700"><tr><th className="py-1">{tx("Name")}</th><th className="py-1 text-right">{tx("Fest")}</th><th className="py-1">{tx("Überstd.")}</th><th className="py-1">{tx("Nacht-Überstd.")}</th><th className="py-1">{tx("Tage unbezahlt")}</th><th className="py-1">{tx("Bonus")}</th><th className="py-1">{tx("Abzug")}</th><th className="py-1 text-right">{tx("Brutto")}</th><th className="py-1 text-right">{tx("Netto")}</th><th className="py-1 text-right">{tx("Abfindung/Monat")}</th><th className="py-1">{tx("Auszahlung")}</th><th /></tr></thead>
+              <thead className="text-left text-xs text-slate-700"><tr><th className="py-1">{tx("Name")}</th><th className="py-1 text-right">{tx("Fest")}</th><th className="py-1">{tx("Überstd.")}</th><th className="py-1">{tx("Nacht-Überstd.")}</th><th className="py-1">{tx("Tage unbezahlt")}</th><th className="py-1">{tx("Bonus")}</th><th className="py-1">{tx("Abzug")}</th><th className="py-1 text-right">{tx("Brutto")}</th>{spesenOn && <th className="py-1 text-right">{tx("Spesen")}</th>}<th className="py-1 text-right">{tx("Netto")}</th><th className="py-1 text-right">{tx("Abfindung/Monat")}</th><th className="py-1">{tx("Auszahlung")}</th><th /></tr></thead>
               <tbody>
-                {slips.map((s) => { const cell = (k, w = "w-16") => <input key={`${s.id}-${k}-${s[k]}`} className={`${inpBase} ${w} px-1.5 text-right`} disabled={final} inputMode="decimal" defaultValue={num(s[k]) || ""} placeholder="0" onBlur={(e) => { if (num(e.target.value) !== num(s[k])) saveSlip(s, { [k]: e.target.value }); }} data-slip={`${s.name}|${k}`} />; return (
+                {slips.map((s) => { const cell = (k, w = "w-16") => final
+                  // 21.12.2026: abgeschlossener Monat – nur der Wert, kein (gesperrtes) Eingabefeld
+                  ? <span className={`inline-block ${w} px-1.5 text-right font-mono text-slate-700`} data-slip-ro={`${s.name}|${k}`}>{num(s[k]) ? String(num(s[k])) : "–"}</span>
+                  : <input key={`${s.id}-${k}-${s[k]}`} className={`${inpBase} ${w} px-1.5 text-right`} disabled={final} inputMode="decimal" defaultValue={num(s[k]) || ""} placeholder="0" onBlur={(e) => { if (num(e.target.value) !== num(s[k])) saveSlip(s, { [k]: e.target.value }); }} data-slip={`${s.name}|${k}`} />; return (
                   <tr key={s.id} className="border-t border-slate-300">
                     <td className="py-1.5 whitespace-nowrap">{s.name}</td>
                     <td className="py-1.5 text-right font-mono">{(num(s.basic) + num(s.housing) + num(s.transport) + num(s.other_allow)).toFixed(2)}</td>
-                    <td className="py-1.5">{cell("ot_hours")}</td><td className="py-1.5">{cell("ot_night_hours")}</td><td className="py-1.5">{cell("unpaid_days")}</td><td className="py-1.5">{cell("bonus", "w-20")}</td><td className="py-1.5"><button type="button" className={`${inpBase} w-24 text-right font-mono ${final ? "bg-slate-50" : "hover:bg-slate-50"}`} onClick={() => setDedSlip(s)} data-ded={s.name} title={tx("Abzüge ansehen / ändern")}>{num(s.other_deduction) ? num(s.other_deduction).toFixed(2) : "0"} ›</button></td>
+                    <td className="py-1.5">{cell("ot_hours")}</td><td className="py-1.5">{cell("ot_night_hours")}</td><td className="py-1.5">{cell("unpaid_days")}</td><td className="py-1.5">{cell("bonus", "w-20")}</td><td className="py-1.5"><button type="button" className={final ? "w-24 rounded px-1.5 py-1 text-right font-mono text-slate-700 hover:bg-slate-100" : `${inpBase} w-24 text-right font-mono hover:bg-slate-50`} onClick={() => setDedSlip(s)} data-ded={s.name} title={tx("Abzüge ansehen / ändern")}>{num(s.other_deduction) ? num(s.other_deduction).toFixed(2) : "0"} ›</button></td>
                     <td className="py-1.5 text-right font-mono">{num(s.gross).toFixed(2)}</td>
+                    {spesenOn && <td className="py-1.5 text-right font-mono text-slate-700" data-slip-reimb={s.name} title={tx("Freigegebene Spesen, mit diesem Gehalt erstattet")}>{num(s.reimb) ? `+${num(s.reimb).toFixed(2)}` : "–"}</td>}
                     <td className="py-1.5 text-right font-mono font-semibold" data-slip-net={s.name}>{num(s.net).toFixed(2)}</td>
                     <td className="py-1.5 text-right font-mono text-slate-600">{num(s.gratuity_accrual).toFixed(2)}</td>
                     <td className="py-1.5" data-pay={s.name}>
@@ -1212,9 +1251,16 @@ function PayrollView({ ctx }) {
                     <td className="py-1.5 text-right whitespace-nowrap"><button type="button" className="rounded p-1.5 text-slate-600 hover:bg-slate-100" onClick={() => print([s])} aria-label={tx("Gehaltszettel")} title={tx("Gehaltszettel")}><Printer size={15} /></button>{(s.pay_method === "cash" || s.pay_method === "cheque") && <button type="button" className="rounded p-1.5 text-slate-600 hover:bg-slate-100" onClick={() => receipts([s])} title={tx("Quittung zum Unterschreiben")} aria-label={tx("Quittung zum Unterschreiben")} data-receipt={s.name}>✍</button>}</td>
                   </tr>
                 ); })}
-                <tr className="border-t-2 border-slate-500 font-semibold"><td className="py-1.5">{tx("Summe")}</td><td /><td colSpan={5} /><td className="py-1.5 text-right font-mono">{tot("gross").toFixed(2)}</td><td className="py-1.5 text-right font-mono">{tot("net").toFixed(2)}</td><td className="py-1.5 text-right font-mono">{tot("gratuity_accrual").toFixed(2)}</td><td className="py-1.5 text-xs font-normal text-slate-600">{tx("{0} von {1} bezahlt", paidCount, slips.length)}</td><td /></tr>
+                <tr className="border-t-2 border-slate-500 font-semibold"><td className="py-1.5">{tx("Summe")}</td><td /><td colSpan={5} /><td className="py-1.5 text-right font-mono">{tot("gross").toFixed(2)}</td>{spesenOn && <td className="py-1.5 text-right font-mono">{tot("reimb") ? `+${tot("reimb").toFixed(2)}` : "–"}</td>}<td className="py-1.5 text-right font-mono">{tot("net").toFixed(2)}</td><td className="py-1.5 text-right font-mono">{tot("gratuity_accrual").toFixed(2)}</td><td className="py-1.5 text-xs font-normal text-slate-600">{tx("{0} von {1} bezahlt", paidCount, slips.length)}</td><td /></tr>
               </tbody>
             </table>
+            {spesenOn && !final && spOpen && spOpen.n > 0 && (
+              <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-sky-50 px-3 py-2 text-xs text-sky-900" data-spesen-open>
+                <span>{tx("{0} freigegebene Spesen ({1}) sind noch nicht in diesem Gehaltslauf.", spOpen.n, spOpen.sum.toFixed(2))}{spOpen.noSlip ? " " + tx("{0} davon gehören Personen ohne Gehaltszettel.", spOpen.noSlip) : ""}</span>
+                <button type="button" className={btnLight} onClick={async () => { if (await syncSpesen(run.id)) await ctx.load(); }} data-spesen-sync>{tx("Spesen übernehmen")}</button>
+              </div>
+            )}
+            {spesenOn && <p className="mt-2 text-[11px] text-slate-600">{tx("Spesen: In der Spesen-App freigegebene Ausgaben bis Monatsende werden mit dem Gehalt erstattet (zählen zum Netto, nicht zum Gehalt).")}</p>}
             <p className="mt-2 text-[11px] text-slate-600">{tx("Überstunden: Stundenlohn = Grundgehalt ÷ 30 ÷ 8; +25 %, nachts (22–4 Uhr) +50 %. Unbezahlte Tage: (Grundgehalt + Zulagen) ÷ 30 je Tag. Abfindung: 21 Tage Grundgehalt je Jahr (ab 5 Jahren 30 Tage).")}</p>
             {sifIssues.length > 0 && <div className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800"><b>{tx("Für die WPS-Datei fehlt noch:")}</b><ul className="list-disc pl-4">{sifIssues.map((x) => <li key={x}>{tx(x)}</li>)}</ul></div>}
           </div>
@@ -1225,7 +1271,7 @@ function PayrollView({ ctx }) {
         <div className="mb-2 flex flex-wrap items-center gap-2"><div className="font-medium text-slate-800">{tx("Vorschüsse & Darlehen")}</div><span className="flex-1" /><button type="button" className={btnLight} onClick={() => setLoanEdit({ kind: "advance", given_on: isoToday(), start: ym, active: true })} data-new-loan><Plus size={15} />{tx("Neu")}</button></div>
         {!d.loans.length && <p className="text-sm text-slate-600">{tx("Noch keine. Die Monatsrate wird bei jedem neuen Gehaltslauf automatisch abgezogen, bis alles zurückgezahlt ist.")}</p>}
         {d.loans.length > 0 && (
-          <div className="overflow-x-auto"><table className="ga-tbl w-full min-w-[620px] text-sm">
+          <div className="overflow-x-auto scroll-x-hint"><table className="ga-tbl w-full min-w-[620px] text-sm">
             <thead className="text-left text-xs text-slate-700"><tr><th className="py-1">{tx("Name")}</th><th className="py-1">{tx("Art")}</th><th className="py-1">{tx("Ausgezahlt")}</th><th className="py-1 text-right">{tx("Betrag")}</th><th className="py-1 text-right">{tx("Rate/Monat")}</th><th className="py-1 text-right">{tx("Zurückgezahlt")}</th><th className="py-1 text-right">{tx("Rest")}</th><th /></tr></thead>
             <tbody>{d.loans.map((l) => { const st = loanState(l, d.deductions); const nm = (d.staff.find((x) => x.id === l.staff_id) || {}).name || "—"; return (
               <tr key={l.id} className={`border-t border-slate-300 ${!l.active || st.rest <= 0 ? "opacity-60" : ""}`}>
@@ -1449,7 +1495,7 @@ function VatView({ ctx }) {
     <div className="space-y-4" data-vat>
       <div className={card}>
         <div className="mb-2 flex flex-wrap items-center gap-2"><div className="font-medium text-slate-800">{tx("MwSt-Erklärung (VAT 201)")}</div><select className={inpBase} value={yq} onChange={(e) => setYq(e.target.value)}>{opts.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select><span className="text-xs text-slate-600">{ymd(from)} – {ymd(to)}</span><span className="flex-1" /><button type="button" className={btnLight} onClick={csv}><Download size={15} />CSV</button></div>
-        <div className="overflow-x-auto"><table className="w-full min-w-[520px] text-sm">
+        <div className="overflow-x-auto scroll-x-hint"><table className="w-full min-w-[520px] text-sm">
           <thead className="text-left text-xs text-slate-700"><tr><th className="py-1">Box</th><th className="py-1">{tx("Beschreibung")}</th><th className="py-1 text-right">{tx("Betrag (AED)")}</th><th className="py-1 text-right">{tx("MwSt (AED)")}</th></tr></thead>
           <tbody>
             <tr><td colSpan={4} className="pt-2 text-xs font-semibold text-slate-600">{tx("Umsätze")}</td></tr>
@@ -1493,7 +1539,7 @@ function ReportsView({ ctx }) {
   const exportJournal = () => csvDownload(`journal-${y}.csv`, ["Date", "Reference", "Memo", "Account", "Debit (AED)", "Credit (AED)"], journal({ docs: d.docs, linesByDoc: d.linesByDoc, payments: d.payments, expenses: d.expenses, payruns: d.payruns, payslips: d.payslips, deductions: d.deductions, loans: d.loans }).filter((r) => r.date.startsWith(String(y))).map((r) => [r.date, r.ref, r.memo, r.account, r.debit.toFixed(2), r.credit.toFixed(2)]));
   const exportDocs = () => csvDownload(`invoices-${y}.csv`, ["Type", "Number", "Date", "Due", "Customer", "Customer TRN", "Currency", "Net", "VAT", "Total", "Paid", "Status", "Emirate"], d.docs.filter((x) => x.status !== "draft" && x.issue_date.startsWith(String(y))).map((x) => { const c = ctx.contactById(x.contact_id) || {}; return [x.kind, x.number, x.issue_date, x.due_date || "", c.name || "", c.trn || "", x.currency, x.subtotal, x.vat_total, x.total, x.paid, x.status, x.place_emirate || ""]; }));
   const exportExp = () => csvDownload(`expenses-${y}.csv`, ["Date", "Category", "Supplier", "Supplier TRN", "Reference", "Description", "Net", "VAT", "Total", "VAT recoverable", "Reverse charge", "Receipt"], d.expenses.filter((e) => e.exp_date.startsWith(String(y))).map((e) => { const c = ctx.contactById(e.contact_id) || {}; return [e.exp_date, e.category, c.name || "", c.trn || "", e.ref_no || "", e.description || "", e.net, e.vat, e.total, e.vat_recoverable ? "yes" : "no", e.reverse_charge ? "yes" : "no", e.has_receipt ? "yes" : "no"]; }));
-  const exportPay = () => csvDownload(`payroll-${y}.csv`, ["Month", "Name", "Basic", "Housing", "Transport", "Other", "OT h", "OT night h", "OT amount", "Unpaid days", "Unpaid amount", "Bonus", "Deductions", "of which pension (employee)", "Gross", "Net", "Employer pension", "Gratuity accrual", "Status"], d.payruns.filter((r) => r.year === y).flatMap((r) => d.payslips.filter((s) => s.payrun_id === r.id).map((s) => [`${r.year}-${String(r.month).padStart(2, "0")}`, s.name, s.basic, s.housing, s.transport, s.other_allow, s.ot_hours, s.ot_night_hours, s.ot_amount, s.unpaid_days, s.unpaid_amount, s.bonus, s.other_deduction, s.pension_employee, s.gross, s.net, s.pension_employer, s.gratuity_accrual, r.status])));
+  const exportPay = () => csvDownload(`payroll-${y}.csv`, ["Month", "Name", "Basic", "Housing", "Transport", "Other", "OT h", "OT night h", "OT amount", "Unpaid days", "Unpaid amount", "Bonus", "Deductions", "of which pension (employee)", "Gross", "Expense reimbursement", "Net", "Employer pension", "Gratuity accrual", "Status"], d.payruns.filter((r) => r.year === y).flatMap((r) => d.payslips.filter((s) => s.payrun_id === r.id).map((s) => [`${r.year}-${String(r.month).padStart(2, "0")}`, s.name, s.basic, s.housing, s.transport, s.other_allow, s.ot_hours, s.ot_night_hours, s.ot_amount, s.unpaid_days, s.unpaid_amount, s.bonus, s.other_deduction, s.pension_employee, s.gross, s.reimb || 0, s.net, s.pension_employer, s.gratuity_accrual, r.status])));
   const ar = d.docs.filter((x) => x.kind === "invoice" && x.status === "issued");
   const bucket = (x) => { const s = docState(x); if (s.key !== "overdue") return 0; return s.days <= 30 ? 1 : s.days <= 60 ? 2 : s.days <= 90 ? 3 : 4; };
   const aging = [0, 1, 2, 3, 4].map((b) => ar.filter((x) => bucket(x) === b).reduce((a, x) => a + toAed(balanceOf(x), x), 0));
@@ -1501,7 +1547,7 @@ function ReportsView({ ctx }) {
     <div className="space-y-4" data-reports>
       <div className={card}>
         <div className="mb-2 flex flex-wrap items-center gap-2"><div className="font-medium text-slate-800">{tx("Gewinn und Verlust")}</div><select className={inpBase} value={y} onChange={(e) => setY(Number(e.target.value))}>{[0, 1, 2, 3].map((i) => <option key={i} value={new Date().getFullYear() - i}>{new Date().getFullYear() - i}</option>)}</select></div>
-        <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-sm">
+        <div className="overflow-x-auto scroll-x-hint"><table className="w-full min-w-[760px] text-sm">
           <thead className="text-xs text-slate-700"><tr><th className="py-1 text-left" />{months.map((m) => <th key={m} className="py-1 text-right">{tx(MONTHS[Number(m.slice(5)) - 1])}</th>)}<th className="py-1 text-right">{tx("Jahr")}</th></tr></thead>
           <tbody className="font-mono">
             <tr className="border-t border-slate-300"><td className="py-1 font-sans">{tx("Umsatz")}</td>{months.map((m) => <td key={m} className="py-1 text-right">{Math.round(n.rev[m] || 0).toLocaleString("en-US")}</td>)}<td className="py-1 text-right">{Math.round(sum(n.rev)).toLocaleString("en-US")}</td></tr>
@@ -1550,7 +1596,7 @@ function EInvoiceView({ ctx }) {
         {missing.length > 0 && <p className="mt-2 text-amber-800">{tx("Noch einzutragen (Einstellungen): {0}", missing.join(", "))}</p>}
         <p className="mt-2 text-xs text-slate-600">{tx("Ablauf: XML herunterladen → beim ASP hochladen (oder später automatisch per Schnittstelle) → Status hier setzen.")}</p>
       </div>
-      <div className={`${card} overflow-x-auto p-0`}>
+      <div className={`${card} overflow-x-auto scroll-x-hint p-0`}>
         <table className="w-full min-w-[620px] text-sm">
           <thead className="bg-slate-100 text-left text-xs text-slate-700"><tr><th className="px-3 py-2">{tx("Nummer")}</th><th className="px-3 py-2">{tx("Datum")}</th><th className="px-3 py-2">{tx("Kunde")}</th><th className="px-3 py-2 text-right">{tx("Gesamt")}</th><th className="px-3 py-2">{tx("E-Rechnung")}</th><th className="px-3 py-2" /></tr></thead>
           <tbody>

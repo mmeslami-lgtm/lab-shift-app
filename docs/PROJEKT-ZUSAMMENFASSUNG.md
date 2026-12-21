@@ -964,3 +964,62 @@
 - lib/timesheet.js computeDays: Sa/So/Feiertag × (netto ÷ brutto des Tages). Beispiele geprüft: So 07:00–15:12 → 7:42; Sa 20:00–So 04:12 → Sa 3:45 + So 3:57 = 7:42; Feiertag 06:00–16:00 → 9:15.
 - Labor-Test Juni 2026 (Wochenenddienst, dafür Mi+Do frei, ohne Arbeitstage-Knöpfe): Saldo jede Woche +00:00, Monat 0,00; Sonntagszuschlag 15:24 statt vorher 16:24.
 - Die App der Mitarbeitenden (EmployeeTimes) rechnet Zuschläge nicht – nicht betroffen.
+
+## Ideen für später (20.12.2026, noch NICHT bauen)
+- Gulf Accounting „Gehalts-Assistent“: am ~25. per Vercel-Cron Gehaltslauf als Entwurf (Grundgehalt, Zulagen, Darlehensraten, unbezahlte Tage aus Abwesenheiten, Überstunden-Vorschlag aus Stempeln/Touren) → Prüfliste (fehlende WPS-Daten, große Abweichung zum Vormonat mit KI-Erklärung, neue/ausgetretene Personen) → Nachricht an Inhaber → Prüfen + „Abschließen“ → SIF-Datei manuell bei der Bank hochladen (kein direkter Bank-Versand). Offene Fragen: Tag, Überstunden automatisch?, E-Mail?
+- Touren-Agent v1: „Krankmeldung → Umplanung“ (Vorschlag für alle Aufträge des Tages, Mensch bestätigt).
+- DATEV: 1) ASCII-Datei + Monatsbericht für Lexware, 2) später DATEV-Marktplatz-Partner + Lohnimportdatenservice (API).
+- App der Mitarbeitenden: EmployeeTimes soll work_days nutzen (wartet auf ausdrückliches OK).
+
+## Gulf Gehalt – Ansicht (21.12.2026)
+- Abgeschlossener Gehaltslauf: Überstd./Nacht-Überstd./Tage unbezahlt/Bonus nur als Wert („–“ bei 0), kein gesperrtes Eingabefeld; „Abzug“ als schlichter Link (öffnet die Abzüge zum Ansehen).
+- Breite Tabellen in Gulf Accounting: Klasse „scroll-x-hint“ (app/globals.css) – Schatten am Rand zeigt auf dem Handy, dass man seitlich wischen kann.
+- Paket: components/GulfAccounting.jsx, app/globals.css, docs/PROJEKT-ZUSAMMENFASSUNG.md (alles andere ist schon auf test und main).
+
+## Spesen: Mitarbeitende reichen Belege ein (21.12.2026) – SQL 98 AUSGEFÜHRT
+- Wunsch Nutzer: Mitarbeiter-App ausdrücklich ändern („همه رو بساز“). Zwei Schlüssel: 1) Plattform-Admin → Firma → „Funktionen nur für diese Firma“ → „Spesen: Mitarbeitende reichen Belege selbst in der App ein“ (org_features spesen_mitarbeiter); 2) Inhaber/Leitung/Büro → Spesen → Einstellungen → „Wer darf Belege selbst in der App einreichen?“ (expense_settings.submitters).
+- SQL 98: expenses.status ('submitted'|'approved'|'rejected', Standard approved), reject_reason, decided_by_name, decided_at; is_spesen_submitter(o); RLS: eigene lesen, einreichen nur als submitted, ändern/zurückziehen nur solange submitted/rejected; Wächter setzt bei Nicht-Leitung immer submitted. Storage: <org>/m/<staff_id>/… nur eigener Ordner; Löschen gesperrt, sobald freigegeben. Rollback-Test vorher: alles ✓.
+- Leitung: neuer Menüpunkt „Eingereicht“ (Zahl), Freigeben / Ablehnen (mit Grund) / Bearbeiten. Liste, Summe, CSV, PDF, Monatsabschluss nur mit freigegebenen. Abschluss warnt bei ungeprüften Belegen des Monats.
+- Mitarbeiter-App: Tab „Ausgaben“ (nur wenn is_spesen_submitter) → „Meine Ausgaben“: Beleg einreichen (Foto, Datei, mehrere Seiten, KI wie bei der Leitung, Aufteilen), Status Eingereicht/Freigegeben/Abgelehnt + Grund; ändern/zurückziehen bis zur Freigabe.
+- /api/spesen/beleg: erlaubt auch freigeschaltete Mitarbeitende (Funktion + submitters).
+- Außerdem: EmployeeTimes (Tab „Zeiten“) nutzt jetzt work_days (SQL 97) – Zeitkonto in der App = Zeitkonto bei der Leitung.
+- lib/features.js: Text soll_vertrag angepasst (Arbeitstage).
+
+## Spesen-Erstattung mit dem Gehalt – Gulf Accounting (21.12.2026) – SQL 99 AUSGEFÜHRT
+- Wunsch Nutzer (Vorschlag „VAE: mit dem Gehalt“ angenommen). Gilt, wenn die Firma Gulf Accounting UND Spesen hat.
+- SQL 99: acc_payslips.reimb (zum Netto, nicht zu Gehalt/Abfindung/Rente); expenses.reimbursed_slip → acc_payslips (on delete set null); expense_slip_final(); expenses_guard: nur Verknüpfung ändern geht auch in abgeschlossenem Spesen-Monat, aber nicht nach abgeschlossenem Gehaltslauf („expense_reimbursed“) und nur für freigegebene („expense_not_approved“); Freigabe zurückgenommen → Verknüpfung weg; expenses_del_guard. Rollback-Test vorher ✓.
+- „Gehaltslauf anlegen“ übernimmt automatisch alle freigegebenen, noch nicht erstatteten Spesen bis Monatsende (auch ältere Monate). Spalte „Spesen“; Hinweis + Knopf „Spesen übernehmen“, wenn später noch etwas freigegeben wurde; Personen ohne Gehaltszettel werden genannt.
+- lib/gulfAcc.js: calcSlip net += reimb; SIF: variabler Teil += reimb; Gehaltszettel-Zeile „Expense reimbursement (not salary)“ (arab.); Journal: Soll „6510 Employee expenses (reimbursed)“; CSV-Spalte.
+- Spesen-Liste: Abzeichen „mit Gehalt erstattet“; Fehlermeldung bei Änderung nach abgeschlossenem Gehalt.
+- Deutschland: noch keine Verbindung (später DATEV-Export).
+
+## E-Rechnung Deutschland – GEBAUT (21.12.2026) – SQL 100 AUSGEFÜHRT (migration `100_rechnungen`)
+- Entscheidungen Nutzer: beide Formate (XRechnung UBL + ZUGFeRD PDF/A-3), eigenes Produkt „Rechnungen“ (Admin, eigener Preis), aber als Menüpunkt in TOUREN (Touren › Rechnungen); nur Deutschland (VAE: Gulf Accounting).
+- Version 1: Rechnung + Gutschrift, Kunden, Nummernkreis (RE-JJJJ-0001), Zahlungen, 19 %/7 %/§ 19 Kleinunternehmer/§ 13b, Leitweg-ID; „Aus Aufträgen abrechnen“ (erledigte Touren-Aufträge → Rechnung). Später: E-Mail-Versand, DATEV-Export.
+- Entwurf (Design-Canvas): https://claude.ai/artifact/KonNFW6gPDThZ9safBAL3r
+- Hintergrund: E-Rechnung-Versandpflicht B2B ab 1.1.2027 (> 800.000 € Vorjahresumsatz), ab 1.1.2028 für alle.
+- Auch OHNE Touren verkaufbar: eigene Seite /rechnungen (Startseite zeigt „Rechnungen“ nur, wenn die Firma kein Touren hat). Mit Touren: Touren-Menü › Rechnungen (Handy: „Mehr“). Nicht bei Land AE; Admin zeigt den Knopf bei Golfstaaten nicht.
+- Rollen: owner, supervisor, office (+ Produkt „rechnungen“). Mitarbeitende sehen nichts (RLS `is_re_user`).
+- Dateien: components/RechnungenView.jsx (Belege, Kunden, Preise, Firmendaten, „Aus Aufträgen abrechnen“), lib/eRechnung.js (Rechnen + XRechnung-UBL + CII), lib/zugferdPdf.js (PDF/A-3 mit factur-x.xml, pdf-lib), public/erechnung/ (Liberation Sans OFL-Lizenz + sRGB.icc), app/rechnungen/page.js. package.json: pdf-lib 1.17.1 + @pdf-lib/fontkit 1.1.1 (neu!).
+- Datenbank (SQL 100): re_settings, re_contacts, re_prices, re_docs, re_lines, re_payments, re_counters. Ausstellen NUR über `re_issue()`: Server prüft Pflichtfelder (`re_missing:`), rechnet Summen nach, vergibt Nummer lückenlos je Jahr, friert Firma/Kunde ein. Danach unveränderbar (GoBD) – nur `paid` ändert sich über Zahlungen. Korrektur = Gutschrift (GS-…). Ein Auftrag kann nur einmal abgerechnet werden (`re_job_billed`).
+- Preise: je Leistung (service_types) allgemein oder je Kunde; „je Stunde“ = Dauer × Personen, sonst Pauschale je Auftrag. Fehlender Preis → Warnung, Position mit 0 €.
+- Prüfung: XRechnung (UBL) Rechnung/Gutschrift/§ 19/§ 13b: 0 Fehler EN16931 + KoSIT XRechnung-Schematron. ZUGFeRD (CII, Profil EN16931): 0 Fehler, XSD gültig, factur-x.xml eingebettet (AFRelationship Alternative, XMP pdfaid 3B, OutputIntent sRGB). Auch die Dateien aus der Oberfläche (Harness) geprüft: 0 Fehler.
+- NICHT geprüft: volle PDF/A-3-Konformität mit veraPDF (hier nicht verfügbar) → einmal mit einem kostenlosen Online-Validator prüfen.
+- Später: E-Mail-Versand, DATEV-Export, Mahnungen.
+- 21.12.2026: „Gutschrift“ umbenannt in **Rechnungskorrektur** (Gutschrift heißt nach § 14 Abs. 2 UStG etwas anderes: Abrechnung durch den Kunden). Präfix neu „RK-“ (z. B. RK-2026-0001), in Firmendaten änderbar. Knopf: „Rechnung korrigieren / stornieren“. Intern bleibt kind = 'credit' (XRechnung CreditNote / CII 381). DB-Standard in SQL 100 ist noch 'GS-', die App speichert aber immer 'RK-' (kein neues SQL nötig).
+
+## KI-Assistent aktualisiert (21.12.2026)
+- lib/assistant-kb.json: +22 Abschnitte (DE+EN): Rechnungen/E-Rechnung (Überblick, Ausstellen, ZUGFeRD vs. XRechnung + Leitweg-ID, Rechnungskorrektur/Präfixe, Aus Aufträgen abrechnen/Preise/Zahlungen), Spesen (Überblick, Einreichen durch Mitarbeitende + Freigabe), Gulf (Spesen mit Gehalt, Gehaltsdaten vs. Gehaltslauf/Entwurf/bezahlt-Dialog/WPS), Dienstplan (Arbeitstage je Person), Lager („Etikett lesen“ mit KI).
+- lib/assistant.js: neue Werkzeuge `e_rechnungen` (re_docs) und `spesen` (expenses je Monat) – nur für owner/supervisor/office (planner bekommt „Keine Berechtigung“); Systemtext kennt Rechnungen und Spesen und trennt DE-Rechnungen von Gulf Accounting.
+- app/api/assistant/route.js: übergibt die Rolle an runTool.
+
+## Druckfenster mit „Schließen“ (21.12.2026)
+- Problem (Nutzer): Nach dem Scannen „Drucken“ (Einlagerliste) öffnet einen neuen Tab ohne Weg zurück (Handy / installierte App).
+- lib/printBar.js `addPrintBar(w)`: Leiste oben mit „✕ Schließen“ (window.close, sonst zurück zur Dienstigo-Seite) und „Drucken“; beim Drucken ausgeblendet.
+- Eingebaut nach jedem `w.document.close()` in: LagerScan (Einlagerliste), LagerView (6 Drucke: Etiketten, Bestandsliste, Bestellliste, Bestellung, Scanner-Aushang, weitere Liste), SpesenView (Belege-PDF), TourenView, gulfAcc (Rechnung/Gehaltszettel), timesheet (iPhone), printPlan (iPhone).
+
+## Einlagerliste: Drucken je Untereinheit ein Blatt (21.12.2026)
+- Wunsch Nutzer: Bildschirm bleibt wie bisher (nach Ort/Laufweg). Nur „Drucken“: für jede Untereinheit (Abteilung, z. B. Hämatologie, Biochemie) ein eigenes Blatt mit allen ihren Artikeln (Seitenumbruch), darin die Orte im Laufweg mit derselben Nummer wie am Bildschirm; „ohne Untereinheit“ zuletzt. Kopf (Einlagerliste, Firma, Datum) auf jedem Blatt. Firmen ohne Untereinheiten: Druck wie bisher.
+- Untereinheit eines Artikels am Ort = die, deren Hauptlager dieser Ort ist, sonst seine erste (Reihenfolge Einstellungen).
+- Excel (CSV): unverändert (Nutzer wollte keine Spalte Untereinheit).
+- Nebenbei: QR-Code eines Ortes bucht alle offenen Gruppen dieses Ortes (harmlos, Liste hat je Ort eine Gruppe). LagerView exportiert `UnitChip` (nicht mehr genutzt, harmlos).
