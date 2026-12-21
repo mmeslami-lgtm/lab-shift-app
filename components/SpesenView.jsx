@@ -1,6 +1,8 @@
 "use client";
 // Spesen (20.12.2026, Skript 95): Ausgaben der Mitarbeitenden – erfasst NUR von Inhaber, Leitung, Büro
-// (Entscheidung Nutzer: die Mitarbeiter-App ändert sich nicht). Eigenes Produkt „spesen“.
+// Eigenes Produkt „spesen“. Seit 21.12.2026 (Skript 98): Mitarbeitende können Belege selbst in der App einreichen,
+// wenn die Plattform die Funktion „spesen_mitarbeiter“ freischaltet UND die Leitung sie unter Einstellungen auswählt;
+// eingereicht → „Freigeben“/„Ablehnen“; nur freigegebene Ausgaben zählen in Liste, Summe und Monatsabschluss.
 //   Liste je Monat und Person · Erfassen mit Beleg (Foto/PDF) oder ohne · Kilometergeld = km × Satz
 //   Beleg mit KI lesen, wenn die Firma „KI-Belege“ (inv_docs_ai) hat · Monatsabschluss: CSV für Excel/Lohnbüro,
 //   alle Belege als PDF (Drucken), danach keine Änderung mehr (Wieder öffnen: nur Inhaber).
@@ -9,7 +11,8 @@ import { OrgContext } from "../lib/orgContext";
 import PlannerShell from "./PlannerShell";
 import { tx, dmy, getLang, monthName } from "../lib/i18n";
 import { useLang } from "../lib/useLang";
-import { Receipt, Settings, LogOut, Plus, X, Camera, Paperclip, PencilLine, Trash2, ChevronLeft, ChevronRight, Lock, Unlock, Download, Printer, Sparkles, CalendarCheck, Layers } from "lucide-react";
+import { Receipt, Settings, LogOut, Plus, X, Camera, Paperclip, PencilLine, Trash2, ChevronLeft, ChevronRight, Lock, Unlock, Download, Printer, Sparkles, CalendarCheck, Layers, Inbox, Check, Ban } from "lucide-react";
+import { addPrintBar } from "../lib/printBar";
 
 const ROLE_LABEL = { owner: "Inhaber", supervisor: "Leitung", office: "Büro", planner: "Schichtplaner", employee: "Mitarbeitende" };
 export const SPESEN_KINDS = [
@@ -38,6 +41,7 @@ const monthEnd = (y, m) => isoOf(new Date(y, m + 1, 0));
 export function errText(e) {
   const m = (e && (e.message || e.details)) || String(e || "");
   if (/expense_month_closed/.test(m)) return tx("Dieser Monat ist abgeschlossen – Änderungen sind nicht mehr möglich.");
+  if (/expense_reimbursed/.test(m)) return tx("Diese Ausgabe ist schon mit einem abgeschlossenen Gehalt erstattet und kann nicht mehr geändert werden.");
   if (/expense_staff_org/.test(m)) return tx("Diese Person gehört nicht zur Firma.");
   if (/row-level security|permission denied/i.test(m)) return tx("Keine Berechtigung.");
   return m || tx("Unbekannter Fehler");
@@ -91,6 +95,7 @@ function Modal({ title, onClose, children, wide }) {
     </div>
   );
 }
+export const STATUS_LABEL = { submitted: "Eingereicht", approved: "Freigegeben", rejected: "Abgelehnt" };
 const Msg = ({ msg }) => (msg ? <div className={`mt-3 rounded-lg px-3 py-2 text-sm ${msg.kind === "err" ? "bg-rose-50 text-rose-800" : msg.kind === "warn" ? "bg-amber-50 text-amber-900" : "bg-emerald-50 text-emerald-800"}`}>{msg.text}</div> : null);
 
 export default function SpesenView() {
@@ -108,6 +113,8 @@ export default function SpesenView() {
   const [dlg, setDlg] = useState(null); // { row } | { new: true }
   const [msg, setMsg] = useState(null);
   const ai = (org.products || []).includes("inv_docs_ai");
+  const staffMode = (org.features || []).includes("spesen_mitarbeiter"); // Mitarbeitende reichen selbst ein (Skript 98)
+  const [pending, setPending] = useState([]); // eingereichte Ausgaben aller Monate
   const isOwner = org.role === "owner";
   const cur = org.currency === "AED" ? "AED" : "EUR";
   const money = useCallback((v) => new Intl.NumberFormat(getLang() === "en" ? "en-GB" : "de-DE", { style: "currency", currency: cur }).format(Number(v) || 0), [cur]);
@@ -129,8 +136,13 @@ export default function SpesenView() {
   const loadRows = useCallback(async () => {
     const r = await sb.from("expenses").select("*").eq("org_id", org.orgId).gte("day", first).lte("day", last).order("day");
     if (r.error) { setMsg({ kind: "err", text: errText(r.error) }); setRows([]); return; }
-    setRows(r.data || []);
-  }, [sb, org.orgId, first, last]);
+    // nur freigegebene zählen; Eingereichte stehen unter „Eingereicht“, Abgelehnte sieht nur die Person selbst
+    setRows((r.data || []).filter((x) => !x.status || x.status === "approved"));
+    if (staffMode) {
+      const p = await sb.from("expenses").select("*").eq("org_id", org.orgId).eq("status", "submitted").order("day");
+      setPending(p.error ? [] : p.data || []);
+    }
+  }, [sb, org.orgId, first, last, staffMode]);
   useEffect(() => { loadBase(); }, [loadBase]);
   useEffect(() => { setRows(null); loadRows(); }, [loadRows]);
 
@@ -173,6 +185,12 @@ export default function SpesenView() {
       <div className="dg-group">
         <div className="dg-group-label" style={{ fontSize: 19, fontWeight: 750, color: "#18233A", letterSpacing: -0.2, padding: "2px 12px 10px" }}>{tx("Spesen")}</div>
         {item(Receipt, "Ausgaben", "list")}
+        {staffMode && (
+          <button type="button" className="dg-item" aria-current={tab === "inbox" ? "page" : undefined} onClick={() => setTab("inbox")} data-sp-nav="inbox">
+            <Inbox size={18} strokeWidth={1.9} aria-hidden="true" /><span className="dg-item-label">{tx("Eingereicht")}</span>
+            {pending.length > 0 && <span className="ml-auto rounded-full bg-amber-500 px-1.5 text-[11px] font-bold text-white" data-sp-pending-count>{pending.length}</span>}
+          </button>
+        )}
         {item(CalendarCheck, "Monatsabschluss", "close")}
         {item(Settings, "Einstellungen", "settings")}
       </div>
@@ -186,6 +204,7 @@ export default function SpesenView() {
     list: ["Ausgaben", "Spesen der Mitarbeitenden: mit Beleg (Foto oder PDF) oder ohne, Kilometergeld wird berechnet."],
     close: ["Monatsabschluss", "Summen je Person, Liste für Excel und Lohnbüro, alle Belege als PDF. Danach ist der Monat gesperrt."],
     settings: ["Einstellungen", "Kilometersatz, Arten und ab welchem Betrag ein Beleg nötig ist."],
+    inbox: ["Eingereicht", "Belege, die Mitarbeitende in der App eingereicht haben: prüfen, dann freigeben oder ablehnen."],
   };
 
   const monthBar = (
@@ -231,7 +250,7 @@ export default function SpesenView() {
                       <div key={r.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-sm" data-sp-row>
                         <span className="w-20 text-slate-500">{dmyIso(r.day)}</span>
                         <span className="w-32 font-medium text-slate-700">{tx(KIND_LABEL[r.kind] || r.kind)}</span>
-                        <span className="min-w-0 flex-1 truncate text-slate-600">{[r.kind === "km" && r.km ? tx("{0} km", String(r.km).replace(".", getLang() === "en" ? "." : ",")) : null, r.merchant, r.note, r.ai && r.ai.items && r.ai.items.length ? r.ai.items.map((x) => x.text).join(", ") : null].filter(Boolean).join(" · ")}{r.ai && r.ai.split ? <span className="ml-1 rounded bg-sky-50 px-1.5 py-0.5 text-[10px] text-sky-800">{tx("Teil eines Belegs")}</span> : null}</span>
+                        <span className="min-w-0 flex-1 truncate text-slate-600">{[r.kind === "km" && r.km ? tx("{0} km", String(r.km).replace(".", getLang() === "en" ? "." : ",")) : null, r.merchant, r.note, r.ai && r.ai.items && r.ai.items.length ? r.ai.items.map((x) => x.text).join(", ") : null].filter(Boolean).join(" · ")}{r.ai && r.ai.split ? <span className="ml-1 rounded bg-sky-50 px-1.5 py-0.5 text-[10px] text-sky-800">{tx("Teil eines Belegs")}</span> : null}{r.reimbursed_slip ? <span className="ml-1 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] text-emerald-800" data-sp-reimbursed>{tx("mit Gehalt erstattet")}</span> : null}</span>
                         {needRec && <span className="text-xs text-amber-700" title={tx("Beleg nötig ab {0}", money(set.receipt_from))}>{tx("ohne Beleg")}</span>}
                         {(r.files || []).map((f, i) => <button key={f} type="button" onClick={() => openFile(f)} className="rounded p-1 text-teal-700 hover:bg-teal-50" aria-label={tx("Beleg {0} öffnen", i + 1)} data-sp-file><Paperclip size={15} /></button>)}
                         <span className="w-24 text-right font-semibold text-slate-800">{money(r.amount)}</span>
@@ -247,8 +266,10 @@ export default function SpesenView() {
             ))}
           </div>
         )}
-        {tab === "close" && <CloseView org={org} sb={sb} monthBar={monthBar} ym={ym} rows={rows || []} staff={staff} nameOf={nameOf} money={money} isClosed={isClosed} closedRow={closedRow} isOwner={isOwner} reload={() => { loadBase(); loadRows(); }} setMsg={setMsg} />}
-        {tab === "settings" && <SettingsView org={org} sb={sb} set={set} cur={cur} onSaved={(v) => { setSet(v); setMsg({ kind: "ok", text: tx("Gespeichert ✓") }); }} setMsg={setMsg} />}
+        {tab === "inbox" && <InboxView sb={sb} list={pending} nameOf={nameOf} money={money} openFile={openFile} closed={closed}
+          onEdit={(r) => { setMsg(null); setDlg({ row: r }); }} reload={loadRows} setMsg={setMsg} />}
+        {tab === "close" && <CloseView org={org} sb={sb} monthBar={monthBar} ym={ym} rows={rows || []} pendingN={pending.filter((x) => x.day >= first && x.day <= last).length} staff={staff} nameOf={nameOf} money={money} isClosed={isClosed} closedRow={closedRow} isOwner={isOwner} reload={() => { loadBase(); loadRows(); }} setMsg={setMsg} />}
+        {tab === "settings" && <SettingsView org={org} sb={sb} set={set} cur={cur} staff={staff} staffMode={staffMode} onSaved={(v) => { setSet(v); setMsg({ kind: "ok", text: tx("Gespeichert ✓") }); }} setMsg={setMsg} />}
       </PlannerShell>
       {dlg && <ExpenseDialog org={org} sb={sb} ai={ai} staff={staff} set={set} money={money} row={dlg.row || null} defStaff={who} ym={ym}
         onClose={() => setDlg(null)} onSaved={(t) => { setDlg(null); setMsg({ kind: "ok", text: t }); loadRows(); }} />}
@@ -257,12 +278,14 @@ export default function SpesenView() {
 }
 
 // ---------- erfassen / bearbeiten ----------
-function ExpenseDialog({ org, sb, ai, staff, set, money, row, defStaff, ym, onClose, onSaved }) {
+// self = { staffId } → Mitarbeiter-App: Person fest, Belege unter <org>/m/<staffId>/, wird „eingereicht“
+function ExpenseDialog({ org, sb, ai, staff, set, money, row, defStaff, ym, onClose, onSaved, self }) {
+  const pathFor = (id, i, a) => (self ? `${org.orgId}/m/${self.staffId}/${Date.now()}-${i}` : `${org.orgId}/${id}/${Date.now()}-${i}`) + `.${a.type === "application/pdf" ? "pdf" : "jpg"}`;
   const inMonth = (iso) => iso && iso.slice(0, 7) === `${ym.y}-${pad(ym.m + 1)}`;
   const t = todayIso();
   const [f, setF] = useState(() => (row ? {
     staff_id: row.staff_id, day: row.day, kind: row.kind, amount: String(row.amount ?? ""), km: row.km != null ? String(row.km) : "", merchant: row.merchant || "", note: row.note || "",
-  } : { staff_id: defStaff || "", day: inMonth(t) ? t : monthStart(ym.y, ym.m), kind: "", amount: "", km: "", merchant: "", note: "" }));
+  } : { staff_id: self ? self.staffId : defStaff || "", day: self || inMonth(t) ? t : monthStart(ym.y, ym.m), kind: "", amount: "", km: "", merchant: "", note: "" }));
   const [files, setFiles] = useState(row ? row.files || [] : []); // stored paths
   const [adds, setAdds] = useState([]); // [{ blob, name, type, preview }]
   const [gone, setGone] = useState([]); // stored paths to remove
@@ -354,13 +377,13 @@ function ExpenseDialog({ org, sb, ai, staff, set, money, row, defStaff, ym, onCl
       if (Math.abs(diff) >= 0.01) parts[0].amount = r2(parts[0].amount + diff);
       if (parts[0].amount < 0) return setMsg({ kind: "err", text: tx("Die Positionen passen nicht zum Gesamtbetrag – bitte prüfen.") });
       setBusy(true);
-      const base = { org_id: org.orgId, staff_id: f.staff_id, day: f.day, km: null, merchant: f.merchant || null, note: f.note || null };
+      const base = { org_id: org.orgId, staff_id: f.staff_id, day: f.day, km: null, merchant: f.merchant || null, note: f.note || null, ...(self ? { status: "submitted" } : {}) };
       const first = await sb.from("expenses").insert({ ...base, kind: parts[0].kind, amount: parts[0].amount, ai: { items: itemsN.filter((x) => x.kind === parts[0].kind), total: amount } }).select().single();
       if (first.error) { setBusy(false); return setMsg({ kind: "err", text: errText(first.error) }); }
       const fid = first.data.id; const paths = [];
       for (let i = 0; i < adds.length; i++) {
         const a = adds[i];
-        const path = `${org.orgId}/${fid}/${Date.now()}-${i}.${a.type === "application/pdf" ? "pdf" : "jpg"}`;
+        const path = pathFor(fid, i, a);
         const u = await sb.storage.from(BUCKET).upload(path, a.blob, { contentType: a.type, upsert: false });
         if (u.error) { setBusy(false); return setMsg({ kind: "err", text: tx("Gespeichert, aber der Beleg konnte nicht hochgeladen werden: {0}", errText(u.error)) }); }
         paths.push(path);
@@ -372,10 +395,10 @@ function ExpenseDialog({ org, sb, ai, staff, set, money, row, defStaff, ym, onCl
         if (r.error) { setBusy(false); return setMsg({ kind: "err", text: errText(r.error) }); }
       }
       setBusy(false);
-      return onSaved(tx("Beleg in {0} Ausgaben aufgeteilt ✓", parts.length));
+      return onSaved(self ? tx("Eingereicht ✓ ({0} Ausgaben)", parts.length) : tx("Beleg in {0} Ausgaben aufgeteilt ✓", parts.length));
     }
     setBusy(true);
-    const rec = { staff_id: f.staff_id, day: f.day, kind: kindUse, amount, km: isKm ? num(f.km) : null, merchant: f.merchant || null, note: f.note || null, ...(items && items.length && !row ? { ai: { items: itemsN, total: amount } } : {}) };
+    const rec = { staff_id: f.staff_id, day: f.day, kind: kindUse, amount, km: isKm ? num(f.km) : null, merchant: f.merchant || null, note: f.note || null, ...(self ? { status: "submitted" } : {}), ...(items && items.length && !row ? { ai: { items: itemsN, total: amount } } : {}) };
     let id = row && row.id;
     const r = row ? await sb.from("expenses").update(rec).eq("id", row.id).select().single() : await sb.from("expenses").insert({ ...rec, org_id: org.orgId }).select().single();
     if (r.error) { setBusy(false); return setMsg({ kind: "err", text: errText(r.error) }); }
@@ -383,7 +406,7 @@ function ExpenseDialog({ org, sb, ai, staff, set, money, row, defStaff, ym, onCl
     const paths = files.filter((p) => !gone.includes(p));
     for (let i = 0; i < adds.length; i++) {
       const a = adds[i];
-      const path = `${org.orgId}/${id}/${Date.now()}-${i}.${a.type === "application/pdf" ? "pdf" : "jpg"}`;
+      const path = pathFor(id, i, a);
       const u = await sb.storage.from(BUCKET).upload(path, a.blob, { contentType: a.type, upsert: false });
       if (u.error) { setBusy(false); return setMsg({ kind: "err", text: tx("Gespeichert, aber der Beleg konnte nicht hochgeladen werden: {0}", errText(u.error)) }); }
       paths.push(path);
@@ -394,11 +417,11 @@ function ExpenseDialog({ org, sb, ai, staff, set, money, row, defStaff, ym, onCl
       if (gone.length) { const free = await unusedPaths(sb, org.orgId, gone, id); if (free.length) await sb.storage.from(BUCKET).remove(free); }
     }
     setBusy(false);
-    onSaved(row ? tx("Gespeichert ✓") : tx("Ausgabe erfasst ✓"));
+    onSaved(self ? tx("Eingereicht ✓ – die Leitung prüft den Beleg.") : row ? tx("Gespeichert ✓") : tx("Ausgabe erfasst ✓"));
   }
 
   return (
-    <Modal title={row ? tx("Ausgabe bearbeiten") : tx("Ausgabe erfassen")} onClose={onClose}>
+    <Modal title={self ? (row ? tx("Ausgabe ändern") : tx("Beleg einreichen")) : row ? tx("Ausgabe bearbeiten") : tx("Ausgabe erfassen")} onClose={onClose}>
       <div className="space-y-3" data-sp-dialog>
         {!isKm && (
           <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-3">
@@ -470,12 +493,13 @@ function ExpenseDialog({ org, sb, ai, staff, set, money, row, defStaff, ym, onCl
             {split && <div className="mt-1 text-xs font-medium text-sky-800" data-sp-split>{tx("Wird in {0} Ausgaben aufgeteilt – alle mit diesem Beleg.", groups.length)}</div>}
           </div>
         )}
+        {row && row.status === "rejected" && row.reject_reason && <div className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-800">{tx("Abgelehnt: {0}", row.reject_reason)}</div>}
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div><label className={lbl}>{tx("Mitarbeiter:in")}</label>
+          {!self && <div><label className={lbl}>{tx("Mitarbeiter:in")}</label>
             <select className={inp} value={f.staff_id} onChange={(e) => up({ staff_id: e.target.value })} data-sp-staff>
               <option value="">{tx("— wählen —")}</option>
               {staff.filter((s) => s.active !== false || s.id === f.staff_id).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-            </select></div>
+            </select></div>}
           <div><label className={lbl}>{tx("Datum")}</label><input type="date" className={inp} value={f.day} onChange={(e) => up({ day: e.target.value })} data-sp-day /></div>
         </div>
         {!split && <div><label className={lbl}>{tx("Art")}</label>
@@ -500,7 +524,7 @@ function ExpenseDialog({ org, sb, ai, staff, set, money, row, defStaff, ym, onCl
         <Msg msg={msg} />
         <div className="flex justify-end gap-2 pt-1">
           <button type="button" className={btnLight} onClick={onClose}>{tx("Abbrechen")}</button>
-          <button type="button" className={btnPrimary} onClick={save} disabled={busy || reading || !!multi} data-sp-save>{busy ? tx("Speichert …") : tx("Speichern")}</button>
+          <button type="button" className={btnPrimary} onClick={save} disabled={busy || reading || !!multi} data-sp-save>{busy ? tx("Speichert …") : self ? tx("Einreichen") : tx("Speichern")}</button>
         </div>
       </div>
     </Modal>
@@ -508,7 +532,7 @@ function ExpenseDialog({ org, sb, ai, staff, set, money, row, defStaff, ym, onCl
 }
 
 // ---------- Monatsabschluss ----------
-function CloseView({ org, sb, monthBar, ym, rows, staff, nameOf, money, isClosed, closedRow, isOwner, reload, setMsg }) {
+function CloseView({ org, sb, monthBar, ym, rows, pendingN = 0, staff, nameOf, money, isClosed, closedRow, isOwner, reload, setMsg }) {
   const [busy, setBusy] = useState(false);
   const per = useMemo(() => {
     const g = {};
@@ -558,9 +582,10 @@ function CloseView({ org, sb, monthBar, ym, rows, staff, nameOf, money, isClosed
       <table><thead><tr><th>${esc(tx("Mitarbeiter:in"))}</th><th>${esc(tx("Datum"))}</th><th>${esc(tx("Art"))}</th><th>${esc(tx("Händler / Bemerkung"))}</th><th style="text-align:right">${esc(tx("Betrag"))}</th></tr></thead>
       <tbody>${rowsHtml}<tr class="tot"><td colspan="4">${esc(tx("Summe"))}</td><td style="text-align:right">${esc(money(total))}</td></tr></tbody></table>
       ${recHtml}</body></html>`);
-    w.document.close();
+    w.document.close(); addPrintBar(w);
   }
   async function close() {
+    if (pendingN && !window.confirm(tx("{0} eingereichte Belege dieses Monats sind noch nicht geprüft. Nach dem Abschluss können sie nicht mehr freigegeben werden. Trotzdem abschließen?", pendingN))) return;
     if (!window.confirm(tx("Monat {0} abschließen? Danach können die Ausgaben dieses Monats nicht mehr geändert werden.", label))) return;
     setBusy(true);
     const r = await sb.from("expense_months").insert({ org_id: org.orgId, month: monthStart(ym.y, ym.m) });
@@ -596,6 +621,7 @@ function CloseView({ org, sb, monthBar, ym, rows, staff, nameOf, money, isClosed
           {!isClosed ? <button type="button" className={`${btnPrimary} ml-auto`} onClick={close} disabled={busy} data-sp-lock><Lock size={16} />{tx("Monat abschließen")}</button>
             : isOwner ? <button type="button" className={`${btnLight} ml-auto`} onClick={reopen} disabled={busy} data-sp-unlock><Unlock size={16} />{tx("Wieder öffnen")}</button> : null}
         </div>
+        {pendingN > 0 && !isClosed && <p className="mt-2 text-xs text-amber-700" data-sp-close-pending>{tx("{0} eingereichte Belege dieses Monats warten noch auf Prüfung (unter „Eingereicht“).", pendingN)}</p>}
         {isClosed && closedRow && <p className="mt-2 text-xs text-slate-500">{tx("Abgeschlossen am {0} von {1}.", dmy(new Date(closedRow.closed_at)), closedRow.closed_by_name || "—")}{!isOwner ? tx(" Wieder öffnen kann nur der Inhaber.") : ""}</p>}
       </div>
     </div>
@@ -603,11 +629,12 @@ function CloseView({ org, sb, monthBar, ym, rows, staff, nameOf, money, isClosed
 }
 
 // ---------- Einstellungen ----------
-function SettingsView({ org, sb, set, cur, onSaved, setMsg }) {
+function SettingsView({ org, sb, set, cur, onSaved, setMsg, staff = [], staffMode }) {
   const de = getLang() !== "en";
   const fmt = (v) => String(v ?? "").replace(".", de ? "," : ".");
-  const [f, setF] = useState({ km_rate: fmt(set.km_rate), receipt_from: fmt(set.receipt_from), kinds: set.kinds || DEFAULT_SET.kinds });
-  useEffect(() => { setF({ km_rate: fmt(set.km_rate), receipt_from: fmt(set.receipt_from), kinds: set.kinds || DEFAULT_SET.kinds }); }, [set]); // eslint-disable-line react-hooks/exhaustive-deps
+  const init = () => ({ km_rate: fmt(set.km_rate), receipt_from: fmt(set.receipt_from), kinds: set.kinds || DEFAULT_SET.kinds, submitters: Array.isArray(set.submitters) ? set.submitters : [] });
+  const [f, setF] = useState(init);
+  useEffect(() => { setF(init()); }, [set]); // eslint-disable-line react-hooks/exhaustive-deps
   const [busy, setBusy] = useState(false);
   async function save() {
     const km = num(f.km_rate), rf = num(f.receipt_from);
@@ -615,7 +642,7 @@ function SettingsView({ org, sb, set, cur, onSaved, setMsg }) {
     if (Number.isNaN(rf) || rf < 0) return setMsg({ kind: "err", text: tx("Bitte einen gültigen Betrag eintragen.") });
     if (!f.kinds.length) return setMsg({ kind: "err", text: tx("Bitte mindestens eine Art wählen.") });
     setBusy(true);
-    const row = { org_id: org.orgId, km_rate: km, receipt_from: rf, kinds: f.kinds, updated_at: new Date().toISOString() };
+    const row = { org_id: org.orgId, km_rate: km, receipt_from: rf, kinds: f.kinds, updated_at: new Date().toISOString(), ...(staffMode ? { submitters: f.submitters } : {}) };
     const r = await sb.from("expense_settings").upsert(row, { onConflict: "org_id" });
     setBusy(false);
     if (r.error) return setMsg({ kind: "err", text: errText(r.error) });
@@ -636,7 +663,146 @@ function SettingsView({ org, sb, set, cur, onSaved, setMsg }) {
             </label>
           ))}
         </div></div>
+      {staffMode && (
+        <div data-sp-submitters><label className={lbl}>{tx("Wer darf Belege selbst in der App einreichen?")}</label>
+          <p className="mb-1.5 text-xs text-slate-500">{tx("Die ausgewählten Personen sehen in der Mitarbeiter-App „Ausgaben“. Ihre Belege kommen unter „Eingereicht“ und zählen erst nach „Freigeben“.")}</p>
+          <div className="flex flex-wrap gap-x-4 gap-y-2">
+            {staff.filter((p) => p.active !== false).map((p) => (
+              <label key={p.id} className="inline-flex items-center gap-1.5 text-sm text-slate-700">
+                <input type="checkbox" checked={f.submitters.includes(p.id)} onChange={(e) => setF({ ...f, submitters: e.target.checked ? [...f.submitters, p.id] : f.submitters.filter((x) => x !== p.id) })} data-sp-submitter={p.name} />{p.name}
+              </label>
+            ))}
+          </div>
+          <div className="mt-1.5 flex gap-3 text-xs">
+            <button type="button" className="text-teal-700 underline" onClick={() => setF({ ...f, submitters: staff.filter((p) => p.active !== false).map((p) => p.id) })}>{tx("Alle")}</button>
+            <button type="button" className="text-slate-500 underline" onClick={() => setF({ ...f, submitters: [] })}>{tx("Keine")}</button>
+          </div>
+        </div>
+      )}
       <div className="flex justify-end"><button type="button" className={btnPrimary} onClick={save} disabled={busy} data-sp-set-save>{busy ? tx("Speichert …") : tx("Speichern")}</button></div>
+    </div>
+  );
+}
+
+// ---------- Eingereicht (von Mitarbeitenden, Skript 98) ----------
+function InboxView({ sb, list, nameOf, money, openFile, closed, onEdit, reload, setMsg }) {
+  const [busy, setBusy] = useState(null);
+  const isClosedDay = (d) => closed.some((c) => c.month === `${d.slice(0, 7)}-01`);
+  async function decide(r, status) {
+    let reason = null;
+    if (status === "rejected") {
+      reason = window.prompt(tx("Warum wird der Beleg abgelehnt? (sieht {0} in der App)", nameOf(r.staff_id)), "");
+      if (reason === null) return;
+      if (!reason.trim()) return setMsg({ kind: "err", text: tx("Bitte einen Grund angeben.") });
+    }
+    setBusy(r.id);
+    const u = await sb.from("expenses").update({ status, reject_reason: reason }).eq("id", r.id);
+    setBusy(null);
+    if (u.error) return setMsg({ kind: "err", text: errText(u.error) });
+    setMsg({ kind: "ok", text: status === "approved" ? tx("Freigegeben ✓") : tx("Abgelehnt – {0} sieht den Grund in der App.", nameOf(r.staff_id)) });
+    reload();
+  }
+  if (!list.length) return <div className={`${card} mt-3 text-sm text-slate-500`} data-sp-inbox-empty>{tx("Nichts zu prüfen – keine eingereichten Belege.")}</div>;
+  return (
+    <div className={`${card} mt-3 divide-y divide-slate-100`} data-sp-inbox>
+      {list.map((r) => {
+        const locked = isClosedDay(r.day);
+        return (
+          <div key={r.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 py-2.5 text-sm" data-sp-inbox-row={nameOf(r.staff_id)}>
+            <span className="w-32 font-medium text-slate-800">{nameOf(r.staff_id)}</span>
+            <span className="w-20 text-slate-500">{dmyIso(r.day)}</span>
+            <span className="w-28 text-slate-700">{tx(KIND_LABEL[r.kind] || r.kind)}</span>
+            <span className="min-w-0 flex-1 truncate text-slate-600">{[r.kind === "km" && r.km ? tx("{0} km", String(r.km).replace(".", getLang() === "en" ? "." : ",")) : null, r.merchant, r.note].filter(Boolean).join(" · ")}</span>
+            {(r.files || []).map((f, i) => <button key={f} type="button" onClick={() => openFile(f)} className="rounded p-1 text-teal-700 hover:bg-teal-50" aria-label={tx("Beleg {0} öffnen", i + 1)}><Paperclip size={15} /></button>)}
+            <span className="w-24 text-right font-semibold text-slate-800">{money(r.amount)}</span>
+            {locked ? <span className="text-xs text-slate-500">{tx("Monat abgeschlossen")}</span> : <>
+              <button type="button" onClick={() => onEdit(r)} className="rounded p-1 text-slate-500 hover:bg-slate-100" aria-label={tx("Bearbeiten")}><PencilLine size={15} /></button>
+              <button type="button" className={`${btn} border border-rose-200 bg-white text-rose-700 hover:bg-rose-50`} disabled={busy === r.id} onClick={() => decide(r, "rejected")} data-sp-reject><Ban size={14} />{tx("Ablehnen")}</button>
+              <button type="button" className={btnPrimary} disabled={busy === r.id} onClick={() => decide(r, "approved")} data-sp-approve><Check size={14} />{tx("Freigeben")}</button>
+            </>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// ---------- Mitarbeiter-App: „Ausgaben“ (21.12.2026, Skript 98) ----------
+// Nur wenn die Firma die Funktion hat UND die Person in den Spesen-Einstellungen ausgewählt ist (is_spesen_submitter).
+export function MyExpenses({ org }) {
+  useLang();
+  const sb = org.supabase;
+  const [set, setSet] = useState(DEFAULT_SET);
+  const [rows, setRows] = useState(null);
+  const [dlg, setDlg] = useState(null);
+  const [msg, setMsg] = useState(null);
+  const cur = org.currency === "AED" ? "AED" : "EUR";
+  const money = useCallback((v) => new Intl.NumberFormat(getLang() === "en" ? "en-GB" : "de-DE", { style: "currency", currency: cur }).format(Number(v) || 0), [cur]);
+  const ai = (org.products || []).includes("inv_docs_ai");
+  const now = new Date();
+  const ym = { y: now.getFullYear(), m: now.getMonth() };
+  const load = useCallback(async () => {
+    const since = isoOf(new Date(now.getFullYear(), now.getMonth() - 2, 1));
+    const [st, r] = await Promise.all([
+      sb.from("expense_settings").select("*").eq("org_id", org.orgId).maybeSingle(),
+      sb.from("expenses").select("*").eq("org_id", org.orgId).eq("staff_id", org.staffId).gte("day", since).order("day", { ascending: false }),
+    ]);
+    if (st.data) setSet({ ...DEFAULT_SET, ...st.data, kinds: Array.isArray(st.data.kinds) && st.data.kinds.length ? st.data.kinds : DEFAULT_SET.kinds });
+    if (r.error) setMsg({ kind: "err", text: errText(r.error) });
+    setRows(r.data || []);
+  }, [sb, org.orgId, org.staffId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { load(); }, [load]);
+  async function openFile(path) {
+    const w = window.open("", "_blank");
+    const r = await sb.storage.from(BUCKET).createSignedUrl(path, 600);
+    if (r.error || !r.data) { if (w) w.close(); setMsg({ kind: "err", text: errText(r.error) }); return; }
+    if (w) w.location.href = r.data.signedUrl; else window.location.href = r.data.signedUrl;
+  }
+  async function remove(r) {
+    if (!window.confirm(tx("Diese Ausgabe zurückziehen? ({0}, {1})", dmyIso(r.day), money(r.amount)))) return;
+    const d = await sb.from("expenses").delete().eq("id", r.id);
+    if (d.error) return setMsg({ kind: "err", text: errText(d.error) });
+    const free = await unusedPaths(sb, org.orgId, r.files || [], r.id);
+    if (free.length) await sb.storage.from(BUCKET).remove(free);
+    setMsg({ kind: "ok", text: tx("Zurückgezogen") }); load();
+  }
+  const TONE = { submitted: "bg-amber-50 text-amber-800", approved: "bg-emerald-50 text-emerald-800", rejected: "bg-rose-50 text-rose-800" };
+  const open = (rows || []).filter((r) => r.status === "submitted").reduce((t, r) => t + Number(r.amount || 0), 0);
+  return (
+    <div data-my-expenses>
+      <div style={{ fontSize: 22, fontWeight: 750, marginBottom: 4 }}>{tx("Meine Ausgaben")}</div>
+      <div style={{ fontSize: 14, color: "#5B6577", marginBottom: 12 }}>{tx("Beleg fotografieren und einreichen – die Leitung prüft und gibt frei.")}</div>
+      <button type="button" className={`${btnPrimary} w-full justify-center py-3 text-base`} onClick={() => { setMsg(null); setDlg({ new: true }); }} data-my-exp-new><Camera size={18} />{tx("Beleg einreichen")}</button>
+      <Msg msg={msg} />
+      {open > 0 && <div className="mt-3 text-sm text-slate-600">{tx("Noch in Prüfung")}: <b>{money(open)}</b></div>}
+      <div className="mt-3 space-y-2">
+        {rows === null ? <p className="text-sm text-slate-500">{tx("Lädt …")}</p> : rows.length === 0 ? (
+          <div className={`${card} text-sm text-slate-500`}>{tx("Noch keine Ausgaben eingereicht.")}</div>
+        ) : rows.map((r) => {
+          const canEdit = r.status === "submitted" || r.status === "rejected";
+          return (
+            <div key={r.id} className={`${card} p-3`} data-my-exp-row={r.status}>
+              <div className="flex items-center gap-2 text-sm">
+                <span className="text-slate-500">{dmyIso(r.day)}</span>
+                <span className="font-medium text-slate-800">{tx(KIND_LABEL[r.kind] || r.kind)}</span>
+                <span className="ml-auto font-semibold text-slate-900">{money(r.amount)}</span>
+              </div>
+              <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+                <span className={`rounded-full px-2 py-0.5 font-medium ${TONE[r.status] || TONE.approved}`}>{tx(STATUS_LABEL[r.status] || "Freigegeben")}</span>
+                {r.merchant && <span className="truncate text-slate-500">{r.merchant}</span>}
+                {(r.files || []).map((f, i) => <button key={f} type="button" onClick={() => openFile(f)} className="rounded p-0.5 text-teal-700" aria-label={tx("Beleg {0} öffnen", i + 1)}><Paperclip size={14} /></button>)}
+                {canEdit && <span className="ml-auto flex gap-1">
+                  <button type="button" onClick={() => { setMsg(null); setDlg({ row: r }); }} className="rounded p-1 text-slate-500" aria-label={tx("Ändern")}><PencilLine size={15} /></button>
+                  <button type="button" onClick={() => remove(r)} className="rounded p-1 text-rose-600" aria-label={tx("Zurückziehen")}><Trash2 size={15} /></button>
+                </span>}
+              </div>
+              {r.status === "rejected" && r.reject_reason && <div className="mt-1.5 rounded bg-rose-50 px-2 py-1 text-xs text-rose-800">{tx("Grund: {0}", r.reject_reason)} {tx("– ändern und erneut einreichen oder zurückziehen.")}</div>}
+            </div>
+          );
+        })}
+      </div>
+      {dlg && <ExpenseDialog org={org} sb={sb} ai={ai} staff={[]} set={set} money={money} row={dlg.row || null} defStaff={org.staffId} ym={ym} self={{ staffId: org.staffId }}
+        onClose={() => setDlg(null)} onSaved={(t) => { setDlg(null); setMsg({ kind: "ok", text: t }); load(); }} />}
     </div>
   );
 }

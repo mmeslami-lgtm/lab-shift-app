@@ -1,10 +1,11 @@
 "use client";
 
 import React, { useContext, useEffect, useMemo, useState } from "react";
-import { CalendarDays, Users, FileText, Clock, Gift, ChevronLeft, ChevronRight, Sunrise, Sunset, Moon, MapPin, Truck } from "lucide-react";
+import { CalendarDays, Users, FileText, Clock, Gift, ChevronLeft, ChevronRight, Sunrise, Sunset, Moon, MapPin, Truck, Receipt } from "lucide-react";
 import { OrgContext } from "../lib/orgContext";
 import EmployeeWishes from "./EmployeeWishes";
 import EmployeeTimes from "./EmployeeTimes";
+import { MyExpenses } from "./SpesenView";
 import EmployeeRequests from "./EmployeeRequests";
 import EmployeeJobs from "./EmployeeJobs";
 import EmployeeTrips from "./EmployeeTrips";
@@ -114,6 +115,14 @@ export default function EmployeeLive() {
   const mobil = (org.features || []).includes("mobil_stempeln");
   // Mehrere Standorte (released in /admin + switched on by the company): wishes only for the shifts of the places
   const multiPlaces = ["einsatzorte_standorte", "einsatzorte"].every((k) => (org.features || []).includes(k));
+  // 21.12.2026 (Skript 98): „Ausgaben“ nur, wenn die Firma Spesen-Einreichen hat UND die Leitung diese Person ausgewählt hat
+  const [canSpesen, setCanSpesen] = useState(false);
+  useEffect(() => {
+    if (!org.staffId || !(org.products || []).includes("spesen") || !(org.features || []).includes("spesen_mitarbeiter")) { setCanSpesen(false); return; }
+    let on = true;
+    org.supabase.rpc("is_spesen_submitter", { o: org.orgId }).then((r) => { if (on) setCanSpesen(!r.error && r.data === true); });
+    return () => { on = false; };
+  }, [org.supabase, org.orgId, org.staffId, org.products, org.features]);
   const [view, setView] = useState({ y: now.getFullYear(), m: now.getMonth() });
   const [selIso, setSelIso] = useState(todayIso);
   const [teamMode, setTeamMode] = useState("people");
@@ -298,7 +307,7 @@ export default function EmployeeLive() {
   const tHours = tJobs.reduce((a, j) => a + (j.duration_min || 0) / 60, 0);
   const monthHours = Object.values(myMonth).reduce((sum, k) => sum + (defByKey[k] ? netHours(defByKey[k]) : 0), 0) + tHours;
   const TCOL = { soft: "#DCE8FB", solid: "#2F80ED", ink: "#1E4E9A" }; // Farbe für Touren-Einsätze
-  const tabs = [...(hasTouren ? [["jobs", tx("Einsätze"), MapPin]] : []), ...(trips ? [["trips", tx("Fahrten"), Truck]] : []), ["plan", tx("Plan"), CalendarDays], ["team", tx("Team"), Users], ["requests", tx("Anträge"), FileText], ["time", tx("Zeiten"), Clock], ["wishes", tx("Wünsche"), Gift]];
+  const tabs = [...(hasTouren ? [["jobs", tx("Einsätze"), MapPin]] : []), ...(trips ? [["trips", tx("Fahrten"), Truck]] : []), ["plan", tx("Plan"), CalendarDays], ["team", tx("Team"), Users], ["requests", tx("Anträge"), FileText], ["time", tx("Zeiten"), Clock], ...(canSpesen ? [["spesen", tx("Ausgaben"), Receipt]] : []), ["wishes", tx("Wünsche"), Gift]];
 
   return (
     <div dir="ltr" style={{ background: PAPER, color: INK, fontFamily: "system-ui, -apple-system, 'Segoe UI', sans-serif", minHeight: "100vh", paddingBottom: 96 }}>
@@ -503,6 +512,7 @@ export default function EmployeeLive() {
         {tab === "time" && <EmployeeTimes org={org} />}
 
         {tab === "requests" && <EmployeeRequests org={org} />}
+        {tab === "spesen" && canSpesen && <MyExpenses org={org} />}
         {tab === "jobs" && hasTouren && <EmployeeJobs org={org} />}
         {tab === "trips" && trips && <EmployeeTrips org={org} initial={trips} />}
       </div>

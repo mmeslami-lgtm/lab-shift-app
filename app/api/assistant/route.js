@@ -96,7 +96,7 @@ export async function POST(request) {
       convo.push({ role: "assistant", content: out.content });
       const results = [];
       for (const u of uses) {
-        let r; try { r = await runTool(u.name, u.input, b.orgId); } catch (e) { r = { fehler: "Abfrage fehlgeschlagen" }; }
+        let r; try { r = await runTool(u.name, u.input, b.orgId, w.role); } catch (e) { r = { fehler: "Abfrage fehlgeschlagen" }; }
         results.push({ type: "tool_result", tool_use_id: u.id, content: JSON.stringify(r).slice(0, 30000) });
       }
       convo.push({ role: "user", content: results });

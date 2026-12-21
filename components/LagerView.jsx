@@ -16,6 +16,7 @@ import CameraScan from "./CameraScan";
 import { loadLetterhead, footerParts } from "../lib/letterhead";
 import { Package, Boxes, MapPin, ArrowLeftRight, History, Settings, LogOut, Plus, X, Printer, Snowflake, Search, AlertTriangle, ScanLine, Camera, BarChart3, PencilLine, Trash2, CalendarClock, ShoppingCart, Truck, FileText, MoreHorizontal } from "lucide-react";
 import LagerScan, { LabelRead } from "./LagerScan";
+import { addPrintBar } from "../lib/printBar";
 
 const ROLE_LABEL = { owner: "Inhaber", supervisor: "Leitung", office: "Büro", planner: "Schichtplaner", employee: "Mitarbeitende" };
 const LOC_KINDS = [["site", "Standort"], ["building", "Gebäude"], ["floor", "Etage"], ["room", "Raum"], ["cabinet", "Schrank"], ["shelf", "Regal / Fach"], ["fridge", "Kühlschrank"], ["freezer", "Tiefkühler"], ["other", "Sonstiges"]];
@@ -198,7 +199,7 @@ export function UnitChips({ ctx, itemId }) {
   if (!us.length) return null;
   return <span className="ml-1.5 inline-flex flex-wrap gap-1 align-middle">{us.map((u) => <UnitChip key={u.id} u={u} />)}</span>;
 }
-function UnitChip({ u }) { return <span className={`${chip} ${UNIT_COLORS[u.color] || UNIT_COLORS.slate}`} data-unit-chip>{u.name}</span>; }
+export function UnitChip({ u }) { return <span className={`${chip} ${UNIT_COLORS[u.color] || UNIT_COLORS.slate}`} data-unit-chip>{u.name}</span>; }
 function UnitFilter({ ctx, value, onChange }) {
   if (!ctx.units.length) return null;
   return (
@@ -256,7 +257,7 @@ async function doPrintLabels(org, entries, fmt, copies, skip) {
     .sb{color:#475569;font-size:7.5pt;margin-top:.8mm;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     .cd{font:700 ${F.small ? 7 : 9.5}pt monospace;margin-top:1mm;letter-spacing:.03em}.fm{color:#94a3b8;font-size:6.5pt;margin-top:.8mm}
     </style></head><body><div class="grid">${cells}</div><script>window.onload=function(){setTimeout(function(){window.print()},250)}</script></body></html>`);
-  w.document.close();
+  w.document.close(); addPrintBar(w);
 }
 function LabelHost() {
   const [job, setJob] = useState(null);
@@ -334,7 +335,7 @@ function StockReport({ ctx, locId, itemId, unitId, onClose }) {
     }
     w.document.open();
     w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(tx("Bestandsliste"))}</title><style>@page{size:A4;margin:14mm}body{font:10pt Arial,sans-serif;color:#0f172a}.hd{display:flex;gap:12px;align-items:center;border-bottom:2px solid #0f172a;padding-bottom:6px;margin-bottom:10px}.hd img{max-height:14mm;max-width:45mm}h1{font-size:14pt;margin:0}p{margin:0;color:#475569}table{width:100%;border-collapse:collapse}td{padding:4px 6px;border-bottom:1px solid #e2e8f0}tr.h td{background:#f1f5f9;font-weight:700;border-bottom:1.5px solid #94a3b8}.q{text-align:right;font-weight:700;white-space:nowrap}</style></head><body><div class="hd">${lh && lh.logo ? `<img src="${lh.logo}" alt="">` : ""}<div><h1>${esc(tx("Bestandsliste"))}: ${esc(title)}</h1><p>${esc(org.orgName)} · ${esc(stamp())}</p></div></div><table>${body || `<tr><td>${esc(tx("Kein Bestand."))}</td></tr>`}</table><script>window.onload=function(){setTimeout(function(){window.print()},200)}</script></body></html>`);
-    w.document.close();
+    w.document.close(); addPrintBar(w);
   }
   return (
     <Modal title={tx("Bestandsliste: {0}", title)} onClose={onClose} wide>
@@ -746,7 +747,7 @@ function OrderListDialog({ ctx, items, unitId, onClose }) {
       </style></head><body><div class="hd"><div><h1>${esc(tx("Bestellliste"))}</h1><div class="sub">${esc(unitName)} · ${esc(stamp())}</div></div>${lh && lh.logo ? `<img src="${lh.logo}" alt="">` : `<b>${esc(lh && lh.name)}</b>`}</div>
       <table><thead><tr><th>${esc(tx("Artikel"))}</th><th>${esc(tx("Bestand am Hauptlagerplatz"))}</th><th>${esc(tx("Bestellen"))}</th><th>${esc(tx("Lieferant"))}</th><th>✓</th></tr></thead><tbody>${tr}</tbody></table>
       <script>window.onload=function(){setTimeout(function(){window.print()},200)}</script></body></html>`);
-    w.document.close();
+    w.document.close(); addPrintBar(w);
   }
   function csv() {
     const q = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
@@ -1313,7 +1314,7 @@ async function printPO(ctx, po, lines) {
     <div class="note">${esc(T("Bitte geben Sie unsere Bestell-Nr. {0} auf Lieferschein und Rechnung an.", po.po_no))}</div>
     <div class="ft">${foot}</div>
     <script>window.onload=function(){setTimeout(function(){window.print()},250)}</script></body></html>`);
-  w.document.close();
+  w.document.close(); addPrintBar(w);
 }
 
 // Mehrere Artikel auf einmal bestellen (12.12.2026): je Lieferant EINE Bestellung – in eine noch nicht gesendete Bestellung
@@ -3658,7 +3659,7 @@ function ScannerAppCard({ org }) {
       <div class="qr">${qrSvg(url, 360)}</div><div class="url">${esc(url)}</div>
       <ol>${SCAN_STEPS.map((t) => `<li>${esc(tx(t))}</li>`).join("")}</ol>
       <script>window.onload=function(){setTimeout(function(){window.print()},200)}</script></body></html>`);
-    w.document.close();
+    w.document.close(); addPrintBar(w);
   }
   return (
     <section className={`${card} max-w-xl`} data-scanner-app>
@@ -3822,7 +3823,7 @@ function StatsView({ ctx, alerts }) {
       .ft{margin-top:10mm;text-align:center;font-size:8pt;color:#64748b;border-top:1px solid #cbd5e1;padding-top:3px}
       *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
     </style></head><body><div class="hd"><div><h1>${esc(title)}</h1><div class="sub">${esc(sub)} · ${esc(tx("Stand"))}: ${esc(stamp)}</div></div>${lh && lh.logo ? `<img src="${lh.logo}" alt="">` : `<div class="fm">${esc((lh && lh.name) || org.orgName)}</div>`}</div>${body}<div class="ft">${foot}</div><script>window.onload=function(){setTimeout(function(){window.print()},250)}</script></body></html>`);
-    w.document.close();
+    w.document.close(); addPrintBar(w);
   }
 
   const seg = (k, l) => <button key={k} type="button" aria-pressed={level === k} onClick={() => setLevel(k)} className={`rounded-full border px-4 py-1.5 text-sm font-semibold ${level === k ? "border-[#243B6B] bg-[#243B6B] text-white" : "border-slate-300 bg-white text-slate-700"}`}>{tx(l)}</button>;

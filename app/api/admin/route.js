@@ -20,7 +20,7 @@ export const dynamic = "force-dynamic";
 //    their own password before using the app (table first_login_flags, see the profile page).
 //  * Every action is written to admin_log (who, what, which company).
 
-const PRODUCTS = ["lab_planner", "generic_planner", "employee_app", "time_tracking", "touren", "inventory", "gulf_accounting", "inv_purchasing", "inv_docs_ai", "ai_assistant", "spesen"];
+const PRODUCTS = ["lab_planner", "generic_planner", "employee_app", "time_tracking", "touren", "inventory", "gulf_accounting", "inv_purchasing", "inv_docs_ai", "ai_assistant", "spesen", "rechnungen"];
 const ROLES = ["supervisor", "planner", "employee", "office"];
  // never "owner" here; owners are created with a company
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;

@@ -6,6 +6,8 @@
 // Adresse: aus den gespeicherten Adressen des Kunden wählen oder neu eintragen (Kartenlink → Koordinaten).
 // Noch nicht hier (D3b): Personen zuteilen, „My jobs“, Anfragen. Kein Preis (Entscheidung Nutzer).
 import WorkDaysPicker from "./WorkDaysPicker";
+import dynamic from "next/dynamic";
+const RechnungenView = dynamic(() => import("./RechnungenView"), { ssr: false }); // 21.12.2026: Rechnungen (E-Rechnung DE) im Touren-Menü
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { OrgContext } from "../lib/orgContext";
@@ -37,6 +39,7 @@ const DEFAULT_SETTINGS = { industry: "general", near_km: 3, fairness_pp: 10, tra
 const INDUSTRY = { cleaning: "Reinigung", care: "Pflege & Betreuung", facility: "Hausmeister & Technik", general: "Allgemein" };
 import { CalendarDays, ClipboardList, Users, Settings, LogOut, MapPin, Plus, X, ChevronLeft, ChevronRight, Phone, KeyRound, UserCog, MoreHorizontal, FileText, Printer, BookOpen, Receipt } from "lucide-react";
 import AccountingLink, { hasAccounting } from "./AccountingLink";
+import { addPrintBar } from "../lib/printBar";
 
 const SOURCES = [["phone", "Telefon"], ["whatsapp", "WhatsApp"], ["website", "Website"], ["email", "E-Mail"], ["in_person", "Persönlich"], ["referral", "Empfehlung"], ["other", "Sonstiges"]];
 const STATUS = {
@@ -2646,7 +2649,7 @@ async function printConsent(org, name, address) {
     <ul>${T.pts.map((x) => `<li>${escH(x)}</li>`).join("")}</ul>
     <div class="sig"><div>${T.place}</div><div>${T.sigE}</div></div><div class="sig"><div>${T.place}</div><div>${T.sigC}</div></div>
     <div class="note">${T.note}</div>${foot ? `<div class="foot">${foot}</div>` : ""}<script>window.onload=function(){setTimeout(function(){window.print()},200)}</script></body></html>`;
-  w.document.open(); w.document.write(html); w.document.close();
+  w.document.open(); w.document.write(html); w.document.close(); addPrintBar(w);
 }
 
 // ---------- Mitarbeitende (Inhaber / Leitung) – gleiche Tabelle „staff“ wie Dienstplaner und Zeiterfassung ----------
@@ -3264,6 +3267,7 @@ export default function TourenView() {
   };
   const [bulkRep, setBulkRep] = useState(null); // mehrere Tage abwesend: ein Ersatz für alle
   const afterAbsence = async (text) => { setAbsentFor(null); setFlash(text); await afterAssign(); if (isLeader) { const rq = await sb.from("requests").select("id", { count: "exact", head: true }).eq("org_id", org.orgId).eq("status", "open"); setReqCount(rq.error ? 0 : rq.count || 0); } };
+  const reOn = (org.products || []).includes("rechnungen") && ["owner", "supervisor", "office"].includes(org.role) && org.country !== "AE";
   const hasPlanner = PLANNER_ROLES.includes(org.role) && (org.products || []).some((p) => p === "generic_planner" || p === "lab_planner");
   const plannerHref = (org.products || []).includes("generic_planner") ? "/allgemein" : "/labor";
   const item = (icon, label, key, badge) => { const Icon = icon; return (
@@ -3279,6 +3283,7 @@ export default function TourenView() {
         <div className="dg-group-label">{tx("Touren")}</div>
         {item(ClipboardList, "Aufträge", "jobs", openCount)}
         {item(Users, "Kunden", "customers")}
+        {reOn && item(Receipt, "Rechnungen", "rechnungen")}
         {isLeader && item(UserCog, "Mitarbeitende", "staff")}
         {isLeader && item(Settings, "Einstellungen", "settings")}
       </div>
@@ -3304,7 +3309,7 @@ export default function TourenView() {
     </nav>
   );
 
-  const titles = { jobs: ["Aufträge", "Jeder Auftrag mit eigener Zeit, Adresse und Anzahl Personal – von Hand eingetragen, z. B. nach einem Anruf."], customers: ["Kunden", "Kontaktdaten, Adressen mit Standort und Hinweise für die Mitarbeitenden."], settings: ["Einstellungen", "Regeln für Vorschläge, Orte, Fähigkeiten, Leistungen und eigene Zusatzfelder für Ihre Firma."], staff: ["Mitarbeitende", "Die Personen, die beim Kunden arbeiten – gleiche Liste wie im Dienstplan und in der Zeiterfassung."] };
+  const titles = { rechnungen: ["Rechnungen", "Erledigte Aufträge abrechnen – als E-Rechnung (ZUGFeRD oder XRechnung) und PDF."], jobs: ["Aufträge", "Jeder Auftrag mit eigener Zeit, Adresse und Anzahl Personal – von Hand eingetragen, z. B. nach einem Anruf."], customers: ["Kunden", "Kontaktdaten, Adressen mit Standort und Hinweise für die Mitarbeitenden."], settings: ["Einstellungen", "Regeln für Vorschläge, Orte, Fähigkeiten, Leistungen und eigene Zusatzfelder für Ihre Firma."], staff: ["Mitarbeitende", "Die Personen, die beim Kunden arbeiten – gleiche Liste wie im Dienstplan und in der Zeiterfassung."] };
   const [h1, sub] = titles[tab] || titles.jobs;
   return (
     <div className="tv-root dg-root min-h-screen bg-[#F4F6FA] p-3 sm:p-5">
@@ -3327,13 +3332,14 @@ export default function TourenView() {
           <JobsView org={org} data={data} jobs={jobs} assign={assign} absent={absentSet} onPrint={() => setPrintOpen(true)} onAssign={(j) => setAssignDlg(j)} day={day} setDay={setDay} mode={mode} setMode={setMode} showCancelled={showCancelled} setShowCancelled={setShowCancelled}
             onNew={(d) => setJobDlg({ preset: { date: d } })} onOpen={(j) => (j.needs_confirm ? (j.parent_job_id ? setContDlg(j) : setMoveDlg({ jobId: j.id, absentId: null })) : setJobDlg({ job: j }))} />
         )}
+        {!loadErr && loaded && tab === "rechnungen" && reOn && <RechnungenView embedded />}
         {!loadErr && loaded && tab === "customers" && <CustomersView data={data} onNew={() => setCustDlg({})} onOpen={(c) => setCustDlg({ customer: c })} />}
         {!loadErr && loaded && tab === "settings" && isLeader && <SettingsView org={org} data={data} reload={loadBase} />}
         {!loadErr && loaded && tab === "staff" && isLeader && <StaffView org={org} data={data} onChanged={loadBase} onAbsence={(x) => setAbsentFor(x)} />}
       </PlannerShell>
       {/* Handy: Leiste unten wie in einer App */}
       <nav className="tv-only-phone tv-tabbar" aria-label={tx("Hauptmenü")}>
-        {[[ClipboardList, "Aufträge", "jobs"], [Users, "Kunden", "customers"], ...(isLeader ? [[UserCog, "Mitarbeitende", "staff"]] : [])].map(([Icon, label, key]) => (
+        {[[ClipboardList, "Aufträge", "jobs"], [Users, "Kunden", "customers"], ...(reOn ? [[Receipt, "Rechnungen", "rechnungen"]] : []), ...(isLeader ? [[UserCog, "Mitarbeitende", "staff"]] : [])].map(([Icon, label, key]) => (
           <button key={key} type="button" aria-current={tab === key ? "page" : undefined} onClick={() => { setTab(key); setMoreOpen(false); window.scrollTo(0, 0); }}><span className="relative"><Icon size={20} aria-hidden="true" />{key === "jobs" && openCount > 0 ? <span className="absolute -right-3 -top-2 min-w-[18px] rounded-full bg-rose-600 px-1 text-center text-[10px] font-bold leading-[18px] text-white">{openCount}</span> : null}</span><span>{tx(label)}</span></button>
         ))}
         <button type="button" aria-expanded={moreOpen} aria-current={tab === "settings" ? "page" : undefined} onClick={() => setMoreOpen((v) => !v)}><MoreHorizontal size={20} aria-hidden="true" /><span>{tx("Mehr")}</span></button>
