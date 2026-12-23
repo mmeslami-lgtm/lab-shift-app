@@ -97,7 +97,9 @@ export default function EmployeeLive() {
   const todayIso = isoOf(now.getFullYear(), now.getMonth(), now.getDate());
   // Touren D3b: Firmen mit „touren“ bekommen den Reiter „Einsätze“ (My jobs) und starten dort; alle anderen unverändert
   const hasTouren = (org.products || []).includes("touren");
-  const [tab, setTab] = useState(hasTouren ? "jobs" : "plan");
+  // 21.12.2026: Reiter merken (sessionStorage), damit Neuladen (↻ oder automatisch beim Zurückkehren) auf demselben Reiter bleibt
+  const [tab, setTabRaw] = useState(() => { try { return sessionStorage.getItem("dg_emp_tab") || (hasTouren ? "jobs" : "plan"); } catch (e) { return hasTouren ? "jobs" : "plan"; } });
+  const setTab = (k) => { setTabRaw(k); try { sessionStorage.setItem("dg_emp_tab", k); } catch (e) { /* egal */ } };
   // Touren-Fahrer:in (23.11.2026): Reiter „Fahrten“ nur, wenn my_trips „is_driver“ meldet – bei Fehlern einfach kein Reiter
   const [trips, setTrips] = useState(null);
   useEffect(() => {
@@ -308,6 +310,13 @@ export default function EmployeeLive() {
   const monthHours = Object.values(myMonth).reduce((sum, k) => sum + (defByKey[k] ? netHours(defByKey[k]) : 0), 0) + tHours;
   const TCOL = { soft: "#DCE8FB", solid: "#2F80ED", ink: "#1E4E9A" }; // Farbe für Touren-Einsätze
   const tabs = [...(hasTouren ? [["jobs", tx("Einsätze"), MapPin]] : []), ...(trips ? [["trips", tx("Fahrten"), Truck]] : []), ["plan", tx("Plan"), CalendarDays], ["team", tx("Team"), Users], ["requests", tx("Anträge"), FileText], ["time", tx("Zeiten"), Clock], ...(canSpesen ? [["spesen", tx("Ausgaben"), Receipt]] : []), ["wishes", tx("Wünsche"), Gift]];
+  // gemerkter Reiter gibt es (nicht mehr)? Nach kurzer Wartezeit (Fahrten/Ausgaben laden nach) zurück zum Start-Reiter
+  const tabKeys = tabs.map((t) => t[0]).join(",");
+  useEffect(() => {
+    if (tabKeys.split(",").includes(tab)) return undefined;
+    const t = setTimeout(() => setTab(hasTouren ? "jobs" : "plan"), 2500);
+    return () => clearTimeout(t);
+  }, [tab, tabKeys, hasTouren]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div dir="ltr" style={{ background: PAPER, color: INK, fontFamily: "system-ui, -apple-system, 'Segoe UI', sans-serif", minHeight: "100vh", paddingBottom: 96 }}>
@@ -324,6 +333,7 @@ export default function EmployeeLive() {
           </div>
           <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
             {org.switchArea && <button onClick={org.switchArea} data-switch-area aria-label={tx("Bereich wechseln")} style={{ border: "1.5px solid #9AAED0", borderRadius: 12, background: "#fff", color: INK, fontSize: 14, fontWeight: 600, padding: "9px 10px", cursor: "pointer" }}>⇄</button>}
+            <button onClick={() => window.location.reload()} aria-label={tx("Aktualisieren")} title={tx("Aktualisieren")} data-emp-reload style={{ border: "1.5px solid #9AAED0", borderRadius: 12, background: "#fff", color: INK, fontSize: 15, fontWeight: 700, padding: "9px 11px", cursor: "pointer" }}>↻</button>
             <button onClick={() => setSchulung(true)} aria-label={tx("Schulung und Hilfe")} style={{ border: "1.5px solid #9AAED0", borderRadius: 12, background: "#fff", color: INK, fontSize: 14, fontWeight: 600, padding: "9px 10px", cursor: "pointer", whiteSpace: "nowrap" }}>{tx("🎓 Hilfe")}</button>
             <button onClick={() => sb.auth.signOut()} style={{ border: "1.5px solid #9AAED0", borderRadius: 12, background: "#fff", color: INK, fontSize: 14, fontWeight: 600, padding: "9px 10px", cursor: "pointer", whiteSpace: "nowrap" }}>{tx("Abmelden")}</button>
           </div>

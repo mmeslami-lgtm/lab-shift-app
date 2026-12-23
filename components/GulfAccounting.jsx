@@ -1189,8 +1189,11 @@ function PayrollView({ ctx }) {
             <thead className="text-left text-xs text-slate-700"><tr><th className="py-1">{tx("Name")}</th><th className="py-1 text-right">{tx("Grundgehalt")}</th><th className="py-1 text-right">{tx("Zulagen")}</th><th className="py-1 text-right">{tx("Gesamt/Monat")}</th><th className="py-1">{tx("Eintritt")}</th><th className="py-1">WPS</th><th /></tr></thead>
             <tbody>
               {activeStaff.map((s) => { const p = profOf[s.id]; const all = p ? num(p.housing) + num(p.transport) + num(p.other_allow) : 0;
-                // 20.12.2026: zählt die Zahlart dieses Monats (Gehaltslauf), sonst die übliche; „fehlt“ sagt genau, was fehlt
-                const sl = slips.find((x) => x.staff_id === s.id); const method = (sl && sl.pay_method) || (p && p.pay_method) || "wps";
+                // 21.12.2026: oben steht die übliche Zahlart aus den Gehaltsdaten (Änderung sofort sichtbar);
+                // weicht der aktuelle Gehaltslauf ab, steht darunter klein „dieser Monat: …“. „fehlt“ sagt genau, was für WPS fehlt.
+                const sl = slips.find((x) => x.staff_id === s.id); const method = (p && p.pay_method) || "wps";
+                const mName = (k) => tx((SALARY_METHODS.find((m) => m[0] === k) || [0, ""])[1]);
+                const monthDiff = sl && (sl.pay_method || "wps") !== method;
                 const wpsMiss = p ? [!/^[0-9]{14}$/.test(p.mol_id || "") && tx("MOL-Nr."), !p.iban && "IBAN", !/^[0-9]{9}$/.test(p.routing || "") && tx("Routing-Nr.")].filter(Boolean) : [];
                 const wpsOk = p && !wpsMiss.length; return (
                 <tr key={s.id} className={`border-t border-slate-300 ${p && !p.active ? "opacity-50" : ""}`}>
@@ -1199,7 +1202,8 @@ function PayrollView({ ctx }) {
                   <td className="py-1.5 text-right font-mono">{p ? all.toFixed(2) : "—"}</td>
                   <td className="py-1.5 text-right font-mono">{p ? (num(p.basic) + all).toFixed(2) : "—"}</td>
                   <td className="py-1.5">{p && p.join_date ? ymd(p.join_date) : "—"}</td>
-                  <td className="py-1.5" data-wps-col={s.name}>{p ? (method !== "wps" ? <span className="text-slate-600">{tx((SALARY_METHODS.find((m) => m[0] === method) || [0, ""])[1])}{sl && sl.pay_method && sl.pay_method !== (p.pay_method || "wps") ? <span className="text-[10px]"> ({tx("diesen Monat")})</span> : null}</span> : wpsOk ? <span className="text-emerald-700">✓</span> : <span className="text-amber-700" title={tx("Für WPS fehlt: {0}", wpsMiss.join(", "))}>{tx("fehlt: {0}", wpsMiss.join(", "))}</span>) : ""}</td>
+                  <td className="py-1.5" data-wps-col={s.name}>{p ? <>{method !== "wps" ? <span className="text-slate-600">{mName(method)}</span> : wpsOk ? <span className="text-emerald-700">✓</span> : <span className="text-amber-700" title={tx("Für WPS fehlt: {0}", wpsMiss.join(", "))}>{tx("fehlt: {0}", wpsMiss.join(", "))}</span>}
+                    {monthDiff && <span className="block text-[11px] text-slate-500" data-wps-month={s.name}>{tx("dieser Monat: {0}", mName(sl.pay_method || "wps"))}{sl.paid_on ? ` ✓ ${ymd(sl.paid_on)}` : ""}</span>}</> : ""}</td>
                   <td className="py-1.5 text-right"><button type="button" className={btnLight} onClick={() => setProf({ staff_id: s.id, name: s.name, ...(p || { active: true, overtime_eligible: true }) })} data-edit-pay={s.name}>{p ? tx("Ändern") : tx("Gehalt eintragen")}</button></td>
                 </tr>
               ); })}
