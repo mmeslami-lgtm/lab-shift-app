@@ -1023,3 +1023,13 @@
 - Untereinheit eines Artikels am Ort = die, deren Hauptlager dieser Ort ist, sonst seine erste (Reihenfolge Einstellungen).
 - Excel (CSV): unverändert (Nutzer wollte keine Spalte Untereinheit).
 - Nebenbei: QR-Code eines Ortes bucht alle offenen Gruppen dieses Ortes (harmlos, Liste hat je Ort eine Gruppe). LagerView exportiert `UnitChip` (nicht mehr genutzt, harmlos).
+
+## Gulf: Zahlart oben = Gehaltsdaten (21.12.2026)
+- Nutzer stellte me2test auf WPS um, oben blieb „Bar“ (weil oben die Zahlart des abgeschlossenen Dezember-Laufs stand; Dezember war bar bezahlt).
+- Jetzt: Tabelle „Gehaltsdaten“ zeigt die übliche Zahlart aus den Gehaltsdaten (Änderung sofort sichtbar, WPS ✓ / „fehlt: …“). Weicht der aktuelle Gehaltslauf ab, steht darunter klein „dieser Monat: Bar ✓ 20.12.2026“. Der Gehaltslauf selbst bleibt unverändert (gilt je Monat).
+
+## Neue Version + Aktualisieren (21.12.2026)
+- Problem (Nutzer): Änderungen der Leitung/Inhaber kamen in der Mitarbeiter-App erst nach Schließen und neu Öffnen an; nach Upload lief oft noch die alte Version.
+- next.config.js: `env.NEXT_PUBLIC_BUILD_ID = VERCEL_GIT_COMMIT_SHA` (Vercel: „Automatically expose System Environment Variables“ muss an sein – Standard). app/api/version/route.js liefert die Kennung der laufenden Version (no-store).
+- components/AppFreshness.jsx (in app/layout.js, alle Seiten): prüft beim Start, alle 5 Min. und beim Zurückkehren in die App. Neuere Version → oben rechts in der Ecke nur das Zeichen ↻ wie in der Mitarbeiter-App, ohne Band, ohne Rahmen, ohne Text (Wunsch Inhaber; schiebt die Seite etwas nach unten). Auf /mitarbeiter: nach ≥ 1 Min. im Hintergrund oder bei neuer Version lädt die Seite beim Zurückkehren selbst neu – nicht, wenn gerade ein Eingabefeld aktiv oder ein Fenster/Dialog/Kamera offen ist.
+- EmployeeLive: Knopf ↻ oben (neben Hilfe/Abmelden) = neu laden; aktueller Reiter bleibt (sessionStorage `dg_emp_tab`, ungültiger Reiter → nach 2,5 s Start-Reiter).

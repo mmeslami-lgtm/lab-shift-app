@@ -31,6 +31,8 @@ const securityHeaders = [
 
 const nextConfig = {
   reactStrictMode: true,
+  // 21.12.2026: Kennung dieser Version (Vercel: Commit). Die App vergleicht sie mit /api/version → Band „Neue Version“.
+  env: { NEXT_PUBLIC_BUILD_ID: process.env.VERCEL_GIT_COMMIT_SHA || "" },
   poweredByHeader: false,
   // barcode-detector/zxing-wasm (Scanner): Node-Teile im Browser-Bundle ignorieren
   webpack(config, { isServer }) {

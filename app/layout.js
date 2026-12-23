@@ -1,6 +1,7 @@
 import "./globals.css";
 import { Plus_Jakarta_Sans } from "next/font/google";
 import RegisterSW from "../components/RegisterSW";
+import AppFreshness from "../components/AppFreshness";
 import PasswordGate from "../components/PasswordGate";
 import SiteFooter from "../components/SiteFooter";
 
@@ -38,6 +39,7 @@ export default function RootLayout({ children }) {
         <PasswordGate>{children}</PasswordGate>
         <SiteFooter />
         <RegisterSW />
+        <AppFreshness />
       </body>
     </html>
   );
